@@ -147,10 +147,13 @@ func (in *Installer) removeRemoteIP(st *State, restarted *bool) (undoFunc, error
 			return err
 		}
 		if *restarted {
-			_, err := in.sys.Run(ctx, in.p.RestartHTTPD)
-			return err
+			if _, err := in.sys.Run(ctx, in.p.RestartHTTPD); err != nil {
+				return err
+			}
 		}
-		return nil
+		// Apache runs with the file again: nothing pending.
+		st.ApacheRestartPending = false
+		return saveState(in.sys, in.p, *st, in.cfg.Now())
 	}
 	if err := in.sys.Remove(in.p.RemoteIP); err != nil {
 		return undo, err

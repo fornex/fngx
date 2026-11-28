@@ -136,6 +136,9 @@ func TestDisableRemovesRemoteIP(t *testing.T) {
 	if r.srv.read(p.RemoteIP) != wantRemoteIP {
 		t.Error("failed disable did not restore the file")
 	}
+	if r.state(t).ApacheRestartPending {
+		t.Error("failed disable left the restart flag")
+	}
 	if err := r.installer(t).Disable(ctx); err != nil {
 		t.Fatalf("disable: %v\n%s", err, r.out)
 	}

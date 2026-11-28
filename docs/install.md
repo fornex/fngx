@@ -213,12 +213,15 @@ Limits:
   takes the address before it in `X-Forwarded-For`). Such a request can
   pass `Require ip` in another account's `.htaccess`, an application's IP
   allow-list, and write a chosen address into that site's domlog. Before
-  `enable` such requests showed the server's address. This cannot be
-  closed by choosing another header: any program on the server can open a
-  connection from any local address. Cpnginx has the same exposure (its
-  leftover file on the test server trusts the main address and 127.0.0.1).
-  A firewall rule that lets only nginx's user connect to Apache's internal
-  ports (`iptables -m owner`) would close it; the plugin does not add one.
+  `enable` such requests showed the server's address. Cpnginx has the same
+  exposure (its leftover file on the test server trusts the main address
+  and 127.0.0.1 for `X-Real-IP`). Closing it needs two measures, neither
+  of which the plugin takes yet: a firewall rule that lets only nginx's
+  user connect to Apache's internal ports (`iptables -m owner`), for the
+  direct path; and, for the path through nginx, either a single-value
+  header for Apache (`X-Real-IP`, which loses the Cloudflare visitor
+  address) or nginx dropping the incoming `X-Forwarded-For` when the
+  connection comes from a local address.
 - The address is written by `enable`. If the server's main address (or
   Apache's address in Tweak Settings) changes, run `fngx enable` again:
   `rebuild` updates nginx but not this file, and until then Apache logs
