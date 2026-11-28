@@ -172,8 +172,11 @@ The service name is left out, and the domain is still blocked, when:
   keeps its own configuration, and has to be blocked separately (two server
   blocks with one name: nginx gives it to the first it reads). The name is
   then **left open**, which the result reports in `warnings`.
-- it is not a valid domain name, or the names of all accounts cannot be
-  read (also a warning).
+- it is not a valid domain name (also a warning).
+
+An account whose data cannot be read is skipped in that check, with a
+warning: the service name is then blocked unless a readable account
+serves it.
 
 Assumption, to be confirmed when the cPanel reader is written: the service
 name is `data.userdata.servername` in the output of

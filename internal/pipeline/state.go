@@ -216,7 +216,11 @@ func (o *op) serviceNames(u model.User, sd *Domain) []model.Domain {
 // nameIndex maps every domain name and alias of every account to its
 // domain, so that a service name never takes a name that another domain
 // serves (nginx would give the name to the first of the two server blocks
-// it reads). Any account that cannot be read makes the index unusable.
+// it reads). An account that cannot be read is skipped with a warning:
+// leaving every service name open because of one broken account would be
+// the worse error (U-16). The index costs one Account call per account;
+// the cPanel reader should keep that cheap or offer an alias-aware owner
+// lookup.
 func (o *op) nameIndex() (map[model.Domain]model.Domain, error) {
 	if o.names != nil || o.namesErr != nil {
 		return o.names, o.namesErr
@@ -230,8 +234,8 @@ func (o *op) nameIndex() (map[model.Domain]model.Domain, error) {
 	for _, u := range users {
 		ud := o.user(u)
 		if ud.acctErr != nil {
-			o.namesErr = fmt.Errorf("account %q: %w", u, ud.acctErr)
-			return nil, o.namesErr
+			o.warn(fmt.Sprintf("account %q could not be read; its names were not checked against service names: %v", u, ud.acctErr))
+			continue
 		}
 		for _, dom := range ud.acct.Domains {
 			for _, n := range append([]model.Domain{dom.Name}, dom.Aliases...) {

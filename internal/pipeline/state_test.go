@@ -343,3 +343,24 @@ func TestSetStateRetryAfterUnknownOutcome(t *testing.T) {
 		t.Fatalf("retry after nginx works: %+v, %v", res, err)
 	}
 }
+
+// TestServiceNameWithUnreadableAccount: an unreadable account elsewhere
+// does not leave the service name open; it is a warning.
+func TestServiceNameWithUnreadableAccount(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	e.mustRun(f, pipeline.Target{All: true})
+	f.domain("b.test").ServiceName = "b.a.test"
+	src := f.source(t)
+	p := e.pipeline(flakySource{src, map[model.User]bool{"bob": true}}, src)
+	res, err := p.SetState(context.Background(), "b.test", model.FieldBlocked, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(e.liveFile("vhosts/b.test.conf"), "server_name b.test b.a.test;") {
+		t.Errorf("service name left open:\n%s", e.liveFile("vhosts/b.test.conf"))
+	}
+	if !strings.Contains(strings.Join(res.Warnings, "\n"), `account "bob" could not be read`) {
+		t.Errorf("warnings %q", res.Warnings)
+	}
+}
