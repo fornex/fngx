@@ -1,0 +1,689 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cpnginx
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/render"
+)
+
+// Level of a note in the migration report (I-10).
+type Level string
+
+// Levels: "error" means a setting could not be moved and a decision is
+// needed; "warning" means the site may answer differently after the
+// switch; "info" describes what was done or left out without effect.
+const (
+	LevelError   Level = "error"
+	LevelWarning Level = "warning"
+	LevelInfo    Level = "info"
+)
+
+// Note is one line of the migration report.
+type Note struct {
+	Level  Level  `json:"level"`
+	Domain string `json:"domain,omitempty"`
+	Key    string `json:"key,omitempty"`
+	Msg    string `json:"message"`
+}
+
+// Plan is the result of mapping: what the migration writes, and the
+// report.
+type Plan struct {
+	Server  model.Server                       `json:"server"`
+	Domains map[model.Domain]model.Settings    `json:"domains"`
+	Rules   map[model.Domain]render.AdminRules `json:"rules,omitempty"`
+	Notes   []Note                             `json:"notes"`
+	counts  map[Level]int
+	// client is set while values of a client file are mapped: what a
+	// cPanel user wrote can only make its own domain fall back, never stop
+	// the migration, so errors become warnings.
+	client bool
+}
+
+// Count returns how many notes have level l.
+func (p *Plan) Count(l Level) int { return p.counts[l] }
+
+func (p *Plan) note(l Level, dom, key, format string, a ...any) {
+	if p.client && l == LevelError {
+		l = LevelWarning
+	}
+	// Domain names, keys and messages may carry text from files a cPanel
+	// user controls: no control characters reach the report.
+	p.Notes = append(p.Notes, Note{Level: l, Domain: clean(dom), Key: clean(key), Msg: clean(fmt.Sprintf(format, a...))})
+	if p.counts == nil {
+		p.counts = map[Level]int{}
+	}
+	p.counts[l]++
+}
+
+// Accounts are the cPanel accounts and the primary names of their domains.
+type Accounts map[model.User][]model.Domain
+
+// Owners returns the owner of every domain of the accounts, for Read.
+func (a Accounts) Owners() Owners {
+	o := Owners{}
+	for u, doms := range a {
+		for _, d := range doms {
+			o[string(d)] = string(u)
+		}
+	}
+	return o
+}
+
+// Map turns the Cpnginx data into settings of the plugin. srv is the
+// plugin's current server layer and existing its current domain layers;
+// the migrated values are set on copies.
+func Map(d *Data, accounts Accounts, srv model.Server, existing map[model.Domain]model.Settings) *Plan {
+	p := &Plan{
+		Server:  srv,
+		Domains: map[model.Domain]model.Settings{},
+		Rules:   map[model.Domain]render.AdminRules{},
+	}
+	for _, pr := range d.Problems {
+		p.note(LevelError, "", "", "not read: %s", pr)
+	}
+	if d.PHPIni > 0 {
+		p.note(LevelWarning, "", "fpmini.json", "%d server php.ini values of Cpnginx are not moved: php.ini levels (PHP-3) are not implemented yet; they are in the backup", d.PHPIni)
+	}
+	if d.Skipped > 0 {
+		p.note(LevelInfo, "", "", "%d client files skipped: not named after a domain of the account whose home they are in", d.Skipped)
+	}
+	owner := map[string]model.User{}
+	for u, doms := range accounts {
+		for _, dom := range doms {
+			owner[string(dom)] = u
+		}
+	}
+	p.mapServer(d)
+	defaultMode := p.serverMode(d)
+
+	names := make([]string, 0, len(owner))
+	for n := range owner {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		p.mapDomain(d, model.Domain(n), owner[n], defaultMode, existing)
+	}
+	for _, src := range []map[string]bool{keys(d.Admin), keys(d.Client), keys(d.Rules)} {
+		for n := range src {
+			if _, ok := owner[n]; !ok {
+				p.note(LevelInfo, n, "", "has Cpnginx settings but is not a domain in cPanel; skipped")
+			}
+		}
+	}
+	if err := p.Server.Validate(); err != nil {
+		p.note(LevelError, "", "", "server settings: %v", err)
+	}
+	return p
+}
+
+func keys[V any](m map[string]V) map[string]bool {
+	out := map[string]bool{}
+	for k := range m {
+		out[k] = true
+	}
+	return out
+}
+
+func parseBool(s string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "on", "yes", "true":
+		return true, true
+	case "0", "off", "no", "false", "":
+		return false, true
+	}
+	return false, false
+}
+
+// seconds parses "5s", "5" or "1m" into seconds.
+func seconds(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	mult := 1
+	switch {
+	case strings.HasSuffix(s, "s"):
+		s = strings.TrimSuffix(s, "s")
+	case strings.HasSuffix(s, "m"):
+		s, mult = strings.TrimSuffix(s, "m"), 60
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > 86400/mult {
+		return 0, false
+	}
+	return n * mult, true
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// boolKey sets *dst from a switch; a bad value is reported.
+func (p *Plan) boolKey(v Values, dom, key string, dst **bool) bool {
+	s, ok := v.get(key)
+	if !ok {
+		return false
+	}
+	b, ok := parseBool(s)
+	if !ok {
+		p.note(LevelError, dom, key, "value %q is not on or off; not moved", short(s))
+		return false
+	}
+	*dst = ptr(b)
+	return true
+}
+
+// clean replaces control characters, so text from files cannot add lines
+// to the report or control a terminal.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
+// short keeps report values short and printable whatever a file holds.
+func short(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	if len(s) > 60 {
+		s = s[:60] + "..."
+	}
+	return s
+}
+
+func (p *Plan) mapServer(d *Data) {
+	st, fw := d.Settings, d.Firewall
+	srv := &p.Server
+
+	// Cache (C-1 to C-5, docs/cache.md "Not done yet").
+	p.boolKey(st, "", "PROXY_CACHE", &srv.Cache.Proxy)
+	p.boolKey(st, "", "FASTCGI_CACHE", &srv.Cache.FastCGI)
+	cs := &srv.Defaults.CacheSettings
+	if s, ok := st.get("PROXY_CACHE_VALID"); ok {
+		if t := model.CacheTime(s); t.Validate() == nil {
+			cs.Valid = &t
+		} else {
+			p.note(LevelError, "", "PROXY_CACHE_VALID", "value %q is not a time; not moved", short(s))
+		}
+	}
+	if s, ok := st.get("PROXY_CACHE_MIN_USES"); ok {
+		if n, err := strconv.Atoi(s); err == nil && n >= 1 {
+			cs.MinUses = &n
+		} else {
+			p.note(LevelError, "", "PROXY_CACHE_MIN_USES", "value %q is not a positive number; not moved", short(s))
+		}
+	}
+	p.boolKey(st, "", "PROXY_CACHE_LOCK", &cs.Lock)
+	p.boolKey(st, "", "PROXY_CACHE_REVALIDATE", &cs.Revalidate)
+	p.boolKey(st, "", "PROXY_CACHE_USE_STALE", &cs.UseStale)
+	for _, k := range []string{"VALID", "MIN_USES", "LOCK", "REVALIDATE", "USE_STALE"} {
+		a, aok := st.get("PROXY_CACHE_" + k)
+		b, bok := st.get("FASTCGI_CACHE_" + k)
+		if bok && (!aok || !sameSetting(a, b)) {
+			p.note(LevelWarning, "", "FASTCGI_CACHE_"+k,
+				"the plugin has one value for both caches; the proxy cache value %q is used, not %q", short(a), short(b))
+		}
+	}
+
+	// Firewall, server part (S-5, S-6; docs/firewall.md).
+	f := &srv.Firewall
+	if s, ok := fw.get("LIMIT_REQ_PERCLIENTIP"); ok {
+		p.rate(s, "LIMIT_REQ_PERCLIENTIP", &f.ReqIPRate)
+	}
+	if s, ok := fw.get("LIMIT_REQ_PERVIRTUALSERVER"); ok {
+		p.rate(s, "LIMIT_REQ_PERVIRTUALSERVER", &f.ReqHostRate)
+	}
+	for _, t := range []struct {
+		key string
+		dst **int
+	}{
+		{"CLIENT_HEADER_TIMEOUT", &f.ClientHeaderTimeout},
+		{"CLIENT_BODY_TIMEOUT", &f.ClientBodyTimeout},
+		{"KEEPALIVE_TIMEOUT", &f.KeepaliveTimeout},
+	} {
+		if s, ok := fw.get(t.key); ok {
+			if n, ok := seconds(s); ok {
+				*t.dst = ptr(n)
+			} else {
+				p.note(LevelError, "", t.key, "value %q is not a time; not moved", short(s))
+			}
+		}
+	}
+	if s, ok := fw.get("KEEPALIVE_REQUEST"); ok {
+		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+			f.KeepaliveRequests = ptr(n)
+		} else {
+			p.note(LevelError, "", "KEEPALIVE_REQUEST", "value %q is not a number; not moved", short(s))
+		}
+	}
+	if len(d.Deny) > 0 {
+		f.Deny = nil // the list of Cpnginx replaces the plugin's, so a second run gives the same result
+	}
+	seen := map[model.IPBlock]bool{}
+	for _, raw := range d.Deny {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			p.note(LevelError, "", "deny.json", "entry %s has an unknown format; not moved", short(string(raw)))
+			continue
+		}
+		b, err := model.ParseIPBlock(s)
+		if err != nil {
+			p.note(LevelError, "", "deny.json", "entry %q: %v; not moved", short(s), err)
+			continue
+		}
+		if seen[b] {
+			continue
+		}
+		seen[b] = true
+		if f.Deny == nil {
+			f.Deny = &[]model.IPBlock{}
+		}
+		*f.Deny = append(*f.Deny, b)
+	}
+
+	// Firewall switches: server defaults of the domain settings.
+	p.firewallSwitches(fw, "", &srv.Defaults.FirewallSettings, fw)
+	p.unsupported(st, fw, "")
+}
+
+// sameSetting compares two Cpnginx values the way they mean.
+func sameSetting(a, b string) bool {
+	if x, ok := parseBool(a); ok {
+		if y, ok := parseBool(b); ok {
+			return x == y
+		}
+	}
+	return a == b
+}
+
+func (p *Plan) rate(s, key string, dst **model.Rate) {
+	// Cpnginx stores a number; its form labels it per second
+	// (docs/discovery/cpnginx-settings.md: assumption).
+	r := model.Rate(s + "r/s")
+	if r.Validate() != nil {
+		p.note(LevelError, "", key, "value %q is not a request rate; not moved", short(s))
+		return
+	}
+	*dst = &r
+}
+
+// firewallSwitches maps the on/off switches of v into fs. srv are the
+// server's firewall values, for the limits behind the switches.
+func (p *Plan) firewallSwitches(v Values, dom string, fs *model.FirewallSettings, srv Values) {
+	if s, ok := v.get("REQ_MODULE"); ok {
+		if b, ok := parseBool(s); ok {
+			fs.ReqIP, fs.ReqHost = ptr(b), ptr(b)
+		}
+	}
+	if s, ok := v.get("LIMIT_CONN"); ok {
+		if b, ok := parseBool(s); ok {
+			ip, host := 0, 0
+			var e1, e2 error
+			if b {
+				ip, e1 = strconv.Atoi(get(srv, "LIMIT_CONN_PERCLIENTIP"))
+				host, e2 = strconv.Atoi(get(srv, "LIMIT_CONN_PERVIRTUALSERVER"))
+			}
+			if e1 != nil || e2 != nil || ip < 0 || host < 0 {
+				p.note(LevelError, dom, "LIMIT_CONN", "the connection limits are not numbers; not moved")
+			} else {
+				fs.ConnIP, fs.ConnHost = ptr(ip), ptr(host)
+			}
+		}
+	}
+	p.boolKey(v, dom, "USER_AGENT_ATTACK_PROTECTION", &fs.BadUA)
+	p.boolKey(v, dom, "SCANNER_ATTACK_PROTECTION", &fs.Scanners)
+	p.boolKey(v, dom, "PROTECT_SQL_INJECTION", &fs.SQLi)
+	p.boolKey(v, dom, "PROTECT_FILE_INJECT", &fs.FileInj)
+	p.boolKey(v, dom, "REFERRER_SPAM_PROTECHTION", &fs.RefererSpam) // spelled so by Cpnginx
+	var frame *bool
+	if p.boolKey(v, dom, "XFRAME_ATTACK_PROTECTION", &frame) {
+		// Cpnginx sends "X-Frame-Options: SAMEORIGIN" when it is on
+		// (docs/discovery/cpnginx-behaviour.md).
+		o := model.FrameOff
+		if *frame {
+			o = model.FrameSameOrigin
+		}
+		fs.FrameOptions = &o
+	}
+}
+
+func get(v Values, key string) string {
+	s, _ := v.get(key)
+	return s
+}
+
+// Cpnginx switches without an equivalent in the plugin. Reported when on.
+var noEquivalent = map[string]string{
+	"XSS_PROTECTION":          `Cpnginx adds "X-XSS-Protection: 1; mode=block"; the plugin does not send this header (its fw_xss is a request filter, not this header)`,
+	"PROTECT_COMMON_EXPLOITS": "no equivalent filter in the plugin",
+	"RANGE_PROTECTION":        "Cpnginx's limit is not documented; set fw_max_ranges by hand if needed",
+	"HTTP_METHOD_ENABLE":      "Cpnginx's method list is not documented; set fw_methods by hand if needed",
+	"SLOWLORIS_DOS":           "the plugin has the timeouts, not a separate switch",
+	"SYMLINK_ATTACK":          "no equivalent in the plugin yet",
+}
+
+// Settings the plugin does not have yet. Reported when their value differs
+// from the plugin's behaviour.
+var notYet = []struct {
+	key, off, why string
+	level         Level
+}{
+	{"DIRECTORY_LIST", "0", "directory listing (U-5) is not implemented: directories without an index file answer 403", LevelWarning},
+	{"HOT_LINK_PROTECTION", "0", "hotlink protection (U-5) is not implemented", LevelWarning},
+	{"USERDIR_STATUS", "0", "userdir (U-5) is not implemented", LevelWarning},
+	{"MOD_MP4", "0", "MP4 pseudo-streaming (U-5) is not configured; files are still served", LevelInfo},
+	{"MOD_FLV", "0", "FLV pseudo-streaming (U-5) is not configured; files are still served", LevelInfo},
+	{"HTTPS_REDIRECTION", "0", "HTTP to HTTPS redirect (U-8) is not implemented", LevelWarning},
+	{"WWW_REDIRECTION", "none", "www redirect (U-8) is not implemented", LevelWarning},
+	{"MOD_SECURITY", "0", "ModSecurity rules (S-1, S-2) are not installed by the plugin yet", LevelWarning},
+}
+
+// unsupported reports the values of v (and the firewall switches of fw)
+// the plugin cannot represent. For a domain, v holds only the values that
+// differ from the server's, so each difference is reported once.
+func (p *Plan) unsupported(v, fw Values, dom string) {
+	for _, key := range sortedKeys(noEquivalent) {
+		if s, ok := fw.get(key); ok {
+			if b, ok := parseBool(s); ok && b {
+				p.note(LevelWarning, dom, key, "on in Cpnginx; %s", noEquivalent[key])
+			}
+		}
+	}
+	for _, n := range notYet {
+		if s, ok := v.get(n.key); ok && !sameSetting(s, n.off) {
+			p.note(n.level, dom, n.key, "%q in Cpnginx; %s", short(s), n.why)
+		}
+	}
+	if s, ok := v.get("SSL_PROTOCOLS"); ok && (strings.Contains(s+" ", "TLSv1 ") || strings.Contains(s, "TLSv1.1")) {
+		p.note(LevelWarning, dom, "SSL_PROTOCOLS", "Cpnginx allows %q; the plugin allows TLSv1.2 and TLSv1.3 only, so very old clients lose HTTPS", short(s))
+	}
+	if s, ok := v.get("MAX_BODY_SIZE"); ok {
+		l := LevelInfo
+		if n, ok := sizeBytes(s); !ok || n > 1<<30 {
+			l = LevelWarning // uploads Cpnginx accepted would get 413
+		}
+		p.note(l, dom, "MAX_BODY_SIZE", "Cpnginx: %q; the plugin's client_max_body_size is 1g", short(s))
+	}
+	if s, ok := v.get("HTTP2"); ok && sameSetting(s, "0") {
+		p.note(LevelWarning, dom, "HTTP2", "off in Cpnginx; the plugin always offers HTTP/2")
+	}
+	if s, ok := v.get("HTTP3"); ok && sameSetting(s, "0") {
+		p.note(LevelInfo, dom, "HTTP3", "off in Cpnginx; the plugin offers HTTP/3")
+	}
+	if s, ok := v.get("APPS"); ok && s != "none" && s != "" {
+		p.note(LevelWarning, dom, "APPS", "Cpnginx default application template %q is not moved", short(s))
+	}
+	if s, ok := v.get("STATIC_FILES"); ok {
+		p.note(LevelInfo, dom, "STATIC_FILES", "Cpnginx serves %d extensions itself in hybrid mode; the plugin uses its own list (M-7)", len(strings.Split(s, "|")))
+	}
+	for _, k := range []string{"BODY_BUFFER_SIZE", "PROXY_BUFFERING", "PROXY_SEND_TIMEOUT", "PROXY_READ_TIMEOUT", "PROXY_CONNECT_TIMEOUT",
+		"PROXY_BUFFER_SIZE", "PROXY_BUFFERS", "PROXY_BUSY_BUFFERS_SIZE", "PROXY_TEMP_FILE_WRITE_SIZE", "PROXY_HTTP_VERSION",
+		"PROXY_SET_HEADER_CONNECTION"} {
+		if s, ok := v.get(k); ok {
+			p.note(LevelInfo, dom, k, "Cpnginx: %q; proxy tuning (U-2) is not configurable in the plugin yet", short(s))
+		}
+	}
+	if dom == "" {
+		if s, ok := v.get("PHP_FPM"); ok {
+			p.note(LevelInfo, "", "PHP_FPM", "Cpnginx default PHP %q is used for domains in nginx mode without their own version", short(normalizePHP(s)))
+		}
+	}
+}
+
+// serverMode is the mode of domains without their own Cpnginx file.
+func (p *Plan) serverMode(d *Data) string {
+	if s, ok := d.Settings.get("WEB_SERVER"); ok {
+		switch {
+		case s == "proxy" || s == "hybrid" || s == "nginx", d.Templates[s] == "apps":
+			return s
+		}
+		p.note(LevelError, "", "WEB_SERVER", "server default template %q is not a mode or an application template; hybrid is used for domains without their own file", short(s))
+		return "hybrid"
+	}
+	p.note(LevelWarning, "", "WEB_SERVER", "no server default mode in Cpnginx; hybrid is assumed")
+	return "hybrid"
+}
+
+// Templates of group "custom" that the customer's billing uses as domain
+// states (SPEC U-14 to U-16). The mode under them is not stored by
+// Cpnginx; they get hybrid mode, what the billing sets when it lifts them
+// (customer decision, 28 November 2026).
+var stateTemplates = map[string]func(*model.DomainState){
+	"req_limit": func(s *model.DomainState) { s.RequestLimited = ptr(true) },
+	"suspend":   func(s *model.DomainState) { s.Blocked = ptr(true) },
+}
+
+func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode string, existing map[model.Domain]model.Settings) {
+	n := string(dom)
+	for _, msg := range d.DomainProblems[n] {
+		p.note(LevelWarning, n, "", "%s", msg)
+	}
+	client := Values{}
+	if cf, ok := d.Client[n]; ok && cf.User == string(u) {
+		client = cf.Values
+	}
+	var st model.Settings
+
+	p.client = true
+	// Mode (M-3, T-4). The client part holds a template name.
+	tmpl, own := client.get("WEB_SERVER")
+	if !own {
+		tmpl = defaultMode
+	}
+	mode, app, state := p.template(d, n, tmpl)
+	st.Mode = &mode
+	if app != nil {
+		st.AppTemplate = app
+	}
+	if state != nil {
+		state(&st.DomainState)
+	}
+	if !own {
+		p.note(LevelInfo, n, "WEB_SERVER", "no mode in its own Cpnginx settings; the server default %q is used", short(tmpl))
+	}
+
+	// PHP version, only meaningful in nginx mode (PHP-1); the server
+	// default applies when the domain has none.
+	php, ownPHP := client.get("PHP_FPM")
+	if !ownPHP {
+		php, ownPHP = d.Settings.get("PHP_FPM")
+		p.client = false // a bad server value is root's error
+	}
+	if ownPHP && mode == model.ModeNginx {
+		v := normalizePHP(php)
+		if pv, err := model.ParsePHPVersion(v); err != nil {
+			p.note(LevelError, n, "PHP_FPM", "value %q: %v; not moved", short(php), err)
+		} else {
+			st.PHPVersion = &pv
+			if len(d.PHPVersions) > 0 && v == d.PHPVersions[0] {
+				p.note(LevelWarning, n, "PHP_FPM", "%s is the first version in Cpnginx's list; its form may have stored it without the admin choosing it", v)
+			}
+		}
+	}
+
+	p.client = true
+
+	// Cache of the domain's mode (C-2).
+	cacheKey, allowed := "PROXY_CACHE", p.Server.Cache.Proxy
+	if mode == model.ModeNginx {
+		cacheKey, allowed = "FASTCGI_CACHE", p.Server.Cache.FastCGI
+	}
+	var cache *bool
+	if p.boolKey(client, n, cacheKey, &cache) && *cache {
+		st.Cache = cache
+		if allowed == nil || !*allowed {
+			p.note(LevelWarning, n, cacheKey, "on for the domain but not allowed on the server; stays off until the server allows it")
+		}
+	}
+
+	// Firewall switches: only those that differ from the server defaults.
+	var fs model.FirewallSettings
+	p.firewallSwitches(client, n, &fs, d.Firewall)
+	st.FirewallSettings = diffFirewall(p.Server.Defaults.FirewallSettings, fs)
+	p.unsupported(diffValues(client, d.Settings, d.Firewall), diffValues(client, d.Settings, d.Firewall), n)
+	p.client = false
+
+	// Admin part: values the admin changed for this domain (I-10).
+	if admin, ok := d.Admin[n]; ok {
+		diff := diffValues(admin, d.Settings, nil)
+		p.unsupported(diff, Values{}, n)
+	}
+
+	// States set in the plugin since its installation (billing, U-14) stay.
+	if cur, ok := existing[dom]; ok {
+		if cur.Blocked != nil && st.Blocked == nil {
+			st.Blocked = cur.Blocked
+		}
+		if cur.RequestLimited != nil && st.RequestLimited == nil {
+			st.RequestLimited = cur.RequestLimited
+		}
+		if changed := cur.Diff(st); len(changed) > 0 {
+			p.note(LevelInfo, n, "", "replaces the plugin's current settings of the domain (changed: %v); the current ones are in the backup", changed)
+		}
+	}
+
+	if err := st.Validate(); err != nil {
+		p.note(LevelError, n, "", "settings: %v; not moved, nor its admin rules", err)
+		return
+	}
+	p.Domains[dom] = st
+
+	if r, ok := d.Rules[n]; ok {
+		p.Rules[dom] = render.AdminRules{
+			HTTPRewrite: r["http.rewrite"], HTTPInclude: r["http.include"],
+			HTTPSRewrite: r["https.rewrite"], HTTPSInclude: r["https.include"],
+		}
+		p.note(LevelInfo, n, "rules", "admin rules moved: %s", strings.Join(sortedKeys(r), ", "))
+		for kind, text := range r {
+			if strings.Contains(text, "/usr/local/nginx") || strings.Contains(strings.ToLower(text), "cpnginx") {
+				p.note(LevelWarning, n, "rules", "%s refers to Cpnginx's files, which go away when Cpnginx is removed; check it", kind)
+			}
+		}
+	}
+}
+
+// diffValues keeps the values of v that differ from the same key in
+// either server file (a key missing from both is kept).
+func diffValues(v, server, firewall Values) Values {
+	out := Values{}
+	for k, x := range v {
+		same := false
+		for _, src := range []Values{server, firewall} {
+			if y, ok := src[k]; ok && y.Null == x.Null && sameSetting(y.S, x.S) {
+				same = true
+			}
+		}
+		if !same {
+			out[k] = x
+		}
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// diffFirewall keeps the values of fs that differ from the defaults def.
+func diffFirewall(def, fs model.FirewallSettings) model.FirewallSettings {
+	var out model.FirewallSettings
+	setIf := func(d, v *bool, dst **bool) {
+		if v != nil && (d == nil || *d != *v) {
+			*dst = v
+		}
+	}
+	setIntIf := func(d, v *int, dst **int) {
+		if v != nil && (d == nil || *d != *v) {
+			*dst = v
+		}
+	}
+	setIf(def.ReqIP, fs.ReqIP, &out.ReqIP)
+	setIf(def.ReqHost, fs.ReqHost, &out.ReqHost)
+	setIntIf(def.ConnIP, fs.ConnIP, &out.ConnIP)
+	setIntIf(def.ConnHost, fs.ConnHost, &out.ConnHost)
+	setIf(def.BadUA, fs.BadUA, &out.BadUA)
+	setIf(def.Scanners, fs.Scanners, &out.Scanners)
+	setIf(def.SQLi, fs.SQLi, &out.SQLi)
+	setIf(def.FileInj, fs.FileInj, &out.FileInj)
+	setIf(def.RefererSpam, fs.RefererSpam, &out.RefererSpam)
+	if fs.FrameOptions != nil && (def.FrameOptions == nil || *def.FrameOptions != *fs.FrameOptions) {
+		out.FrameOptions = fs.FrameOptions
+	}
+	return out
+}
+
+// template maps a Cpnginx template name to a mode, an application template
+// and a domain state.
+func (p *Plan) template(d *Data, dom, name string) (model.Mode, *model.TemplateName, func(*model.DomainState)) {
+	switch name {
+	case "proxy":
+		return model.ModeProxy, nil, nil
+	case "hybrid":
+		return model.ModeHybrid, nil, nil
+	case "nginx":
+		return model.ModeNginx, nil, nil
+	}
+	if set, ok := stateTemplates[name]; ok {
+		p.note(LevelInfo, dom, "WEB_SERVER", "template %q becomes hybrid mode with the domain state it stands for (customer decision, 28.11.2026)", name)
+		return model.ModeHybrid, nil, set
+	}
+	switch d.Templates[name] {
+	case "apps":
+		t, err := model.ParseTemplateName(strings.ToLower(name))
+		if err != nil {
+			p.note(LevelError, dom, "WEB_SERVER", "application template %q: %v; hybrid mode kept", short(name), err)
+			return model.ModeHybrid, nil, nil
+		}
+		p.note(LevelWarning, dom, "WEB_SERVER", "application template %q: nginx mode with app template %q; it needs PHP-FPM and the template to exist in the plugin", name, t)
+		return model.ModeNginx, &t, nil
+	case "custom":
+		p.note(LevelError, dom, "WEB_SERVER", "custom template %q has no equivalent; hybrid mode used, decide by hand (T-3)", short(name))
+		return model.ModeHybrid, nil, nil
+	}
+	p.note(LevelError, dom, "WEB_SERVER", "unknown template %q; hybrid mode used", short(name))
+	return model.ModeHybrid, nil, nil
+}
+
+// normalizePHP turns "php73" into "ea-php73"; settings.json uses the short
+// form while the domain files and fpm.json use the package name.
+func normalizePHP(s string) string {
+	if strings.HasPrefix(s, "php") {
+		return "ea-" + s
+	}
+	return s
+}
+
+// sizeBytes parses an nginx size: a number with an optional k, m or g.
+func sizeBytes(s string) (int64, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	mult := int64(1)
+	switch {
+	case strings.HasSuffix(s, "k"):
+		mult, s = 1<<10, strings.TrimSuffix(s, "k")
+	case strings.HasSuffix(s, "m"):
+		mult, s = 1<<20, strings.TrimSuffix(s, "m")
+	case strings.HasSuffix(s, "g"):
+		mult, s = 1<<30, strings.TrimSuffix(s, "g")
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 || n > 1<<40/mult {
+		return 0, false
+	}
+	return n * mult, true
+}

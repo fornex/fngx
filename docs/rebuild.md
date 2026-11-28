@@ -17,9 +17,13 @@ The cPanel data is read from cPanel's own files; see
 JSON file in this project's own fixture format, described in
 `internal/pipeline/fixture`, for tests.
 
-> **Not ready for production.** PHP-FPM sockets, admin and client rules
-> and application templates have no source yet outside the fixture file,
-> so domains in nginx mode fail for lack of a PHP-FPM socket.
+The admin's rules (T-6) are read from `SETTINGS/admin-rules/<domain>/`
+(`/etc/fngx/settings/admin-rules` by default), where `fngx migrate
+cpnginx` puts the rules of Cpnginx ([migrate.md](migrate.md)).
+
+> **Not ready for production.** PHP-FPM sockets, client rules and
+> application templates have no source yet outside the fixture file, so
+> domains in nginx mode fail for lack of a PHP-FPM socket.
 
 ## Commands
 

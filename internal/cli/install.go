@@ -152,7 +152,7 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 		cfg.Log = slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	}
 	if needSource {
-		src, extras, closeSrc, err := openSource(f.source)
+		src, extras, closeSrc, err := openSource(&f.p, f.source)
 		if err != nil {
 			return fail(ExitError, fmt.Errorf("source: %w", err))
 		}
