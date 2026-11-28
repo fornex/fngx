@@ -339,7 +339,7 @@ func runHookReconcile(args []string, stdout, stderr io.Writer) int {
 // earlier one cached, and runs Reconcile on the target that target
 // returns.
 func (f *reconcileFlags) reconcile(ctx context.Context, target func(pipeline.Source) (pipeline.Target, []string)) (*pipeline.Report, error) {
-	src, extras, closeSrc, err := openSource(f.source)
+	src, extras, closeSrc, err := openSource(&f.p, f.source)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
