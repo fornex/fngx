@@ -43,7 +43,7 @@ the nginx documentation; the templates link the pages they rely on.
   PHP-FPM socket (M-9). If the domain selects an application template, it is
   included in place of the default `location /`.
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
-  `firewall`, `firewall_http`, `includes`, `proxy`.
+  `firewall`, `firewall_http`, `cache`, `cache_http`, `includes`, `proxy`.
 
 All modes set `root` to the document root and `disable_symlinks if_not_owner`
 ([disable_symlinks](https://nginx.org/en/docs/http/ngx_http_core_module.html#disable_symlinks)):
@@ -90,6 +90,10 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
   admin or client includes, or if `firewall_http` comes after the first
   server block. A template written before the firewall therefore can never
   turn it off silently.
+- Likewise `{{template "cache_http" .}}` outside the server blocks and
+  `{{template "cache" .}}` in every server block (C-1 to C-9;
+  [cache.md](cache.md)). Rendering fails for a domain whose cache or browser
+  expiry is on if either is missing.
 - A syntax error stops the generator when it loads templates. An unknown
   variable fails rendering of the domains in that mode. The generated file
   is then checked with `nginx -t` before it can go live (T-9).
@@ -273,6 +277,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].AdminInclude` | Arg or nil | Include path of the admin include file for this scheme. |
 | `.Servers[].ClientRules` | Arg or nil | Include path of the client rules (same file for both schemes). |
 | `.Servers[].Firewall[]` | list of Arg | Firewall include paths for this server block: the common file first, then the domain's own if it turns any feature on (S-6). Use the `firewall` helper. |
+| `.Servers[].Cache` | Arg or nil | Include path of the domain's server-level cache file, when its cache or browser expiry is on (C-1 to C-9). Use the `cache` helper. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |
@@ -283,6 +288,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.PHP.Pass` | Arg | `fastcgi_pass` target, `unix:/path/to/socket`. |
 | `.App` | Arg or nil | Include path of the selected application template (nginx mode). |
 | `.FirewallHTTP` | Arg or nil | Include path of the domain's http-level firewall file (its own address list); goes outside the server blocks. Use the `firewall_http` helper. |
+| `.CacheHTTP` | Arg or nil | Include path of the domain's http-level cache file (cache directory and keys zone, browser expiry map); goes outside the server blocks. Use the `cache_http` helper. |
 
 Inside `{{range .Servers}}`, `.` is the server and `$` is the root object, as
 in the built-in templates (`{{$.Root}}`).

@@ -450,6 +450,7 @@ func (o *op) prepareServer() error {
 		return fmt.Errorf("pipeline: server data: %w", err)
 	}
 	o.rsrv = p.cfg.Server
+	o.rsrv.Cache = srv.Cache // server cache switches and values (C-1, C-2, C-7)
 	o.rsrv.Addresses = sd.Addresses
 	o.rsrv.Dedicated = sd.Dedicated
 	if sd.Apache != nil {

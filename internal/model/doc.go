@@ -33,6 +33,15 @@
 // the admin's lists are in [ServerFirewall], the "firewall" object of the
 // server file. docs/firewall.md describes them.
 //
+// # Cache
+//
+// The nginx cache (C-1 to C-9) works the same way: "cache" switches it
+// per domain, the embedded [CacheSettings] add the "cache_*" tuning and
+// "static_expires", and [ServerCache], the "cache" object of the server
+// file, allows each cache kind on the server and holds the values nginx
+// only accepts in the http context. cache.go has their code; docs/cache.md
+// describes them.
+//
 // # Safety
 //
 // Values are checked against narrow character sets so they are safe to

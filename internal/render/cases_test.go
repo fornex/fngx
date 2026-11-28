@@ -208,9 +208,59 @@ var cases = []renderCase{
 		})
 		return e.baseServer(), d
 	}},
+	// Cache (C-1 to C-9): the proxy cache in proxy and hybrid mode, the
+	// FastCGI cache in nginx mode, the browser expiry on its own.
+	{"proxy-cache-tls", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		s.Cache = model.ServerCache{Proxy: ptr(true)}
+		d := e.domain("example.com", model.ModeProxy)
+		d.Aliases = []model.Domain{"www.example.com"}
+		d.TLS = e.tls("example.com")
+		withCache(&d, s.Cache, model.Settings{Cache: ptr(true)})
+		return s, d
+	}},
+	{"hybrid-cache-expires-firewall", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		s.Cache = model.ServerCache{Proxy: ptr(true), ZoneMB: ptr(4), MaxSizeMB: ptr(256), Inactive: ptr(model.CacheTime("1d"))}
+		d := e.domain("example.net", model.ModeHybrid)
+		d.TLS = e.tls("example.net")
+		d.Settings.Firewall = resolveFirewall(model.FirewallSettings{FrameOptions: ptr(model.FrameSameOrigin), ReqIP: ptr(true)})
+		withCache(&d, s.Cache, model.Settings{Cache: ptr(true), CacheSettings: model.CacheSettings{
+			StaticExpires: ptr(model.Expiry("7d")), UseStale: ptr(false),
+		}})
+		return s, d
+	}},
+	{"nginx-cache-tuned", func(t testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		s.Cache = model.ServerCache{FastCGI: ptr(true)}
+		d := e.domain("example.org", model.ModeNginx)
+		d.TLS = e.tls("example.org")
+		d.Settings.AppTemplate.Value = "generic-php"
+		d.Client = clientRules(t)
+		withCache(&d, s.Cache, model.Settings{Cache: ptr(true), CacheSettings: model.CacheSettings{
+			Valid: ptr(model.CacheTime("1h")), MinUses: ptr(3), Lock: ptr(false), Revalidate: ptr(true),
+			StaticExpires: ptr(model.ExpiryMax),
+		}})
+		return s, d
+	}},
+	{"nginx-expires-only", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		d := e.domain("example.com", model.ModeNginx)
+		withCache(&d, s.Cache, model.Settings{Cache: ptr(true), CacheSettings: model.CacheSettings{StaticExpires: ptr(model.Expiry("30d"))}})
+		return s, d
+	}},
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// withCache resolves a domain layer's cache settings against a server
+// whose cache switches are c, with the domain's mode.
+func withCache(d *Domain, c model.ServerCache, dom model.Settings) {
+	m := d.Settings.Mode.Value
+	dom.Mode = &m
+	eff := model.Resolve(model.Server{Cache: c}, model.Settings{}, dom)
+	d.Settings.Cache, d.Settings.CacheTuning = eff.Cache, eff.CacheTuning
+}
 
 // resolveFirewall resolves a domain layer against built-in values.
 func resolveFirewall(f model.FirewallSettings) model.FirewallEffective {
@@ -276,6 +326,18 @@ var mainCases = []mainCase{
 	{"main-firewall", func(e *env) Server { // S-5, S-6, U-3
 		s := e.baseServer()
 		s.Firewall = serverFirewallFull()
+		return s
+	}},
+	{"main-cache", func(e *env) Server { // C-6, C-7
+		s := e.baseServer()
+		s.Cache = model.ServerCache{Proxy: ptr(true), SessionCookies: ptr([]model.CookieName{"sid", "my.app_*", "PHPSESSID"})}
+		s.StaticExtensions = []string{"css", "js"}
+		return s
+	}},
+	{"main-cache-empty-lists", func(e *env) Server { // C-6, C-7
+		s := e.baseServer()
+		s.Cache = model.ServerCache{SessionCookies: ptr([]model.CookieName{})}
+		s.StaticExtensions = nil
 		return s
 	}},
 }

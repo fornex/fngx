@@ -85,5 +85,8 @@ http {
     # Firewall, http level (S-5, S-6).
     include firewall/http.conf;
 
+    # Cache, http level (C-6, C-7).
+    include cache/http.conf;
+
     include vhosts/*.conf;
 }
