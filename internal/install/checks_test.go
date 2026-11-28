@@ -99,6 +99,16 @@ func TestCheckLeftovers(t *testing.T) {
 		}
 	}
 
+	// Once disabled (by -clean-cpnginx), it is only described.
+	s.units["nginx.service"].enabled = false
+	f = nil
+	checker{sys: s, p: DefaultPaths()}.checkLeftovers(ctx, &f)
+	for _, x := range f {
+		if strings.Contains(x.Msg, "nginx.service") && x.Level != LevelInfo {
+			t.Errorf("disabled leftover unit: %+v", x)
+		}
+	}
+
 	// A running nginx.service is another nginx: refused.
 	s.units["nginx.service"].active = true
 	s.write("/usr/local/nginx/sbin/nginx", "x")

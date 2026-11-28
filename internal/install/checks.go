@@ -276,6 +276,9 @@ func (c checker) checkLeftovers(ctx context.Context, f *Findings) {
 	case n == nil:
 	case n.info.Active == "active":
 		f.add(LevelError, "nginx-unit", "stop and remove the other nginx first", "another nginx runs as nginx.service (%s)", n.info.ExecPath)
+	case n.stale && n.info.UnitFile != "enabled":
+		f.add(LevelInfo, "cpnginx-leftover", "the plugin does not use it; remove it by hand if it is not needed",
+			"nginx.service (%s, %s) starts %s, which does not exist: probably left by a removed Cpnginx", n.info.Fragment, n.info.UnitFile, n.info.ExecPath)
 	case n.stale:
 		f.add(LevelWarning, "cpnginx-leftover", "harmless for the plugin, which uses "+UnitName+"; "+clean,
 			"nginx.service (%s, %s) starts %s, which does not exist: probably left by a removed Cpnginx", n.info.Fragment, n.info.UnitFile, n.info.ExecPath)
