@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -95,11 +96,11 @@ func notes(p *Plan, dom, key string) []Note {
 
 func mustPlan(t *testing.T, fsys fs.FS) *Plan {
 	t.Helper()
-	d, err := Read(fsys)
+	d, err := Read(fsys, accounts().Owners())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Map(d, accounts(), model.Server{})
+	return Map(d, accounts(), model.Server{}, nil)
 }
 
 // I-8: the server defaults of Cpnginx become the plugin's server layer.
@@ -183,7 +184,8 @@ func TestMapDomains(t *testing.T) {
 		t.Errorf("blocked: %+v", st)
 	}
 	odd := p.Domains["odd.example.org"]
-	if mode("odd.example.org") != model.ModeHybrid || notes(p, "odd.example.org", "WEB_SERVER")[0].Level != LevelError {
+	// A custom template in the user's file: a warning for that domain only.
+	if mode("odd.example.org") != model.ModeHybrid || notes(p, "odd.example.org", "WEB_SERVER")[0].Level != LevelWarning {
 		t.Errorf("custom template: %+v", notes(p, "odd.example.org", ""))
 	}
 	// Only the switch that differs from the server default is written.
@@ -196,7 +198,7 @@ func TestMapDomains(t *testing.T) {
 	}
 	found := false
 	for _, n := range notes(p, "example.com", "") {
-		found = found || strings.Contains(n.Msg, "not of the owner")
+		found = found || strings.Contains(n.Msg, "home of another account")
 	}
 	if !found {
 		t.Errorf("foreign file not reported: %+v", notes(p, "example.com", ""))
@@ -236,8 +238,15 @@ func TestMapBadValues(t *testing.T) {
 	if p.Server.Firewall.Deny != nil || len(notes(p, "", "deny.json")) != 2 {
 		t.Errorf("deny: %v %+v", p.Server.Firewall.Deny, notes(p, "", "deny.json"))
 	}
-	if p.Count(LevelError) == 0 {
-		t.Error("no errors counted")
+	// Bad values in client files are the user's: warnings for that domain,
+	// never errors that stop the migration (N-6). deny.json is root's.
+	for _, n := range p.Notes {
+		if n.Level == LevelError && n.Domain != "" {
+			t.Errorf("client value counted as an error: %+v", n)
+		}
+	}
+	if p.Count(LevelError) != 2 {
+		t.Errorf("errors = %d, want the 2 of deny.json", p.Count(LevelError))
 	}
 }
 
@@ -245,14 +254,14 @@ func TestMapBadValues(t *testing.T) {
 func TestReadRefusesSymlinks(t *testing.T) {
 	fsys := serverFS()
 	fsys["home/user1/.cpnginx/example.com.json"] = &fstest.MapFile{Data: []byte("etc/shadow"), Mode: fs.ModeSymlink}
-	d, err := Read(fsys)
+	d, err := Read(fsys, accounts().Owners())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := d.Client["example.com"]; ok && d.Client["example.com"][0].User == "user1" {
+	if _, ok := d.Client["example.com"]; ok {
 		t.Error("symlinked file read")
 	}
-	if len(d.Problems) == 0 {
+	if len(d.DomainProblems["example.com"]) == 0 {
 		t.Error("symlink not reported")
 	}
 }
@@ -272,11 +281,10 @@ func TestParseValues(t *testing.T) {
 	}
 }
 
-// I-10: the backup holds the Cpnginx files; Apply writes the plan.
-func TestBackupAndApply(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "server")
-	for name, f := range serverFS() {
+// writeTree writes a MapFS to a directory.
+func writeTree(t *testing.T, root string, m fstest.MapFS) {
+	t.Helper()
+	for name, f := range m {
 		p := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -285,8 +293,38 @@ func TestBackupAndApply(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fsys := os.DirFS(root)
-	archive, err := Backup(fsys, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC))
+}
+
+// I-10: the backup holds the Cpnginx files and the plugin's settings;
+// Apply writes the plan.
+func TestBackupAndApply(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server")
+	writeTree(t, root, serverFS())
+	writeTree(t, root, fstest.MapFS{"etc/cpnginx/templates/custom/proxy.conf": file("# admin template\n")})
+	host, err := OpenHost(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close() }()
+	d, err := Read(host, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(dir, "settings")
+	st, err := store.Open(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A domain blocked by the billing after the plugin was installed.
+	if err := st.SaveDomain("example.com", model.Settings{DomainState: model.DomainState{Blocked: ptr(true)}}); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := st.LoadAllDomains()
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := Backup(d, []string{settings}, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,35 +332,122 @@ func TestBackupAndApply(t *testing.T) {
 		t.Fatalf("archive: %v %v", fi, err)
 	}
 	names := tarNames(t, archive)
-	for _, want := range []string{"etc/cpnginx/data/settings.json", "home/user1/.cpnginx/example.com.json", "home2/user2/.cpnginx/example.com.json", "usr/local/nginx/conf/vhost.d/example.com.rewrite"} {
+	for _, want := range []string{"etc/cpnginx/data/settings.json", "home/user1/.cpnginx/example.com.json",
+		"usr/local/nginx/conf/vhost.d/example.com.rewrite", "etc/cpnginx/templates/custom/proxy.conf",
+		strings.TrimPrefix(filepath.ToSlash(filepath.Join(settings, "domains", "example.com")), "/")} {
 		if !slices.Contains(names, want) {
 			t.Errorf("archive lacks %s: %v", want, names)
 		}
 	}
-	if _, err := Backup(fsys, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC)); err == nil {
+	// A file of a domain user2 does not own is not even read.
+	if slices.Contains(names, "home2/user2/.cpnginx/example.com.json") {
+		t.Error("foreign client file copied")
+	}
+	if _, err := Backup(d, nil, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC)); err == nil {
 		t.Error("existing archive overwritten")
 	}
 
-	plan := mustPlan(t, fsys)
-	st, err := store.Open(filepath.Join(dir, "settings"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rules := adminrules.Open(filepath.Join(dir, "admin-rules"))
+	plan := Map(d, accounts(), model.Server{}, existing)
+	rules := adminrules.Open(filepath.Join(settings, "admin-rules"))
 	if err := Apply(plan, st, rules); err != nil {
 		t.Fatal(err)
 	}
-	d, err := st.LoadDomain("example.com")
-	if err != nil || *d.Mode != model.ModeProxy {
-		t.Errorf("example.com: %+v %v", d, err)
+	got, err := st.LoadDomain("example.com")
+	if err != nil || *got.Mode != model.ModeProxy || got.Blocked == nil || !*got.Blocked {
+		t.Errorf("example.com: %+v %v (the billing's block must stay)", got, err)
 	}
 	srv, err := st.LoadServer()
 	if err != nil || srv.Cache.Proxy == nil || !*srv.Cache.Proxy {
 		t.Errorf("server: %+v %v", srv, err)
 	}
-	r, err := rules.Load("example.com")
-	if err != nil || r.HTTPRewrite == "" {
+	if r, err := rules.Load("example.com"); err != nil || r.HTTPRewrite == "" {
 		t.Errorf("rules: %+v %v", r, err)
+	}
+	// A second run gives the same server settings (the deny list is not
+	// doubled) and validates.
+	srv2 := Map(d, accounts(), srv, nil).Server
+	if err := srv2.Validate(); err != nil || len(*srv2.Firewall.Deny) != 2 {
+		t.Errorf("second run: %v %v", err, srv2.Firewall.Deny)
+	}
+}
+
+// N-6 on a real file system: symbolic links (to a file or as the
+// .cpnginx directory) and FIFOs in a home are not read, and do not hang.
+func TestHostRefusesLinksAndFIFOs(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, serverFS())
+	secret := filepath.Join(root, "secret.json")
+	if err := os.WriteFile(secret, []byte(`{"WEB_SERVER":["nginx"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Remove(filepath.Join(root, "home/user1/.cpnginx/example.com.json")))
+	must(os.Symlink(secret, filepath.Join(root, "home/user1/.cpnginx/example.com.json")))
+	must(os.Remove(filepath.Join(root, "home/user1/.cpnginx/shop.example.com.json")))
+	must(syscall.Mkfifo(filepath.Join(root, "home/user1/.cpnginx/shop.example.com.json"), 0o600))
+	must(os.RemoveAll(filepath.Join(root, "home/user2/.cpnginx")))
+	must(os.MkdirAll(filepath.Join(root, "elsewhere"), 0o700))
+	must(os.WriteFile(filepath.Join(root, "elsewhere/odd.example.org.json"), []byte(`{"WEB_SERVER":["nginx"]}`), 0o600))
+	must(os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(root, "home/user2/.cpnginx")))
+
+	host, err := OpenHost(root)
+	must(err)
+	defer func() { _ = host.Close() }()
+	d, err := Read(host, accounts().Owners())
+	must(err)
+	for _, dom := range []string{"example.com", "shop.example.com", "odd.example.org"} {
+		if _, ok := d.Client[dom]; ok {
+			t.Errorf("%s: client file read", dom)
+		}
+		// Through a linked directory the file is not even listed.
+		if dom != "odd.example.org" && len(d.DomainProblems[dom]) == 0 {
+			t.Errorf("%s: not reported", dom)
+		}
+	}
+}
+
+// The report cannot be given extra lines through file contents.
+func TestReportIsClean(t *testing.T) {
+	d := &Data{Settings: Values{"WEB_SERVER": {S: "hybrid"}}, DomainProblems: map[string][]string{
+		"example.com": {"x\nerror    victim.example: forged\x1b[2J"},
+	}}
+	p := Map(d, Accounts{"user1": {"example.com"}}, model.Server{}, nil)
+	for _, n := range p.Notes {
+		if strings.ContainsAny(n.Msg+n.Domain+n.Key, "\n\x1b") {
+			t.Errorf("control characters in %q", n.Msg)
+		}
+	}
+}
+
+// Values the admin changed for one domain in Cpnginx are reported (I-10).
+func TestAdminFileDifferences(t *testing.T) {
+	fsys := serverFS()
+	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"MAX_BODY_SIZE":["4g"],"PROXY_READ_TIMEOUT":["600s"],"HTTP2":["0"],"MOD_MP4":["1"]}`)
+	p := mustPlan(t, fsys)
+	for _, key := range []string{"MAX_BODY_SIZE", "PROXY_READ_TIMEOUT", "HTTP2"} {
+		if len(notes(p, "example.com", key)) != 1 {
+			t.Errorf("%s not reported for the domain: %+v", key, notes(p, "example.com", ""))
+		}
+	}
+	// Equal to the server value: not reported again for the domain.
+	if len(notes(p, "example.com", "MOD_MP4")) != 0 {
+		t.Error("value equal to the server's reported")
+	}
+}
+
+// A domain in nginx mode without its own PHP version gets Cpnginx's
+// server default, normalised.
+func TestServerPHPFallback(t *testing.T) {
+	fsys := serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = file(`{"WEB_SERVER":["nginx"]}`)
+	p := mustPlan(t, fsys)
+	if v := p.Domains["example.com"].PHPVersion; v == nil || *v != "ea-php73" {
+		t.Errorf("php = %v", v)
 	}
 }
 

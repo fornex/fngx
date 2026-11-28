@@ -71,17 +71,21 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	fsys := os.DirFS(*from)
-	if !cpnginx.Installed(fsys) {
-		return fail(ExitError, fmt.Errorf("no Cpnginx settings under %s (etc/cpnginx/data/settings.json)", *from))
-	}
-	data, err := cpnginx.Read(fsys)
+	host, err := cpnginx.OpenHost(*from)
 	if err != nil {
 		return fail(ExitError, err)
+	}
+	defer func() { _ = host.Close() }()
+	if !cpnginx.Installed(host) {
+		return fail(ExitError, fmt.Errorf("no Cpnginx settings under %s (etc/cpnginx/data/settings.json)", *from))
 	}
 	accounts, err := readAccounts(ctx, &p, *source)
 	if err != nil {
 		return fail(ExitError, fmt.Errorf("cPanel data: %w", err))
+	}
+	data, err := cpnginx.Read(host, accounts.Owners())
+	if err != nil {
+		return fail(ExitError, err)
 	}
 	st, err := store.Open(p.settings)
 	if err != nil {
@@ -96,7 +100,11 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	if err != nil && !errors.Is(err, iofs.ErrNotExist) {
 		return fail(ExitError, fmt.Errorf("settings: %w", err))
 	}
-	plan := cpnginx.Map(data, accounts, srv)
+	existing, err := st.LoadAllDomains()
+	if err != nil {
+		return fail(ExitError, fmt.Errorf("settings: %w", err))
+	}
+	plan := cpnginx.Map(data, accounts, srv, existing)
 	printMigration(stdout, plan, *asJSON)
 
 	errCount := plan.Count(cpnginx.LevelError)
@@ -109,11 +117,11 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	if errCount > 0 && !*force {
 		return fail(ExitError, fmt.Errorf("%d errors in the report; nothing written (fix them, or use -force to write the rest)", errCount))
 	}
-	archive, err := cpnginx.Backup(fsys, *backupDir, time.Now())
+	archive, err := cpnginx.Backup(data, []string{p.settings}, *backupDir, time.Now())
 	if err != nil {
 		return fail(ExitError, fmt.Errorf("backup: %w; nothing written", err))
 	}
-	fmt.Fprintf(stdout, "Cpnginx settings saved in %s\n", archive)
+	fmt.Fprintf(stdout, "Cpnginx settings and the plugin's current settings saved in %s\n", archive)
 	if err := cpnginx.Apply(plan, st, adminrules.Open(adminRulesRoot(&p))); err != nil {
 		return fail(ExitError, err)
 	}

@@ -205,10 +205,11 @@ func openSource(p *paths, fixtureFile string) (pipeline.Source, pipeline.Extras,
 	return src, adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}, func() { _ = src.Close() }, nil
 }
 
-// adminRulesRoot is the directory of the admin rules (T-6), next to the
-// settings directory: /etc/fngx/admin-rules by default.
+// adminRulesRoot is the directory of the admin rules (T-6), inside the
+// settings directory, so the installer's backup and removal cover it:
+// /etc/fngx/settings/admin-rules by default.
 func adminRulesRoot(p *paths) string {
-	return filepath.Join(filepath.Dir(filepath.Clean(p.settings)), "admin-rules")
+	return filepath.Join(p.settings, "admin-rules")
 }
 
 // newPipeline builds the pipeline of rebuild and domain. closeLog closes

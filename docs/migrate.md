@@ -24,7 +24,7 @@ Options go before `cpnginx`:
 | --- | --- | --- |
 | `-dry-run` | off | Print the report, write nothing. Exit code 1 if it has errors. |
 | `-from DIR` | `/` | Read the Cpnginx files under `DIR` instead of the server's root, for example an unpacked copy of another server or the backup archive below. |
-| `-force` | off | Write the settings although the report has errors (the items with errors are left out). |
+| `-force` | off | Write the settings although the report has errors (the items with errors are left out). Errors come only from root's files; problems in a user's own `.cpnginx` files are warnings for that user's domain, so no user can stop the migration. |
 | `-backup-dir DIR` | `/root` | Where the backup archive goes. |
 | `-json` | off | Print the report as JSON. |
 | `-settings`, `-root`, `-source` | as `rebuild` | See [rebuild.md](rebuild.md). |
@@ -32,13 +32,18 @@ Options go before `cpnginx`:
 The cPanel accounts and domains come from cPanel's own data, as for
 `rebuild`. Only domains that exist in cPanel are migrated.
 
-Before writing, the command copies Cpnginx's files into
-`/root/fngx-cpnginx-backup-TIME.tar.gz` (mode 0600, I-10): the files of
-`/etc/cpnginx/data/`, `/etc/cpnginx/domains/`, the custom templates of
-`/etc/cpnginx/templates/custom/`, every `/home*/*/.cpnginx/*.json` and the
-`.rewrite` and `.include` files. The archive keeps the paths, so it can be
-unpacked into a directory and read again with `-from`, for example after
-Cpnginx was removed.
+Before writing, the command saves into
+`/root/fngx-cpnginx-backup-TIME.tar.gz` (mode 0600, I-10) the Cpnginx files
+it read — `/etc/cpnginx/data/`, `/etc/cpnginx/domains/`, the custom
+templates of `/etc/cpnginx/templates/custom/`, the client files it used and
+the `.rewrite` and `.include` files — and the plugin's current settings
+directory, so the settings the migration replaces can be restored. The
+archive keeps the paths, so it can be unpacked into a directory and read
+again with `-from`, for example after Cpnginx was removed.
+
+When a domain already has settings in the plugin, the migration replaces
+them and says so, except a block or request limit set by the billing
+(U-14), which stays.
 
 ## What is read
 
@@ -53,15 +58,24 @@ value is a one-element JSON array.
 | `/etc/cpnginx/data/deny.json` | Blocked addresses and networks. |
 | `/etc/cpnginx/data/templates.json` | Which template names are application or custom templates. |
 | `/etc/cpnginx/data/fpm.json` | Only the list of PHP versions, to flag a version that may be a form default. |
-| `/etc/cpnginx/domains/<domain>.json` | Admin part of a domain: only reported (proxy tuning, body size). |
+| `/etc/cpnginx/data/fpmini.json` | Counted and copied into the backup; `php.ini` levels (PHP-3) are not implemented yet. |
+| `/etc/cpnginx/domains/<domain>.json` | Admin part of a domain: values that differ from `settings.json` are reported (proxy tuning, body size, HTTP/2). |
 | `/home/<user>/.cpnginx/<domain>.json` | Client part of a domain: mode, PHP version, cache, firewall switches, modules. |
 | `vhost.d/<domain>.{rewrite,include}`, `vhost.ssl.d/...` | The admin's rules (T-6), moved as they are. |
 
 The client part is owned by the cPanel user, who can change it outside
-Cpnginx. So its values are checked like any client input (N-6), and a file
-counts only for a domain of the account whose home it is in. A file in
-another user's home, a file reached through a symbolic link and a value of
-the wrong kind are reported and ignored.
+Cpnginx, even while the migration reads it. So (N-6):
+
+- a file is read only for a domain of the account whose home it is in;
+  files for other domains are not even opened;
+- files are opened without following symbolic links and without blocking,
+  and checked on the open file (a regular file of at most 1 MiB); a
+  `.cpnginx` directory that is a link is not read;
+- at most 100,000 files of each kind are read;
+- every value is checked like client input; a bad file or value only makes
+  its own domain fall back to the server's values, with a warning;
+- text from files cannot add lines to the report (control characters are
+  replaced).
 
 ## How settings are mapped
 
@@ -69,9 +83,9 @@ the wrong kind are reported and ignored.
 | --- | --- |
 | `WEB_SERVER` `proxy`, `hybrid`, `nginx` | The same mode, written into the domain's settings. A domain without its own file gets Cpnginx's server default (`WEB_SERVER` of `settings.json`). The plugin's default for *new* domains stays its own (M-4). |
 | `WEB_SERVER` = an application template (group `apps`) | Mode nginx with that application template (T-2). Reported: it needs PHP-FPM and the template in the plugin. |
-| `WEB_SERVER` = `req_limit` / `suspend` | Hybrid mode with the request limit / the block on (U-14 to U-16). Reported: assumption to confirm, since Cpnginx does not keep the mode under them. |
+| `WEB_SERVER` = `req_limit` / `suspend` | Hybrid mode with the request limit / the block on (U-14 to U-16). Cpnginx does not keep the mode under them; hybrid is what the billing sets when it lifts them (customer decision, 28 November 2026). |
 | `WEB_SERVER` = another custom template | Hybrid mode, reported as an error: decide by hand (T-3). |
-| `PHP_FPM` | The domain's PHP version, in nginx mode only. `php73` is read as `ea-php73`. A version equal to the first of `fpm.json` is flagged: Cpnginx's form stores it when nothing was chosen. |
+| `PHP_FPM` | The domain's PHP version, in nginx mode only; without its own, the server's. `php73` is read as `ea-php73`. A version equal to the first of `fpm.json` is flagged: Cpnginx's form stores it when nothing was chosen. |
 | `PROXY_CACHE`, `FASTCGI_CACHE` (server) | `cache.proxy`, `cache.fastcgi` of the server. |
 | `PROXY_CACHE` / `FASTCGI_CACHE` (domain) | The domain's `cache`, by its mode. |
 | `PROXY_CACHE_VALID`, `_MIN_USES`, `_LOCK`, `_REVALIDATE`, `_USE_STALE` | The server's cache defaults. The plugin has one set for both caches; differing `FASTCGI_CACHE_*` values are reported. |
@@ -96,10 +110,12 @@ ModSecurity, proxy tuning, body sizes, `SSL_PROTOCOLS` with TLS 1.0/1.1,
 the list of static extensions of hybrid mode. PageSpeed is not migrated
 (SPEC section 8).
 
-The admin's rules are stored in `/etc/fngx/admin-rules/<domain>/`
+The admin's rules are stored in `/etc/fngx/settings/admin-rules/<domain>/`
 (`http-rewrite.conf`, `http-include.conf`, `https-rewrite.conf`,
 `https-include.conf`) and included into the domain's server blocks. Like
-every change, they are tested with `nginx -t` before they are applied.
+every change, they are tested with `nginx -t` before they are applied. A
+rule that mentions Cpnginx's files (`/usr/local/nginx`, `cpnginx`) is
+flagged: those files go away with Cpnginx.
 
 ## The report
 
