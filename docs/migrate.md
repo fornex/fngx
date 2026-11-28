@@ -5,10 +5,53 @@
 the plugin's settings and prints a report of everything it could not move
 or that will behave differently.
 
-> **Part of the switch only.** This command moves settings. The order of
-> switching a live server from Cpnginx to the plugin (removing Cpnginx,
-> installing the plugin) and the automatic comparison of the sites'
-> answers before and after (I-11) are not written yet.
+## Switching a server from Cpnginx
+
+The order chosen by the customer (28 November 2026): save Cpnginx's
+settings, remove Cpnginx with its own documented command, then install the
+plugin. The sites are served by Apache alone for the time between the two
+steps, and there are two short interruptions of a few seconds while Apache
+and then nginx restart (about 8 s each on the test server).
+
+As root:
+
+```sh
+# 0. The list of domains (WHM API 1 get_domain_info) and the server address.
+whmapi1 --output=json get_domain_info \
+  | python3 -c 'import json,sys; [print(d["domain"]) for d in json.load(sys.stdin)["data"]["domains"]]' > domains.txt
+
+# 1. Record how every site answers with Cpnginx (I-11).
+fngx respdiff snapshot -server SERVER_IP -targets domains.txt -out before.json
+
+# 2. Read the report; fix what it lists, or accept it.
+fngx migrate -dry-run cpnginx
+
+# 3. Back up Cpnginx's settings and write the plugin's.
+fngx migrate cpnginx
+
+# 4. Remove Cpnginx with its documented command
+#    (https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/uninstallation).
+#    Apache goes back to ports 80 and 443.
+cd /home/cpnginx-VERSION && python3 install.py remove
+
+# 5. Install the plugin (builds nginx, moves Apache, starts nginx).
+#    The migrated modes are kept: install gives proxy mode only to domains
+#    without settings.
+./install.sh -- -clean-cpnginx
+
+# 6. Record again and compare.
+fngx respdiff snapshot -server SERVER_IP -targets domains.txt -out after.json
+fngx respdiff compare -json report.json before.json after.json
+```
+
+`fngx` in steps 1 to 3 is the program from the release archive
+(`./fngx`), since the plugin is not installed yet. Step 5 is the
+installation described in [install.md](install.md).
+
+If step 6 shows differences that cannot be fixed at once, `fngx disable`
+puts the sites on Apache alone while they are looked at. Going back to
+Cpnginx means installing it again with its own installer; whether it picks
+up its old settings was not tested, so keep the backup archive of step 3.
 
 ## Commands
 
