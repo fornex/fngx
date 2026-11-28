@@ -183,10 +183,8 @@ The service name is the `servername` of the domain's virtual host in
 `/var/cpanel/userdata/<user>/` when it differs from the domain. On the test
 server that is the case for addon domains: the addon domain is served by
 the virtual host of a subdomain of the main domain, and that subdomain is
-the service name ([cpanel-source.md](cpanel-source.md#domains)). Because
-Apache serves the domain under that name too, the cPanel reader also
-reports it as an alias, so it is served normally and blocked together with
-the aliases. The fixture source takes it as `service_name`.
+the service name ([cpanel-source.md](cpanel-source.md#domains)). The
+fixture source takes it as `service_name`.
 
 ### Known bypass (U-17)
 

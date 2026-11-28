@@ -25,7 +25,7 @@ otherwise.
 | Document root, aliases, service name, address | `/var/cpanel/userdata/<user>/<vhost>`: `documentroot`, `serveralias`, `servername`, `ip` | Observed |
 | HTTPS | `/var/cpanel/userdata/<user>/<vhost>_SSL` exists | Observed |
 | Certificate and key | `/var/cpanel/ssl/apache_tls/<vhost>/combined` | Support article ([apache_tls](https://support.cpanel.net/hc/en-us/articles/1500003813681)); observed |
-| Owner of a name (`rebuild domain`) | `/etc/userdomains`: `name: user` lines | Observed |
+| Owner of a name (`rebuild domain`) | `/etc/userdomains`: `name: user` lines, as a fast path; the account's own domain list decides | Observed |
 | Dedicated addresses | `whmapi1 --output=json listips`, field `dedicated` | Documented ([listips](https://api.docs.cpanel.net/specifications/whm.openapi/ipv4-address-settings/ips-listips)) |
 | Apache address | `apache_port`, `apache_ssl_port` in `/var/cpanel/cpanel.config`; `/var/cpanel/mainip` | Keys documented ([cpanel.config](https://docs.cpanel.net/knowledge-base/cpanel-product/the-cpanel-config-file/)); main address file observed |
 
@@ -36,16 +36,16 @@ otherwise.
 - An **addon domain** maps to a subdomain of the main domain in
   `addon_domains` (`example.org: addon.example.com`); that subdomain's
   virtual host serves it, and the subdomain itself is not a separate
-  domain. The subdomain is the addon domain's **service name**. Apache
-  serves the site under it, so the reader also reports it as an alias:
-  nginx serves it like the other names, and blocking the domain blocks it
-  (U-16).
+  domain. The subdomain is the addon domain's **service name**: it
+  answers 444 while the domain is blocked (U-16). Apache also serves the
+  site under it; nginx does not yet, see "Not yet covered".
 - A **parked domain** (alias) is not a domain of its own: cPanel lists it,
   with its `www.` and `mail.` names, in the `serveralias` of the main
   domain.
 - The aliases of a domain are the names in `serveralias` of its virtual
-  host except the domain itself; cPanel puts `www.` and `mail.` names
-  there, and for an addon domain also `www.` of the service name.
+  host except the domain itself and its service name; cPanel puts `www.`
+  and `mail.` names there, and for an addon domain also `www.` of the
+  service name.
 - The service name is `servername` of the virtual host when it differs
   from the domain.
 
@@ -77,7 +77,7 @@ reader hands this one file to nginx as both `ssl_certificate` and
 certificate file
 ([configuring HTTPS servers](https://nginx.org/en/docs/http/configuring_https_servers.html)),
 and an integration test checks that it loads a file with the key first.
-The file is root-only (mode 0640); the nginx master process runs as root
+The file is owned by root:root with mode 0640 (observed); the nginx master process runs as root
 and reads it in place, so no copy of the key is made.
 
 ## Checks and errors
@@ -90,20 +90,35 @@ generator:
   checked before it becomes part of a path;
 - document roots must be clean absolute paths;
 - a virtual host file must name the same user as the account;
-- files are read through `os.Root`, so a symbolic link cannot lead out of
-  the cPanel directories; only regular files up to 16 MiB are read;
-- `whmapi1` runs without a shell, with fixed arguments.
+- only regular files up to 16 MiB are read; a symbolic link, FIFO or
+  device in place of a cPanel file is refused before it is opened. The
+  files are read through `os.Root`, but on a server its root is `/`, so
+  what keeps a path inside the cPanel directories is the name check
+  above;
+- unknown keys and lines without `=` in `cpanel.config` and the account
+  files are ignored; only the keys named here are read;
+- `whmapi1` runs without a shell, with fixed arguments and a one-minute
+  timeout.
 
 An error is kept as small as possible (N-4):
 
 | Error | Effect |
 | --- | --- |
-| A domain's virtual host file is missing, unreadable or fails a check; an SSL virtual host has no certificate file; a name is listed twice | That domain fails at stage `source` and keeps its live configuration. The other domains go on. |
+| A domain's virtual host file is missing, unreadable or fails a check; a name is listed twice | That domain fails at stage `source` and keeps its live configuration. The other domains go on. |
+| An SSL virtual host has no certificate file, or the `ip` field is bad | The same, except for a blocked domain: it is still rendered blocked (without HTTPS when the certificate is missing), with a warning (U-16). |
 | The account file or `userdata/<user>/main` is unreadable or fails a check | The account fails; none of its domains is changed or removed. |
 | `whmapi1 listips`, `cpanel.config` or `mainip` fails | The whole operation fails before anything is applied. |
 
-A domain with a name nginx cannot serve, such as a wildcard subdomain
-(`*.example.com`), always fails at stage `source`.
+A wildcard subdomain (`*.example.com`) is skipped: it is not a host name
+nginx can serve as a domain, so it can never be configured, and reporting
+it as failed would make every `rebuild all` end with an error. Any other
+name that is not a valid domain fails at stage `source`.
+
+`rebuild domain` finds the owner through `/etc/userdomains` first. When
+that does not lead to an account listing the domain, every account is read
+and searched, so a stale `/etc/userdomains` cannot make `rebuild domain`
+remove a domain that `rebuild all` would keep. If an account cannot be read
+in that search, the domain fails instead of being removed.
 
 ## Not yet covered
 
@@ -115,7 +130,17 @@ A domain with a name nginx cannot serve, such as a wildcard subdomain
   (inference).
   Unsuspending removes both markers but leaves `SUSPENDTIME` in the
   account file, so that key alone does not mean suspended.
-- **IPv6.** Dedicated IPv6 addresses are not read; `listips` covers IPv4.
+- **IPv6.** Dedicated IPv6 addresses are not read: `listips` is in the
+  IPv4 section of the API reference
+  ([listips](https://api.docs.cpanel.net/specifications/whm.openapi/ipv4-address-settings/ips-listips)),
+  and on the test server it listed only the IPv4 address.
+- **Admin and client rules** (T-6, T-7) have no store yet outside the
+  fixture file, so a rebuild from cPanel renders none.
+- **Serving the service name.** Apache serves an addon domain under its
+  service name (`addon.example.com`) too; nginx serves it only to block
+  it. Serving it normally needs the pipeline to check it the way it checks
+  it for blocking (the account's technical name, collisions with other
+  domains); a decision for the customer.
 - **PHP version and PHP-FPM sockets** come from their own part of the
   plugin (PHP-1, PHP-4); until it exists, domains in nginx mode fail for
   lack of a socket.

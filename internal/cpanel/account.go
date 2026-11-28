@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/fornex/fngx/internal/model"
@@ -110,12 +111,26 @@ func (s *Source) Account(ctx context.Context, u model.User) (pipeline.Account, e
 		if addonVhosts[strings.ToLower(name)] {
 			continue // served under the addon domain's name
 		}
+		if strings.HasPrefix(name, "*.") {
+			// A wildcard subdomain: nginx serves only valid host names
+			// (model.Domain), so it can never be configured, and skipping
+			// it removes nothing. Reporting it as failed would make every
+			// "rebuild all" on the server end with an error.
+			continue
+		}
 		entries = append(entries, entry{name, render.KindSub, name})
 	}
 
 	seen := map[model.Domain]bool{}
 	for _, e := range entries {
-		d := s.domain(u, e.name, e.kind, e.vhost, ded)
+		var d pipeline.Domain
+		if e.kind == render.KindAddon && strings.EqualFold(e.vhost, string(mainName)) {
+			// The main domain's names would become the addon's as well.
+			d = pipeline.Domain{Name: displayName(e.name), Kind: e.kind,
+				Err: fmt.Errorf("/%s: addon domain served by the main domain's virtual host", mainPath)}
+		} else {
+			d = s.domain(u, e.name, e.kind, e.vhost, ded)
+		}
 		if seen[d.Name] {
 			// The pipeline would silently keep the first; fail the name
 			// instead, so neither copy wins by accident of order.
@@ -133,10 +148,23 @@ func (s *Source) Account(ctx context.Context, u model.User) (pipeline.Account, e
 	return a, nil
 }
 
+// displayName is the name of a domain for the report: the canonical name
+// if it is valid, otherwise the raw text quoted, so control characters
+// from a file never reach the output unescaped.
+func displayName(raw string) model.Domain {
+	if d, err := model.ParseDomain(raw); err == nil {
+		return d
+	}
+	return model.Domain(strconv.Quote(raw))
+}
+
 // domain reads one domain from the file of its virtual host. A problem
-// is returned in Err.
+// is returned in Err. When the names and the document root were read but
+// the address or the certificate could not be, they stay set next to Err:
+// the pipeline can still block such a domain (U-16), which needs only its
+// names.
 func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost string, dedicated []netip.Addr) pipeline.Domain {
-	d := pipeline.Domain{Name: model.Domain(rawName), Kind: kind}
+	d := pipeline.Domain{Name: displayName(rawName), Kind: kind}
 	fail := func(err error) pipeline.Domain {
 		return pipeline.Domain{Name: d.Name, Kind: kind, Err: err}
 	}
@@ -149,7 +177,7 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 	// safe there (no '/', no "..").
 	vhost, err := model.ParseDomain(rawVhost)
 	if err != nil {
-		return fail(fmt.Errorf("virtual host: %w", err))
+		return fail(fmt.Errorf("virtual host %q: %w", rawVhost, err))
 	}
 	vhPath := path.Join(userdataDir, string(u), string(vhost))
 	var vh vhostFile
@@ -167,11 +195,8 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 			return fail(fmt.Errorf("%s: servername: %w", where, err))
 		}
 		if sn != name {
-			// For an addon domain this is the subdomain behind it. Apache
-			// serves the domain under this name too, so it is also an
-			// alias; blocking the domain blocks it with the aliases (U-16).
+			// For an addon domain this is the subdomain behind it (U-16).
 			d.ServiceName = sn
-			d.Aliases = append(d.Aliases, sn)
 		}
 	}
 
@@ -180,7 +205,9 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 		if err != nil {
 			return fail(fmt.Errorf("%s: serveralias: %w", where, err))
 		}
-		if a == name || slices.Contains(d.Aliases, a) {
+		// The service name is not an alias: the pipeline checks it before
+		// blocking it with the domain (U-16).
+		if a == name || a == d.ServiceName || slices.Contains(d.Aliases, a) {
 			continue
 		}
 		d.Aliases = append(d.Aliases, a)
@@ -192,10 +219,12 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 	}
 	d.DocRoot = root
 
+	// From here on, an error keeps the names.
 	if vh.IP != "" {
 		ip, err := netip.ParseAddr(vh.IP)
 		if err != nil {
-			return fail(fmt.Errorf("%s: ip: %w", where, err))
+			d.Err = fmt.Errorf("%s: ip: %w", where, err)
+			return d
 		}
 		if ip = ip.Unmap(); slices.Contains(dedicated, ip) {
 			d.IPs = []netip.Addr{ip}
@@ -204,16 +233,19 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 
 	ssl, err := s.isRegular(vhPath + "_SSL")
 	if err != nil {
-		return fail(err)
+		d.Err = err
+		return d
 	}
 	if ssl {
 		cert := path.Join(tlsDir, string(vhost), "combined")
 		ok, err := s.isRegular(cert)
 		if err != nil {
-			return fail(err)
+			d.Err = err
+			return d
 		}
 		if !ok {
-			return fail(fmt.Errorf("%s_SSL exists, but /%s does not", where, cert))
+			d.Err = fmt.Errorf("%s_SSL exists, but /%s does not", where, cert)
+			return d
 		}
 		// The file holds the key followed by the certificate chain
 		// (observed); nginx accepts the key and the certificate in

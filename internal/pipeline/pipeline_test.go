@@ -801,3 +801,57 @@ func TestDomainReadErrorN4(t *testing.T) {
 		}
 	}
 }
+
+// partialErrSource keeps the names and document root of a domain next to
+// Err, as the cPanel source does when only the certificate is missing.
+type partialErrSource struct {
+	pipeline.Source
+	bad model.Domain
+}
+
+func (s partialErrSource) Account(ctx context.Context, u model.User) (pipeline.Account, error) {
+	a, err := s.Source.Account(ctx, u)
+	for i := range a.Domains {
+		if a.Domains[i].Name == s.bad {
+			a.Domains[i].Err = errors.New("certificate file missing")
+		}
+	}
+	return a, err
+}
+
+// U-16, N-4: a blocked domain is still blocked when only part of its
+// cPanel data is missing; a domain that is not blocked fails.
+func TestBlockedDomainWithPartialData(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	src := baseFixture().source(t)
+	ps := partialErrSource{src, "b.test"}
+	tg := pipeline.Target{Domains: []model.Domain{"b.test"}}
+
+	rep, err := e.pipeline(ps, src).Rebuild(context.Background(), tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutcomes(t, rep, map[string]string{"b.test": "failed/source"})
+
+	ds, err := e.store.LoadDomain("b.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := true
+	ds.Blocked = &blocked
+	if err := e.store.SaveDomain("b.test", ds); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = e.pipeline(ps, src).Rebuild(context.Background(), tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutcomes(t, rep, map[string]string{"b.test": "applied"})
+	if !slices.ContainsFunc(rep.Warnings, func(w string) bool { return strings.Contains(w, "incomplete cPanel data") }) {
+		t.Errorf("no warning: %v", rep.Warnings)
+	}
+	if !strings.Contains(e.liveFile("vhosts/b.test.conf"), "return 444") {
+		t.Errorf("b.test not blocked:\n%s", e.liveFile("vhosts/b.test.conf"))
+	}
+}

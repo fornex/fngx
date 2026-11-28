@@ -34,7 +34,6 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -95,8 +94,9 @@ type Source struct {
 	cfg  Config
 	root *os.Root
 
-	owners    map[model.Domain]model.User // from /etc/userdomains, read on first use
-	dedicated []netip.Addr                // from whmapi1 listips, read on first use
+	owners    map[model.Domain]model.User   // from /etc/userdomains, read on first use
+	primary   map[model.Domain][]model.User // from every account, built on first need
+	dedicated []netip.Addr                  // from whmapi1 listips, read on first use
 	dedLoaded bool
 }
 
@@ -156,37 +156,79 @@ func (s *Source) Users(context.Context) ([]model.User, error) {
 
 // Owner implements pipeline.Source. /etc/userdomains names the account of
 // every name cPanel knows, including aliases and the subdomains behind
-// addon domains; the account must also list the name as one of its
-// domains, otherwise it is not a primary name and Owner reports
-// ErrNotFound.
+// addon domains; it is the fast path. The answer always comes from the
+// account's own domain list, as "rebuild all" sees it: when
+// /etc/userdomains does not lead to an account listing the name (the
+// file is stale, or the name is an alias), every account is read once
+// and searched. Only a name no account lists is ErrNotFound; an account
+// that cannot be read in that search is an error, so a domain is never
+// removed because of a read error (N-4).
 func (s *Source) Owner(ctx context.Context, d model.Domain) (model.User, error) {
 	if s.owners == nil {
 		owners, err := s.readOwners()
 		if err != nil {
-			return "", err
+			// Only the fast path is lost.
+			owners = map[model.Domain]model.User{}
 		}
 		s.owners = owners
 	}
-	u, ok := s.owners[d]
-	if !ok {
-		return "", fmt.Errorf("domain %q: %w", d, pipeline.ErrNotFound)
-	}
-	a, err := s.Account(ctx, u)
-	if err != nil {
-		return "", fmt.Errorf("domain %q: account %q: %w", d, u, err)
-	}
-	for _, dom := range a.Domains {
-		if dom.Name == d {
+	if u, ok := s.owners[d]; ok {
+		if a, err := s.Account(ctx, u); err == nil && hasDomain(a, d) {
 			return u, nil
 		}
 	}
-	return "", fmt.Errorf("domain %q: not a domain of account %q, only an alias or service name: %w", d, u, pipeline.ErrNotFound)
+	if s.primary == nil {
+		idx, err := s.primaryIndex(ctx)
+		if err != nil {
+			return "", fmt.Errorf("domain %q: %w", d, err)
+		}
+		s.primary = idx
+	}
+	switch us := s.primary[d]; len(us) {
+	case 0:
+		return "", fmt.Errorf("domain %q: %w", d, pipeline.ErrNotFound)
+	case 1:
+		return us[0], nil
+	default:
+		return "", fmt.Errorf("domain %q is listed by accounts %q", d, us)
+	}
+}
+
+func hasDomain(a pipeline.Account, d model.Domain) bool {
+	for _, dom := range a.Domains {
+		if dom.Name == d {
+			return true
+		}
+	}
+	return false
+}
+
+// primaryIndex maps every domain of every account to the accounts that
+// list it.
+func (s *Source) primaryIndex(ctx context.Context) (map[model.Domain][]model.User, error) {
+	users, err := s.Users(ctx)
+	if err != nil {
+		return nil, err
+	}
+	idx := map[model.Domain][]model.User{}
+	for _, u := range users {
+		a, err := s.Account(ctx, u)
+		if err != nil {
+			return nil, fmt.Errorf("account %q: %w", u, err)
+		}
+		for _, dom := range a.Domains {
+			if !slices.Contains(idx[dom.Name], u) {
+				idx[dom.Name] = append(idx[dom.Name], u)
+			}
+		}
+	}
+	return idx, nil
 }
 
 // readOwners parses /etc/userdomains: "name: user" lines. The line
-// "*: nobody" and lines naming the "nobody" account are cPanel's own and
-// skipped. A name or user that does not validate is an error: the file is
-// cPanel's, and a bad line means it is not what this reader expects.
+// "*: nobody", lines naming the "nobody" account and lines with a name
+// or user this project does not accept are skipped: the file is only a
+// fast path, and Owner falls back to the accounts for anything it lacks.
 func (s *Source) readOwners() (map[model.Domain]model.User, error) {
 	data, err := s.readFile(userDomains)
 	if err != nil {
@@ -194,24 +236,15 @@ func (s *Source) readOwners() (map[model.Domain]model.User, error) {
 	}
 	owners := map[model.Domain]model.User{}
 	err = parseColonList(data, func(name, user string) error {
-		if name == "*" || user == "nobody" {
-			return nil
+		d, errD := model.ParseDomain(name)
+		u, errU := model.ParseUser(user)
+		if errD == nil && errU == nil && user != "nobody" {
+			owners[d] = u
 		}
-		d, err := model.ParseDomain(name)
-		if err != nil {
-			// A wildcard subdomain or another name nginx cannot serve
-			// by itself; it has no owner the pipeline could ask for.
-			return nil //nolint:nilerr // skipped on purpose
-		}
-		u, err := model.ParseUser(user)
-		if err != nil {
-			return err
-		}
-		owners[d] = u
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("cpanel: %s: %w", path.Join("/", userDomains), err)
+		return nil, fmt.Errorf("cpanel: /%s: %w", userDomains, err)
 	}
 	return owners, nil
 }

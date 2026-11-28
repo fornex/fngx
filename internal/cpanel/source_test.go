@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/fornex/fngx/internal/model"
@@ -112,8 +113,7 @@ func TestAccountA1(t *testing.T) {
 		},
 		{
 			Name: "example.org", Kind: render.KindAddon, DocRoot: "/home/user1/public_html/example.org",
-			// The service name is served like the aliases, as Apache does.
-			Aliases:     doms("addon.example.com", "mail.example.org", "www.example.org", "www.addon.example.com"),
+			Aliases:     doms("mail.example.org", "www.example.org", "www.addon.example.com"),
 			ServiceName: "addon.example.com",
 			TLS:         &render.TLS{Cert: cert("addon.example.com"), Key: cert("addon.example.com")},
 		},
@@ -131,6 +131,8 @@ func TestAccountA1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The suspension marker file alone suspends; SUSPENDTIME alone, left
+	// behind by unsuspending, does not (user1 has it).
 	want = pipeline.Account{User: "user2", Suspended: true, Domains: []pipeline.Domain{{
 		Name: "example.info", Kind: render.KindMain, DocRoot: "/home/user2/public_html",
 		Aliases: doms("mail.example.info", "www.example.info"),
@@ -140,8 +142,6 @@ func TestAccountA1(t *testing.T) {
 		t.Errorf("Account(user2) =\n%+v\nwant\n%+v", a, want)
 	}
 
-	// The suspension marker file alone suspends; SUSPENDTIME alone, left
-	// behind by unsuspending, does not (user1 has it).
 	if _, err := s.Account(context.Background(), "nobody1"); !errors.Is(err, pipeline.ErrNotFound) {
 		t.Errorf("missing account: %v", err)
 	}
@@ -169,9 +169,10 @@ func TestOwnerA1(t *testing.T) {
 
 func TestOwnerBadFile(t *testing.T) {
 	root := copyTree(t)
+	// A broken file loses only the fast path.
 	write(t, root, "etc/userdomains", "*: nobody\n*.example.com: user1\nexample.com: user1\nbroken line\n")
-	if _, err := open(t, root).Owner(context.Background(), "example.com"); err == nil || errors.Is(err, pipeline.ErrNotFound) {
-		t.Errorf("broken userdomains: %v", err)
+	if u, err := open(t, root).Owner(context.Background(), "example.org"); err != nil || u != "user1" {
+		t.Errorf("broken userdomains: %q %v", u, err)
 	}
 	write(t, root, "etc/userdomains", "*: nobody\n*.example.com: user1\nexample.com: user1\n")
 	if u, err := open(t, root).Owner(context.Background(), "example.com"); err != nil || u != "user1" {
@@ -255,9 +256,14 @@ func TestParseListIPs(t *testing.T) {
 
 func TestServerErrors(t *testing.T) {
 	root := copyTree(t)
-	write(t, root, "var/cpanel/cpanel.config", "apache_port=0.0.0.0:81\nnot a key value line\n")
+	// Lines without '=' are skipped; a bad Apache port is not.
+	write(t, root, "var/cpanel/cpanel.config", "not a key value line\napache_port=0.0.0.0:81\n")
+	if _, err := open(t, root).Server(context.Background()); err != nil {
+		t.Errorf("line without '=': %v", err)
+	}
+	write(t, root, "var/cpanel/cpanel.config", "apache_port=0.0.0.0:81 x\n")
 	if _, err := open(t, root).Server(context.Background()); err == nil {
-		t.Error("broken cpanel.config accepted")
+		t.Error("bad apache_port accepted")
 	}
 	write(t, root, "var/cpanel/cpanel.config", "apache_port=0.0.0.0:81\n")
 	write(t, root, "var/cpanel/mainip", "0.0.0.0\n")
@@ -283,30 +289,38 @@ func TestDomainErrorsN4N6(t *testing.T) {
 		file, content string
 		domain        model.Domain
 		want          string
+		keepsNames    bool // names and document root stay next to Err
 	}{
 		"bad alias": {"var/cpanel/userdata/user1/shop.example.com",
 			"documentroot: /home/user1/shop\nserveralias: www.shop.example.com bad_name.example.com\nservername: shop.example.com\nuser: user1\n",
-			"shop.example.com", "serveralias"},
+			"shop.example.com", "serveralias", false},
 		"relative docroot": {"var/cpanel/userdata/user1/shop.example.com",
-			"documentroot: home/user1/shop\nservername: shop.example.com\nuser: user1\n", "shop.example.com", "documentroot"},
+			"documentroot: home/user1/shop\nservername: shop.example.com\nuser: user1\n", "shop.example.com", "documentroot", false},
 		"unclean docroot": {"var/cpanel/userdata/user1/shop.example.com",
-			"documentroot: /home/user1/../user2\nservername: shop.example.com\nuser: user1\n", "shop.example.com", "documentroot"},
+			"documentroot: /home/user1/../user2\nservername: shop.example.com\nuser: user1\n", "shop.example.com", "documentroot", false},
 		"other user": {"var/cpanel/userdata/user1/shop.example.com",
-			"documentroot: /home/user1/shop\nservername: shop.example.com\nuser: user2\n", "shop.example.com", "belongs to user"},
+			"documentroot: /home/user1/shop\nservername: shop.example.com\nuser: user2\n", "shop.example.com", "belongs to user", false},
 		"bad servername": {"var/cpanel/userdata/user1/shop.example.com",
-			"documentroot: /home/user1/shop\nservername: 'shop.example.com; return 200'\nuser: user1\n", "shop.example.com", "servername"},
+			"documentroot: /home/user1/shop\nservername: 'shop.example.com; return 200'\nuser: user1\n", "shop.example.com", "servername", false},
 		"bad ip": {"var/cpanel/userdata/user1/shop.example.com",
-			"documentroot: /home/user1/shop\nip: 192.0.2.x\nuser: user1\n", "shop.example.com", "ip"},
+			"documentroot: /home/user1/shop\nip: 192.0.2.x\nuser: user1\n", "shop.example.com", "ip", true},
 		"broken yaml": {"var/cpanel/userdata/user1/shop.example.com",
-			"documentroot: [\n", "shop.example.com", "yaml"},
+			"documentroot: [\n", "shop.example.com", "yaml", false},
 		"ssl without certificate": {"var/cpanel/ssl/apache_tls/shop.example.com/combined", "",
-			"shop.example.com", "does not"},
+			"shop.example.com", "does not", true},
 		"addon vhost missing": {"var/cpanel/userdata/user1/main",
-			"main_domain: example.com\nsub_domains: [shop.example.com]\naddon_domains: {example.org: gone.example.com}\n", "example.org", "gone.example.com"},
+			"main_domain: example.com\nsub_domains: [shop.example.com]\naddon_domains: {example.org: gone.example.com}\n", "example.org", "gone.example.com", false},
 		"vhost path traversal": {"var/cpanel/userdata/user1/main",
-			"main_domain: example.com\nsub_domains: [shop.example.com, ../user2/example.info]\n", "../user2/example.info", "domain"},
+			"main_domain: example.com\nsub_domains: [shop.example.com, ../user2/example.info]\n", `"../user2/example.info"`, "domain", false},
+		"addon vhost path traversal": {"var/cpanel/userdata/user1/main",
+			"main_domain: example.com\naddon_domains: {example.org: ../user2/example.info}\n", "example.org", "virtual host", false},
+		"addon on the main vhost": {"var/cpanel/userdata/user1/main",
+			"main_domain: example.com\naddon_domains: {example.org: example.com}\n", "example.org", "main domain's virtual host", false},
+		"addon equal to a subdomain": {"var/cpanel/userdata/user1/main",
+			"main_domain: example.com\nsub_domains: [shop.example.com, addon.example.com]\naddon_domains: {shop.example.com: addon.example.com}\n",
+			"shop.example.com", "more than once", false},
 		"duplicate": {"var/cpanel/userdata/user1/main",
-			"main_domain: example.com\nsub_domains: [shop.example.com, shop.example.com]\n", "shop.example.com", "more than once"},
+			"main_domain: example.com\nsub_domains: [shop.example.com, shop.example.com]\n", "shop.example.com", "more than once", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := copyTree(t)
@@ -329,8 +343,13 @@ func TestDomainErrorsN4N6(t *testing.T) {
 					if d.Err == nil || !strings.Contains(d.Err.Error(), tc.want) {
 						t.Errorf("%s: Err = %v, want %q", d.Name, d.Err, tc.want)
 					}
-					if d.DocRoot != "" || d.TLS != nil || d.Aliases != nil {
+					switch {
+					case tc.keepsNames && d.DocRoot == "":
+						t.Errorf("%s: names and document root dropped: %+v", d.Name, d)
+					case !tc.keepsNames && (d.DocRoot != "" || d.Aliases != nil):
 						t.Errorf("%s: data returned with the error: %+v", d.Name, d)
+					case d.TLS != nil:
+						t.Errorf("%s: certificate returned with the error: %+v", d.Name, d)
 					}
 				case d.Name == "example.com" && d.Err != nil:
 					t.Errorf("main domain failed too: %v", d.Err)
@@ -345,10 +364,9 @@ func TestDomainErrorsN4N6(t *testing.T) {
 
 func TestAccountErrors(t *testing.T) {
 	for name, tc := range map[string]struct{ file, content string }{
-		"user mismatch":     {"var/cpanel/users/user1", "USER=user2\n"},
-		"broken users file": {"var/cpanel/users/user1", "USER=user1\ngarbage\n"},
-		"no main domain":    {"var/cpanel/userdata/user1/main", "sub_domains: []\n"},
-		"bad main domain":   {"var/cpanel/userdata/user1/main", "main_domain: 'a b'\n"},
+		"user mismatch":   {"var/cpanel/users/user1", "USER=user2\n"},
+		"no main domain":  {"var/cpanel/userdata/user1/main", "sub_domains: []\n"},
+		"bad main domain": {"var/cpanel/userdata/user1/main", "main_domain: 'a b'\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := copyTree(t)
@@ -417,5 +435,74 @@ func TestSuspendedKey(t *testing.T) {
 	a, err = open(t, root).Account(context.Background(), "user2")
 	if err != nil || a.Suspended {
 		t.Errorf("no marker: suspended %v, %v", a.Suspended, err)
+	}
+}
+
+func TestWildcardSkipped(t *testing.T) {
+	root := copyTree(t)
+	write(t, root, "var/cpanel/userdata/user1/main", "main_domain: example.com\nsub_domains: ['*.example.com', shop.example.com]\n")
+	a, err := open(t, root).Account(context.Background(), "user1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Domains) != 2 || a.Domains[1].Name != "shop.example.com" || a.Domains[1].Err != nil {
+		t.Errorf("domains: %+v", a.Domains)
+	}
+}
+
+// Owner answers from the account lists, as "rebuild all" sees them, when
+// /etc/userdomains is stale (N-4).
+func TestOwnerFallback(t *testing.T) {
+	root := copyTree(t)
+	write(t, root, "etc/userdomains", "*: nobody\nexample.com: user2\n")
+	s := open(t, root)
+	ctx := context.Background()
+	if u, err := s.Owner(ctx, "example.com"); err != nil || u != "user1" {
+		t.Errorf("wrong owner in userdomains: %q %v", u, err)
+	}
+	if u, err := s.Owner(ctx, "shop.example.com"); err != nil || u != "user1" {
+		t.Errorf("missing from userdomains: %q %v", u, err)
+	}
+	if _, err := s.Owner(ctx, "gone.example.com"); !errors.Is(err, pipeline.ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+
+	// An account that cannot be read makes the answer unknown, never
+	// ErrNotFound: that would remove the domain.
+	root = copyTree(t)
+	write(t, root, "etc/userdomains", "*: nobody\n")
+	write(t, root, "var/cpanel/userdata/user2/main", "main_domain: [\n")
+	if _, err := open(t, root).Owner(ctx, "gone.example.com"); err == nil || errors.Is(err, pipeline.ErrNotFound) {
+		t.Errorf("unreadable account: %v", err)
+	}
+
+	// Two accounts listing a domain is an error.
+	root = copyTree(t)
+	write(t, root, "var/cpanel/userdata/user2/main", "main_domain: example.info\nsub_domains: [shop.example.com]\n")
+	write(t, root, "var/cpanel/userdata/user2/shop.example.com", "documentroot: /home/user2/shop\nuser: user2\n")
+	write(t, root, "etc/userdomains", "*: nobody\n")
+	if _, err := open(t, root).Owner(ctx, "shop.example.com"); err == nil || errors.Is(err, pipeline.ErrNotFound) {
+		t.Errorf("two owners: %v", err)
+	}
+}
+
+// A FIFO in place of a cPanel file is refused without blocking (N-6).
+func TestFIFORefused(t *testing.T) {
+	root := copyTree(t)
+	p := filepath.Join(root, "var/cpanel/userdata/user1/shop.example.com")
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Skip(err)
+	}
+	a, err := open(t, root).Account(context.Background(), "user1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range a.Domains {
+		if d.Name == "shop.example.com" && (d.Err == nil || !strings.Contains(d.Err.Error(), "not a regular file")) {
+			t.Errorf("FIFO: %+v", d)
+		}
 	}
 }

@@ -82,10 +82,13 @@ type Domain struct {
 	// (U-16).
 	ServiceName model.Domain
 	// Err, when set, means the cPanel data of this domain could not be
-	// read or did not pass the checks; only Name is meaningful. The
-	// pipeline fails the domain and keeps its live configuration, while
-	// the other domains of the account go on (N-4). Leaving the domain
-	// out instead would make "rebuild all" remove it.
+	// read or did not pass the checks. The pipeline fails the domain and
+	// keeps its live configuration, while the other domains of the
+	// account go on (N-4); leaving the domain out instead would make
+	// "rebuild all" remove it. With an empty DocRoot only Name is
+	// meaningful. A source that read the names and the document root but
+	// not the rest (address, certificate) keeps them set: a blocked domain
+	// is then still rendered blocked, with a warning (U-16).
 	Err error
 }
 

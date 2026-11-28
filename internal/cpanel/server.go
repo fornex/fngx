@@ -11,10 +11,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/render"
 )
+
+// whmapiTimeout bounds one whmapi1 call.
+const whmapiTimeout = time.Minute
 
 // Default Apache addresses when cpanel.config has no key: the defaults
 // of Tweak Settings "Apache non-SSL IP/port" and "Apache SSL port"
@@ -151,6 +155,10 @@ func (s *Source) dedicatedAddrs(ctx context.Context) ([]netip.Addr, error) {
 	if s.dedLoaded {
 		return s.dedicated, nil
 	}
+	// A hung whmapi1 (for example during a cPanel update) must not hold
+	// the operation, and its lock, forever.
+	ctx, cancel := context.WithTimeout(ctx, whmapiTimeout)
+	defer cancel()
 	out, err := s.cfg.Run(ctx, s.cfg.WHMAPI, "--output=json", "listips")
 	if err != nil {
 		return nil, fmt.Errorf("cpanel: listips: %w", err)
