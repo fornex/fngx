@@ -12,8 +12,8 @@ Settings files and their fields are in
 
 ## How this was observed
 
-- Test server, 2026-11-28: CloudLinux 9.9, cPanel & WHM 11.134.0.78,
-  Cpnginx 13.6 with its nginx 1.31.9, Apache 2.4 from EA4 on ports 9080 and
+- Test server, 2026-11-28: CloudLinux 9, cPanel & WHM 134 (LTS),
+  Cpnginx 13.6 with its own nginx build, Apache 2.4 from EA4 on ports 9080 and
   9443. One account, one main domain (`example.com` below), server default
   mode hybrid.
 - Black-box only: requests with `curl` and log files. Cpnginx code, its
@@ -39,10 +39,10 @@ Header always set X-Fngx-Origin apache
 ```
 
 so any response produced by Apache carries `X-Fngx-Origin: apache` and a
-response nginx produced itself does not. Apache's own error pages on this
-server are replaced by a hosting-wide `ErrorDocument 404` that Apache
-fetches through `ProxyPass` from another vhost, so 404 responses carry no
-marker either way and are left out of the conclusions.
+response nginx produced itself does not. Apache's 404 pages on this server
+come from a custom `ErrorDocument`, so 404 responses carry no marker either
+way; the probe tables leave their origin open. In the log section the
+origin of a 404 is taken from the log line instead.
 
 Test files in the docroot: `t.css`, `t.txt` (extensions in
 `STATIC_FILES`), `t.php` (prints `microtime(true)` and `REMOTE_ADDR`, so
@@ -58,7 +58,7 @@ Columns show who produced the response (`apache` = marker present).
 | --- | --- | --- | --- |
 | `/t.css`, `/t.txt` (static extension) | Apache | nginx | Matches the documented modes ([modes][cpn-modes]) and `STATIC_FILES` (M-7). |
 | `/t.php` | Apache | Apache | Both modes. |
-| `/` (directory, no index) | Apache | Apache | Apache's listing (`text/html;charset=ISO-8859-1`); hybrid does not list directories itself. |
+| `/` (directory, no index) | Apache | Apache | Apache's listing (`text/html;charset=ISO-8859-1`); hybrid does not list directories itself, although `DIRECTORY_LIST` is `1`. Assumption: that setting governs listings in mode nginx. |
 | `/.htaccess` | nginx, 403 | nginx, 403 | nginx refuses dot-ht files in both modes; logged as "access forbidden by rule" in nginx's error log. |
 | Missing `*.css`, missing `*.php` | 404 | 404 | Origin not determinable (see above). |
 
@@ -86,9 +86,10 @@ requests in a row per path; `PROXY_CACHE_MIN_USES` is `5`.
 | `/` (Apache listing) | not measured | `MISS` five times, then `HIT` |
 | `/t.php` | never cached (new body every time) | never cached; `X-Proxy-Cache: MISS` on a single request |
 
-So **the proxy cache applies in hybrid** to the requests nginx passes to
-Apache; in hybrid those are the non-static ones. This answers the open
-question in C-1.
+So **the proxy cache applies in hybrid**: a response nginx fetched from
+Apache (`/`) was cached there as in proxy. Dynamic (`t.php`) and
+query-string requests were not cached in either mode (below). This answers
+the open question in C-1 for the cases tried.
 
 Other observations with the cache on, both modes:
 
@@ -98,8 +99,8 @@ Other observations with the cache on, both modes:
   `X-Microcachable: 0`; a direct request to Apache's port did not have them,
   so nginx adds them. Assumption: a marker that keeps dynamic responses out
   of the cache for two seconds; the mechanism is not visible from outside.
-  `t.php` sends no cookie of its own, so it was not cached although C-7's
-  cookie rules did not apply.
+  `t.php` sends no cookie of its own, yet it was not cached, so C-7's
+  cookie rules were not the reason.
 - Proxied responses carried `Set-Cookie: uid=...; domain=$host; path=/`
   with a literal `$host` as the cookie domain. Assumption: an nginx user-id
   cookie whose domain variable is not expanded. With the cache off again,
@@ -178,7 +179,7 @@ under those locations.
 | Log | Path on this server | Written by | Evidence |
 | --- | --- | --- | --- |
 | Apache per-domain access log | `/etc/apache2/logs/domlogs/example.com` and `example.com-ssl_log` (`/etc/apache2/logs` → `/var/log/apache2` → `/home/var/log/apache2`, symlinks) | Apache through `splitlogs`, and **also nginx directly** | `httpd.conf` `CustomLog "\|/usr/local/cpanel/bin/splitlogs --dir=/etc/apache2/logs/domlogs ..." combined env=!isproxyrequest`; `lsof -p <nginx worker>` shows the worker holding `example.com-ssl_log` and `example.com-bytes_log` open for writing |
-| Per-domain bytes log | `example.com-bytes_log` | Apache (`splitlogs --suffix=-bytes_log`) and nginx (open in the worker) | same |
+| Per-domain bytes log | `example.com-bytes_log` | Apache (`splitlogs --suffix=-bytes_log`); nginx holds it open, and that it writes there is inferred from line counts (finding 4 below) | same |
 | nginx access log | `/home/var/log/nginx/access.log` | nginx | open in the worker; format differs from Apache's (host in the user field, empty size) |
 | nginx error log | `/home/var/log/nginx/error.log` | nginx | open in the worker |
 | Cpnginx logs named in its documentation | `/var/log/cpnginx.access.log` (empty), `/var/log/cpnginx.error.log` | Assumption: Cpnginx's own tools | [file structure][cpn-files]; sizes from `ls` |
@@ -283,8 +284,7 @@ eight minutes (`/usr/local/cpanel/logs/stats_log`); after processing,
 domlogs are emptied and copied to `~/logs/<domain>-<Mon>-<year>.gz` and
 `~/access-logs/` (observed: `~/logs/example.com-ssl_log-Nov-2026.gz`).
 Bandwidth is stored in `/var/cpanel/bandwidth/<user>.sqlite` and is read
-with WHM API 1 `showbw`; on this server it showed 1 061 177 bytes for the
-month for the domain before the tests. AWStats, Webalizer and Analog are
+with WHM API 1 `showbw` (per-domain `usage` for the month). AWStats, Webalizer and Analog are
 disabled (`skipawstats=1`, `skipwebalizer=1`, `skipanalog=1` in
 `/var/cpanel/cpanel.config`), so only bandwidth and raw access logs can be
 checked here.

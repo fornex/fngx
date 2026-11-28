@@ -10,12 +10,12 @@ Observed behaviour of the modes, cache, admin rules and logging is in
 
 ## How this was collected
 
-- Test server, 2026-11-28: CloudLinux 9.9, cPanel & WHM 11.134.0.78,
-  Cpnginx 13.6 (`/etc/cpnginx/version`), its nginx `1.31.9 (Cpnginx)`.
+- Test server, 2026-11-28: CloudLinux 9, cPanel & WHM 134 (LTS),
+  Cpnginx 13.6 (`/etc/cpnginx/version`) with its own nginx build.
   One cPanel account with one main domain, no addon, parked or sub domains.
 - Only data files were read. Program code of Cpnginx, its built-in templates
-  (`/etc/cpnginx/templates/{vhost,apps,fpm,mods}`), its copies of templates
-  in `templates/custom/`, the nginx configs it generates and its licence file
+  (`/etc/cpnginx/templates/{vhost,apps,fpm,mods}`), the templates in
+  `templates/custom/`, the nginx configs it generates and its licence file
   were **not opened**. Where such files matter, only their names, sizes,
   owners and modes are given.
 - Values are copied from the server; names of the host, domain and account
@@ -29,10 +29,10 @@ Observed behaviour of the modes, cache, admin rules and logging is in
 
 | # | Finding | Effect on migration |
 | --- | --- | --- |
-| 1 | Per-domain settings live in **two** files: `/etc/cpnginx/domains/<domain>.json` (owned by root) and `/home/<user>/.cpnginx/<domain>.json` (owned by the cPanel user). Only the first is in the documentation. The mode (`WEB_SERVER`), PHP version, modules, cache switches, firewall switches and redirects are in the second. | I-8 and I-9 must read both. The I-9 list of sources in SPEC needs the second path added (customer decision). |
-| 2 | Neither file exists until a domain is saved once in WHM. Before that the domain follows the server defaults in `/etc/cpnginx/data/settings.json` and `firewall.json`, and Cpnginx WHM shows the server default mode for it. | A missing file means "server defaults", not "no settings". |
+| 1 | Per-domain settings live in **two** files: `/etc/cpnginx/domains/<domain>.json` (owned by root) and `/home/<user>/.cpnginx/<domain>.json` (owned by the cPanel user). Only the first is in the documentation. The mode (`WEB_SERVER`), PHP version, modules (except userdir), cache switches, firewall switches and redirects are in the second. | I-8 and I-9 must read both. The I-9 list of sources in SPEC needs the second path added (customer decision). |
+| 2 | Neither file existed until the domain was saved once in WHM (whether a save from the client's cPanel interface creates them was not tested). Before that the domain follows the server defaults in `/etc/cpnginx/data/settings.json` and `firewall.json`, and Cpnginx WHM shows the server default mode for it. | A missing file means "server defaults", not "no settings". |
 | 3 | The mode field holds a **template name**, not one of three modes: the same list offers the three vhost templates, eleven app templates and two admin templates (`req_limit`, `suspend`) from `templates.json`. | Map `hybrid`, `proxy`, `nginx` to modes; an app template means mode nginx plus that app template (T-2); custom templates need a decision (T-3). |
-| 4 | Every value is wrapped in a one-element JSON array: `"KEY": ["value"]`. Most values are strings; a few are numbers or `null` (`GOOGLE_PAGE_SPEED: [0]`, `HTTP3: [null]`). | The reader must accept string, number and null inside the array. |
+| 4 | In `settings.json`, `firewall.json`, `fpmini.json` and both domain files every value is wrapped in a one-element JSON array (the other data files use longer arrays, described below): `"KEY": ["value"]`. Most values are strings; a few are numbers or `null` (`GOOGLE_PAGE_SPEED: [0]`, `HTTP3: [null]`). | The reader must accept string, number and null inside the array. |
 | 5 | The user-owned file can be edited by the user outside Cpnginx. | Treat its values as untrusted input and validate them (N-6), like client rules. |
 | 6 | Saving a form in Cpnginx WHM writes values the admin did not choose: the domain form stored `PHP_FPM: ea-php56` (first entry of the list) for a domain that never had a PHP version set; the settings form changed `PHP_FPM` from `php73` to `ea-php83` and added `HTTP3`. | Values in these files may be form defaults rather than admin intent. The migration report (I-10) should flag values equal to "first in list". |
 | 7 | `settings.json` uses `php73` while `fpm.json`, the domain file and the settings form use `ea-php73`-style names. | Normalise PHP version names when reading. |
@@ -46,9 +46,9 @@ Command: `ls -la /etc/cpnginx/ /etc/cpnginx/data /etc/cpnginx/domains
 | --- | --- | --- | --- | --- |
 | `/etc/cpnginx/data/` | directory of JSON files | root, 0755; files 0644 | yes | Server-wide settings. Documented as "data for the interfaces" ([file structure][cpn-files]). |
 | `/etc/cpnginx/domains/` | directory of JSON files | root, 0755; files 0644 | yes | Empty on the fresh server; one file per domain after a save in WHM. Documented. |
-| `/home/<user>/.cpnginx/` | directory of JSON files | user, 0755; files 0644 | yes | Created by the first save of a domain of that user in WHM. **Not documented.** |
-| `/etc/cpnginx/templates/custom/` | admin templates | root, 0644 | no | Holds `hybrid.conf` (38 KB), `proxy.conf` (37 KB), `req_limit.conf` (38 KB), `suspend.conf` (3 KB). Documented as the place for custom templates. Contents are customer data (HANDOFF 4.2) and were not opened here. |
-| `/etc/cpnginx/templates/{vhost,apps,fpm,mods}` | built-in templates | root | no | Not opened (code-purity rule). |
+| `/home/<user>/.cpnginx/` | directory of JSON files | user, 0755; files 0644 | yes | Created by the first save of a domain of that user in WHM (cPanel side not tested). **Not documented.** |
+| `/etc/cpnginx/templates/custom/` | admin templates | root, 0644 | no | Holds `hybrid.conf` (38 KB), `proxy.conf` (37 KB), `req_limit.conf` (38 KB), `suspend.conf` (3 KB). Documented as the place for custom templates: a custom template starts as a copy of a built-in one ([custom templates][cpn-custom]). `templates.json` registers only `req_limit` and `suspend` in group `custom`; assumption: `hybrid.conf` and `proxy.conf` here override the built-in vhost templates of the same name (their `templates.json` entries carry revision `5.0`, the built-in `nginx` `4.0`). Contents are the server owner's data and were not opened. |
+| `/etc/cpnginx/templates/{vhost,apps,fpm,mods}` | built-in templates | root | no | Not opened. |
 | `/etc/cpnginx/version` | text | root, 0644 | yes | `13.6`. |
 | `/etc/cpnginx/status` | text | root, 0644 | yes | One line about the licence state. |
 | `/etc/cpnginx/disablemultiprocessing` | empty file | root, 0644 | yes (size 0) | Assumption: a flag file. |
@@ -99,7 +99,7 @@ each value is a one-element array of a string.
 | `FASTCGI_CACHE_USE_STALE` | `1` | Assumption: serve stale FCGI copies. | C-4 |
 | `APACHE_HTTP_PORT` | `9080` | Apache port behind nginx; matches `apache_port=0.0.0.0:9080` in `/var/cpanel/cpanel.config`. | M-6 |
 | `APACHE_HTTPS_PORT` | `9443` | Apache TLS port; matches `apache_ssl_port`. | M-6 |
-| `STATIC_FILES` | 45 extensions joined by `\|`, from `jpg` to `ttf` (images, archives, office files, audio, video, `js`, `css`, `svg`, `webp`, fonts) | Extensions nginx serves itself in hybrid. Confirmed: `.css` and `.txt` were served by nginx in hybrid ([behaviour][beh-modes]). | M-7 |
+| `STATIC_FILES` | 45 extensions joined by `\|`, from `jpg` to `ttf` (images, archives, office files, `txt`, audio, video, `js`, `css`, `svg`, `webp`, fonts) | Extensions nginx serves itself in hybrid. Confirmed: `.css` and `.txt` were served by nginx in hybrid ([behaviour][beh-modes]). | M-7 |
 | `SSL_PROTOCOLS` | `TLSv1 TLSv1.1 TLSv1.2 TLSv1.3` | Assumption: `ssl_protocols`. | M-1 |
 | `HTTP2` | `1` | HTTP/2 on. | M-1 |
 | `HTTP3` | absent; `["1"]` after the settings form was saved | HTTP/3 on. | M-1 |
@@ -212,13 +212,17 @@ language. Requirement: U-13. Not migrated (fngx ships English only).
 ## `/etc/cpnginx/domains/<domain>.json` — admin part of domain settings
 
 Commands: save the domain in WHM, Cpnginx, Domains, Edit, then
-`python3 -m json.tool /etc/cpnginx/domains/example.com.json`. The file was
-identical after saving in hybrid and in proxy mode and after enabling the
-domain's proxy cache (`diff` of the two copies: no output).
+`python3 -m json.tool /etc/cpnginx/domains/example.com.json`. Copies taken
+after the first save (hybrid) and after the save in proxy mode were
+identical (`diff`: no output); after the later saves (cache enabled, back
+to hybrid) the file still showed the same values, including `HTTP3: null`
+although the server settings had meanwhile gained `HTTP3: ["1"]`. So the
+values are copied when the file is first written and not refreshed from
+later server changes (observed for `HTTP3` only).
 
 | Key | Observed | Meaning | SPEC |
 | --- | --- | --- | --- |
-| `MAX_BODY_SIZE` | `2000m` | Copied from the server default. | I-8 |
+| `MAX_BODY_SIZE` | `2000m` | Equal to the server default at the first save. | I-8 |
 | `BODY_BUFFER_SIZE` | `512k` | Same. | I-8 |
 | `USERDIR_STATUS` | `0` | Same. | U-5 |
 | `PROXY_BUFFERING` | `on` | Same. | U-2 |
@@ -231,7 +235,7 @@ domain's proxy cache (`diff` of the two copies: no output).
 | `PROXY_CONNECT_TIMEOUT` | `300s` | Same. | U-2 |
 | `FASTCGI_CACHE_USE_STALE` | `1` | Same. | C-4 |
 | `HTTP2` | `1` | Same. | M-1 |
-| `HTTP3` | `null` | Assumption: not set for the domain (the server had no `HTTP3` key at the time). | M-1 |
+| `HTTP3` | `null` | Assumption: not set for the domain (the server had no `HTTP3` key at the first save; see above). | M-1 |
 
 Assumption from the split: this file holds the values only the admin can
 change, and the user file holds the values the client may change in cPanel
@@ -242,8 +246,8 @@ listing, hotlink, HTTPS and www redirects for clients).
 
 Command: as above, then `python3 -m json.tool
 /home/user1/.cpnginx/example.com.json`. Created on the first save; owner is
-the cPanel user, mode 0644, directory 0755. The only field that changed
-between the saves was `WEB_SERVER` (`hybrid` → `proxy` → `hybrid`) and
+the cPanel user, mode 0644, directory 0755. The only fields that changed
+between the saves were `WEB_SERVER` (`hybrid` → `proxy` → `hybrid`) and
 `PROXY_CACHE` (`0` → `1`).
 
 | Key | Observed | Meaning | SPEC |
@@ -295,7 +299,7 @@ designed.
 | Blocked IPs | `deny.json`. |
 | Server `php.ini` | `fpmini.json`. |
 | Admin rules | `vhost.d/<domain>.{rewrite,include}`, `vhost.ssl.d/<domain>.{rewrite,include}`. |
-| Custom templates | `templates/custom/` + `templates.json` group `custom`. |
+| Custom templates | `templates/custom/` (all files, including those named like built-in vhost templates) + `templates.json` group `custom`. |
 
 ## Commands
 
@@ -325,6 +329,7 @@ stat -c '%a %U:%G %n' /home/user1/.cpnginx /home/user1/.cpnginx/* \
 [cpn-include]: https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/domain-specific-nginx-includes
 [cpn-phpini]: https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/php-fpm-ini-templates
 [cpn-user]: https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/user-manual
+[cpn-custom]: https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/default-and-custom-templates
 [beh-modes]: cpnginx-behaviour.md#what-nginx-and-apache-serve
 [beh-cache]: cpnginx-behaviour.md#proxy-cache-in-proxy-and-hybrid-c-1
 [beh-admin]: cpnginx-behaviour.md#admin-rewrite-and-include-files-t-6

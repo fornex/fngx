@@ -604,7 +604,7 @@ The installer should check that 80/443 are free before starting nginx.
 **Status: Observed** on one server; formats below are what that server
 wrote, not a published schema.
 
-Server: CloudLinux 9.9, cPanel & WHM 11.134.0.78, Cpnginx 13.6 in front
+Server: CloudLinux 9, cPanel & WHM 134 (LTS), Cpnginx 13.6 in front
 of Apache (Apache on ports 9080/9443). One account with one main domain, no
 addon, parked or sub domains, so those parts of the formats were seen
 empty. Names are replaced: account `user1`, domain `example.com`, server
@@ -755,8 +755,9 @@ On this server the certificate installed for the domain was issued for
 another name (the server hostname), and
 `/var/cpanel/ssl/autossl/excludes/user1.json` lists all three names of the
 domain (`{"excluded_domains":["example.com","www.example.com","mail.example.com"]}`).
-So the plugin will meet vhosts whose certificate does not match the domain;
-it must serve them as Apache does rather than skip them.
+So vhosts whose certificate does not match the domain exist in practice.
+Consequence (inference): the plugin should serve them as Apache does
+rather than skip them.
 
 ### API output on the same server
 
