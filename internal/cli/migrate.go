@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	iofs "io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/fornex/fngx/internal/adminrules"
+	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/migrate/cpnginx"
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/product"
+)
+
+func migrateUsage(w io.Writer) {
+	fmt.Fprintf(w, `Usage:
+  %[1]s migrate [options] cpnginx
+
+Moves the settings of Cpnginx into the plugin (U-12, I-8 to I-10): the
+mode, PHP version, application template, cache and firewall switches of
+every domain, the server defaults, blocked addresses and the admin's
+rewrite and include files. What has no equivalent is listed in the
+report. Nothing is written with -dry-run. Otherwise the Cpnginx files are
+first copied into a backup archive.
+
+Run "%[1]s rebuild all" (or "%[1]s install") afterwards to apply the
+settings to nginx.
+
+Options go before "cpnginx":
+`, product.Name)
+}
+
+func runMigrate(args []string, stdout, stderr io.Writer) int {
+	var p paths
+	fs := newCmdFlags("migrate", stderr, migrateUsage)
+	p.register(fs)
+	from := fs.String("from", "/", "root of the server files to read Cpnginx's settings from, for example an unpacked copy of another server")
+	source := fs.String("source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
+	dryRun := fs.Bool("dry-run", false, "only print the report; change nothing")
+	force := fs.Bool("force", false, "write the settings although the report has errors")
+	backupDir := fs.String("backup-dir", "/root", "directory of the backup archive of the Cpnginx settings")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	fail := func(code int, err error) int {
+		fmt.Fprintf(stderr, "%s migrate: %v\n", product.Name, err)
+		return code
+	}
+	if fs.NArg() != 1 || fs.Arg(0) != "cpnginx" {
+		fs.Usage()
+		return ExitUsage
+	}
+	if err := p.check(); err != nil {
+		return fail(ExitUsage, err)
+	}
+	if !filepath.IsAbs(*from) || !filepath.IsAbs(*backupDir) {
+		return fail(ExitUsage, errors.New("-from and -backup-dir must be absolute paths"))
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	fsys := os.DirFS(*from)
+	if !cpnginx.Installed(fsys) {
+		return fail(ExitError, fmt.Errorf("no Cpnginx settings under %s (etc/cpnginx/data/settings.json)", *from))
+	}
+	data, err := cpnginx.Read(fsys)
+	if err != nil {
+		return fail(ExitError, err)
+	}
+	accounts, err := readAccounts(ctx, &p, *source)
+	if err != nil {
+		return fail(ExitError, fmt.Errorf("cPanel data: %w", err))
+	}
+	st, err := store.Open(p.settings)
+	if err != nil {
+		return fail(ExitError, fmt.Errorf("settings: %w", err))
+	}
+	unlock, err := apply.Lock(ctx, filepath.Join(p.settings, ".lock"))
+	if err != nil {
+		return fail(ExitError, fmt.Errorf("settings lock: %w", err))
+	}
+	defer func() { _ = unlock() }()
+	srv, err := st.LoadServer()
+	if err != nil && !errors.Is(err, iofs.ErrNotExist) {
+		return fail(ExitError, fmt.Errorf("settings: %w", err))
+	}
+	plan := cpnginx.Map(data, accounts, srv)
+	printMigration(stdout, plan, *asJSON)
+
+	errCount := plan.Count(cpnginx.LevelError)
+	if *dryRun {
+		if errCount > 0 {
+			return ExitError
+		}
+		return ExitOK
+	}
+	if errCount > 0 && !*force {
+		return fail(ExitError, fmt.Errorf("%d errors in the report; nothing written (fix them, or use -force to write the rest)", errCount))
+	}
+	archive, err := cpnginx.Backup(fsys, *backupDir, time.Now())
+	if err != nil {
+		return fail(ExitError, fmt.Errorf("backup: %w; nothing written", err))
+	}
+	fmt.Fprintf(stdout, "Cpnginx settings saved in %s\n", archive)
+	if err := cpnginx.Apply(plan, st, adminrules.Open(adminRulesRoot(&p))); err != nil {
+		return fail(ExitError, err)
+	}
+	fmt.Fprintf(stdout, "%d domains written; run \"%s rebuild all\" to apply them\n", len(plan.Domains), product.Name)
+	return ExitOK
+}
+
+// readAccounts lists the cPanel accounts and their domains.
+func readAccounts(ctx context.Context, p *paths, fixtureFile string) (cpnginx.Accounts, error) {
+	src, _, closeSrc, err := openSource(p, fixtureFile)
+	if err != nil {
+		return nil, err
+	}
+	defer closeSrc()
+	users, err := src.Users(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := cpnginx.Accounts{}
+	var errs []error
+	for _, u := range users {
+		a, err := src.Account(ctx, u)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("account %s: %w", u, err))
+			continue
+		}
+		for _, d := range a.Domains {
+			out[u] = append(out[u], d.Name)
+		}
+		if out[u] == nil {
+			out[u] = []model.Domain{}
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+func printMigration(w io.Writer, p *cpnginx.Plan, asJSON bool) {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(p)
+		return
+	}
+	for _, n := range p.Notes {
+		where := ""
+		if n.Domain != "" {
+			where = n.Domain + ": "
+		}
+		key := ""
+		if n.Key != "" {
+			key = n.Key + ": "
+		}
+		fmt.Fprintf(w, "%-8s %s%s%s\n", n.Level, where, key, n.Msg)
+	}
+	fmt.Fprintf(w, "%d domains mapped, %d with admin rules; %d errors, %d warnings\n",
+		len(p.Domains), len(p.Rules), p.Count(cpnginx.LevelError), p.Count(cpnginx.LevelWarning))
+}
