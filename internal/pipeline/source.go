@@ -57,9 +57,9 @@ type ServerData struct {
 type Account struct {
 	User    model.User
 	Domains []Domain
-	// Suspended is true while cPanel has the account suspended. The
-	// pipeline does not use it yet; how a suspended account is served is
-	// decided separately.
+	// Suspended is true while cPanel has the account suspended. Its
+	// domains are then passed to Apache, which shows cPanel's suspension
+	// page (customer decision on suspended accounts, docs/hooks.md).
 	Suspended bool
 }
 
@@ -90,6 +90,16 @@ type Domain struct {
 	// not the rest (address, certificate) keeps them set: a blocked domain
 	// is then still rendered blocked, with a warning (U-16).
 	Err error
+}
+
+// NameResolver is implemented by a Source that can find the account of
+// any name cPanel knows: a primary name, an alias, or the subdomain behind
+// an addon domain. Reconcile uses it for names that come from cPanel
+// hooks, such as the virtual host a certificate was installed on.
+type NameResolver interface {
+	// NameOwner returns the account of the name; a missing name wraps
+	// ErrNotFound.
+	NameOwner(ctx context.Context, name model.Domain) (model.User, error)
 }
 
 // Extras provides the generator input that comes neither from cPanel nor

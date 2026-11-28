@@ -113,7 +113,15 @@ In this order; each step is skipped when it is already done:
    domains created later get the default mode (M-4).
 5. `/var/lib/fngx/install.json`: what the installer must remember, such as
    Apache's original ports.
-6. Enable, described next. `-no-enable` stops before it.
+6. The cPanel hooks that keep the configuration in line with cPanel (A-2,
+   [hooks.md](hooks.md)): the script
+   `/usr/local/cpanel/3rdparty/bin/fngx-hook`, the units
+   `fngx-queue.path`, `fngx-queue.service`, `fngx-reconcile.timer` and
+   `fngx-reconcile.service` (the path unit and the timer are enabled and
+   started), and the registrations with `manage_hooks`. This comes after
+   step 5, because the hooks do nothing until the state says the existing
+   sites have their proxy mode.
+7. Enable, described next. `-no-enable` stops before it.
 
 Running `install` again is safe. It is also how to upgrade: it rewrites the
 unit if it changed and restarts nginx if its program changed.
@@ -143,7 +151,8 @@ with a request every 0.2 s; `disable` took 10 s in all.
 disables `fngx-nginx.service`, sets Apache's original ports back and
 restarts Apache. The sites are then served by Apache alone, as without the
 plugin. Settings and generated configuration stay, so `enable` brings
-everything back. `enable` uses the internal ports of the last enable unless
+everything back. The cPanel hooks stay too: new domains still get their
+settings and configuration, which `enable` puts in front. `enable` uses the internal ports of the last enable unless
 `-apache-http-port` or `-apache-https-port` is given. To change them,
 `disable` first: while nginx runs, they cannot change.
 
@@ -220,7 +229,8 @@ its master process is missing and notifies the administrator.
 2. saves `/etc/fngx` (settings and generated configuration) and
    `/var/lib/fngx` (installer state and moved Cpnginx leftovers) in
    `/root/fngx-backup-TIME.tar.gz`, readable by root only;
-3. removes the chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
+3. removes the cPanel hook registrations, the hook units and script
+   ([hooks.md](hooks.md)), the chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
    `/run/fngx`, `/var/cache/fngx`, `/opt/fngx`, `/etc/fngx` and
    `/var/lib/fngx`.
 
@@ -286,6 +296,9 @@ next to the records of `rebuild`.
 | `/etc/tmpfiles.d/fngx.conf` | creates `/run/fngx` at boot |
 | `/etc/chkserv.d/fngx-nginx` | chkservd service definition |
 | `/var/lib/fngx/install.json` | installer state: installed, enabled, Apache's original and internal ports |
+| `/usr/local/cpanel/3rdparty/bin/fngx-hook` | script cPanel runs on account and domain events ([hooks.md](hooks.md)) |
+| `/etc/systemd/system/fngx-queue.*`, `fngx-reconcile.*` | queue of hook events and the periodic reconcile |
+| `/var/lib/fngx/queue/` | queued hook events |
 | `/var/log/fngx/` | operation journal and nginx logs |
 | `/var/cache/fngx/` | nginx cache |
 

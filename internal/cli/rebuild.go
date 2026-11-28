@@ -295,6 +295,9 @@ func printReport(w io.Writer, rep *pipeline.Report) {
 			if d.Mode != "" {
 				who += ", " + string(d.Mode)
 			}
+			if d.Suspended {
+				who += ", account suspended"
+			}
 			who += ")"
 		}
 		switch d.Outcome {

@@ -133,3 +133,9 @@ func (t *txn) rollback(ctx context.Context) error {
 	}
 	return nil
 }
+
+// ReadState reads the installer state; ok is false when the plugin was
+// never installed (no state file).
+func ReadState(sys System, p Paths) (st State, ok bool, err error) {
+	return loadState(sys, p)
+}

@@ -1,0 +1,1 @@
+{"context":{"category":"Whostmgr","event":"Accounts::Create","stage":"post","point":"main"},"data":{"user":"user2","domain":"example.net","pass":"secret-password","owner":"root","homedir":"/home/user2","plan":"default","cpmod":"jupiter"},"hook":{}}

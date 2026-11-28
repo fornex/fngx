@@ -49,6 +49,11 @@ All default paths are proposals awaiting a decision.
 `fngx domain block|limit on|off DOMAIN` changes a domain state and rebuilds
 the domain the same way; see [domain-state.md](domain-state.md).
 
+Changes made in cPanel (new, changed, suspended and removed accounts and
+domains, certificates) are applied on their own through cPanel hooks and a
+periodic reconcile, which also give new domains their settings; see
+[hooks.md](hooks.md).
+
 ## What one rebuild does
 
 1. Takes the lock `SETTINGS/.lock`, so operations run one at a time and in
@@ -77,8 +82,12 @@ not stop the others (N-4). The report names the step:
 on disk, which the report names. Check nginx and run the rebuild again.
 
 A domain without a settings file is not given the default mode silently: a
-domain gets its settings when it is created or at the first installation
-(M-4, M-5).
+domain gets its settings when it is created (through the hooks,
+[hooks.md](hooks.md)) or at the first installation (M-4, M-5).
+
+The domains of a suspended account are served in proxy mode, without the
+cache, whatever their settings say, so that Apache shows cPanel's
+suspension page; the report marks them "account suspended".
 
 ## Removing domains
 

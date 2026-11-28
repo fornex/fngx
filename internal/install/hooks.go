@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package install
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"strings"
+
+	"github.com/fornex/fngx/internal/hooks"
+	"github.com/fornex/fngx/internal/product"
+)
+
+// ReconcileInterval is how long the reconcile timer waits after one
+// reconcile ends before the next starts. Proposal of the developer: a
+// full reconcile reads every account (about 1.3 s for 10 000 domains,
+// docs/cpanel-source.md) and reloads nginx only when something changed.
+const ReconcileInterval = "15min"
+
+// hookUnit is one unit file of the hook queue and the reconcile.
+type hookUnit struct {
+	name string
+	text string
+}
+
+// hookFlags are the options that make the units use the paths of this
+// installation.
+func hookFlags(p Paths, queue bool) string {
+	f := []string{
+		"-settings " + p.Settings, "-root " + p.Config, "-nginx " + p.Nginx,
+		"-pid " + p.PIDFile, "-log " + p.Journal, "-state " + p.State,
+	}
+	if queue {
+		f = append(f, "-queue "+p.QueueDir, "-queue-tmp "+p.QueueTmp)
+	}
+	return strings.Join(f, " ")
+}
+
+// hookUnits are the systemd units of A-2:
+//
+//   - the path unit starts the queue service while the queue directory is
+//     not empty (DirectoryNotEmpty=, systemd.path(5)); the service drains
+//     the queue and exits, and systemd starts it again if entries arrived
+//     meanwhile;
+//   - the timer runs a full reconcile periodically, for changes no hook
+//     reports (OnUnitInactiveSec=, systemd.timer(5), so runs never
+//     overlap).
+func hookUnits(p Paths) []hookUnit {
+	n, doc := product.Name, "https://github.com/fornex/"+product.Name+"/blob/main/docs/hooks.md"
+	head := fmt.Sprintf("# Managed by %[1]s. Removed by \"%[1]s uninstall\"; do not edit.\n", n)
+	return []hookUnit{
+		{QueuePathName, head + fmt.Sprintf(`[Unit]
+Description=%[1]s: watch the queue of cPanel hook events
+Documentation=%[2]s
+
+[Path]
+DirectoryNotEmpty=%[3]s
+MakeDirectory=yes
+DirectoryMode=0700
+Unit=%[4]s
+
+[Install]
+WantedBy=multi-user.target
+`, product.FullName, doc, p.QueueDir, QueueServiceName)},
+		{QueueServiceName, head + fmt.Sprintf(`[Unit]
+Description=%[1]s: apply queued cPanel hook events
+Documentation=%[2]s
+
+[Service]
+Type=oneshot
+ExecStart=%[3]s hook drain %[4]s
+`, product.FullName, doc, p.Program, hookFlags(p, true))},
+		{ReconcileServiceName, head + fmt.Sprintf(`[Unit]
+Description=%[1]s: bring the nginx configuration in line with cPanel
+Documentation=%[2]s
+
+[Service]
+Type=oneshot
+ExecStart=%[3]s hook reconcile %[4]s
+`, product.FullName, doc, p.Program, hookFlags(p, false))},
+		{ReconcileTimerName, head + fmt.Sprintf(`[Unit]
+Description=%[1]s: periodic reconcile with cPanel
+Documentation=%[2]s
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=%[3]s
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
+`, product.FullName, doc, ReconcileInterval)},
+	}
+}
+
+// hookSteps installs the hook script, the units and the cPanel hook
+// registrations (A-2). Every step checks first, so running install again
+// changes only what differs.
+func (in *Installer) hookSteps(ctx context.Context, t *txn) error {
+	if err := t.step(ctx, "write "+in.p.HookScript, func(ctx context.Context) (undoFunc, error) {
+		return in.writeFilePerm(ctx, in.p.HookScript, []byte(hooks.ScriptText(in.p.Program)), 0o755, nil)
+	}); err != nil {
+		return err
+	}
+	if err := t.step(ctx, "write the units of the hook queue and the reconcile", func(ctx context.Context) (undoFunc, error) {
+		var undos []undoFunc
+		undo := func(ctx context.Context) error {
+			for i := len(undos) - 1; i >= 0; i-- {
+				if err := undos[i](ctx); err != nil {
+					return err
+				}
+			}
+			return in.daemonReload(ctx)
+		}
+		for _, u := range hookUnits(in.p) {
+			un, err := in.writeFile(ctx, path.Join(in.p.SystemdDir, u.name), []byte(u.text), nil)
+			if err != nil {
+				return undo, err
+			}
+			if un != nil {
+				undos = append(undos, un)
+			}
+		}
+		if len(undos) == 0 {
+			return nil, nil
+		}
+		return undo, in.daemonReload(ctx)
+	}); err != nil {
+		return err
+	}
+	if err := t.step(ctx, "start "+QueuePathName+" and "+ReconcileTimerName, func(ctx context.Context) (undoFunc, error) {
+		var started []string
+		for _, name := range []string{QueuePathName, ReconcileTimerName} {
+			u, err := showUnit(ctx, in.sys, name)
+			if err != nil {
+				return nil, err
+			}
+			if u.Active == "active" && u.UnitFile == "enabled" {
+				continue
+			}
+			if _, err := in.sys.Run(ctx, "systemctl", "enable", "--now", "--", name); err != nil {
+				return in.stopUnits(started), err
+			}
+			started = append(started, name)
+		}
+		if len(started) == 0 {
+			return nil, nil
+		}
+		return in.stopUnits(started), nil
+	}); err != nil {
+		return err
+	}
+	return t.step(ctx, "register the cPanel hooks", func(ctx context.Context) (undoFunc, error) {
+		plan, err := hooks.Register(ctx, in.sys.Run, in.p.ManageHooks, in.p.HookScript)
+		if len(plan.Add) > 0 || len(plan.Remove) > 0 {
+			fmt.Fprintf(in.cfg.Out, "    %d hooks added, %d removed\n", len(plan.Add), len(plan.Remove))
+		}
+		if plan.Empty() && err == nil {
+			return nil, nil
+		}
+		// Undo removes every registration: a partial set would miss
+		// events without anyone noticing.
+		return func(ctx context.Context) error {
+			_, err := hooks.Unregister(ctx, in.sys.Run, in.p.ManageHooks, in.p.HookScript)
+			return err
+		}, err
+	})
+}
+
+func (in *Installer) stopUnits(names []string) undoFunc {
+	return func(ctx context.Context) error {
+		for i := len(names) - 1; i >= 0; i-- {
+			if _, err := in.sys.Run(ctx, "systemctl", "disable", "--now", "--", names[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// removeHooks is the uninstall part of A-2: the cPanel registrations
+// first, so no new event is queued, then the units and the script. The
+// queue itself is in the state directory, which uninstall removes.
+func (in *Installer) removeHooks(remove func(string, func(context.Context) (bool, error))) {
+	remove("unregister the cPanel hooks", func(ctx context.Context) (bool, error) {
+		if !exists(in.sys, in.p.ManageHooks) {
+			return false, nil
+		}
+		removed, err := hooks.Unregister(ctx, in.sys.Run, in.p.ManageHooks, in.p.HookScript)
+		return len(removed) > 0, err
+	})
+	remove("remove the units of the hook queue and the reconcile", func(ctx context.Context) (bool, error) {
+		changed := false
+		for _, name := range []string{ReconcileTimerName, QueuePathName, ReconcileServiceName, QueueServiceName} {
+			if u, err := showUnit(ctx, in.sys, name); err == nil && u.Load == "loaded" {
+				if _, err := in.sys.Run(ctx, "systemctl", "disable", "--now", "--", name); err != nil {
+					return changed, err
+				}
+				changed = true
+			}
+		}
+		for _, u := range hookUnits(in.p) {
+			p := path.Join(in.p.SystemdDir, u.name)
+			if exists(in.sys, p) {
+				if err := in.sys.Remove(p); err != nil {
+					return changed, err
+				}
+				changed = true
+			}
+		}
+		if changed {
+			return true, in.daemonReload(ctx)
+		}
+		return false, nil
+	})
+	remove("remove "+in.p.HookScript, func(context.Context) (bool, error) {
+		if !exists(in.sys, in.p.HookScript) {
+			return false, nil
+		}
+		return true, in.sys.Remove(in.p.HookScript)
+	})
+}

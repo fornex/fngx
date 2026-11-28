@@ -1,0 +1,1 @@
+{"context":{"event":"Domain::park","category":"Whostmgr","point":"main","stage":"post"},"data":{"new_domain":"example.org","user":"user1","target_domain":"addon.example.com"},"hook":{}}

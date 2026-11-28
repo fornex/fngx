@@ -1,0 +1,1 @@
+{"context":{"category":"Whostmgr","event":"Domain::delsubdomain","stage":"post","point":"main"},"data":{"rootdomain":"example.com","subdomain":"shop","user":"user1"},"hook":{}}

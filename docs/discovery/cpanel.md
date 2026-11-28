@@ -855,6 +855,33 @@ sub_domains:
 - After removal the `apache_tls/<vhost>/` directories stayed, with an empty
   marker file of the same name in `apache_tls/.pending_delete/`.
 
+### Hooks observed on the test server (2026-11-28)
+
+With the customer's permission a script hook that saved its input was
+registered for the events in [hooks.md](../hooks.md#events) (stage
+`post`, `--escalateprivs` for `Cpanel` events), and a subdomain, an addon
+domain, a parked domain, a certificate and an account were created,
+changed and removed with `uapi`, `cpapi2` and `whmapi1`. Everything was
+removed afterwards; the sorted `manage_hooks list` matched the snapshot.
+
+- `manage_hooks add script` runs the script with `--describe` once per
+  call; a script that prints `1 captured` was registered with the options
+  given.
+- Input: `{"context": {"category", "event", "stage", "point",
+  "escalateprivs"}, "data": {...}, "hook": {...}}`. `Cpanel` events carry
+  `data.user` (the cPanel user), `data.args` and `data.output` (API 2) or
+  `data.result` (UAPI). `Accounts::suspendacct` and `unsuspendacct` carry
+  `data.user` = `root` (the caller) and the account in `data.args.user`.
+  `Accounts::Create` carries the password (`pass`) in clear text.
+- `Domain::addsubdomain`, `Domain::park` and `Domain::delsubdomain`
+  (`Whostmgr`) fired for the cPanel user's `uapi`/`cpapi2` calls as well;
+  an addon domain fired `Domain::addsubdomain` then `Domain::park`.
+  `ParkAdmin::unpark` did not fire for `cpapi2 Park unpark`, and no
+  `Whostmgr` event fired for `uapi SSL install_ssl`/`delete_ssl` or
+  `cpapi2 SubDomain changedocroot`; their `Cpanel` events did.
+- Hook scripts of the `Whostmgr` category and escalated `Cpanel` scripts
+  ran as uid 0.
+
 ## Impact on the plan
 
 1. **Meridian likely hides the plugin's cPanel section.** cPanel support says
@@ -889,10 +916,10 @@ sub_domains:
 | --- | --- | --- | --- |
 | 1 | ~~`get_domain_info` / `listaccts` speed with 10 000 domains vs reading `/var/cpanel/userdata/`~~ Decided: the reader uses the files ([cpanel-source.md](../cpanel-source.md)) | A-1, N-1, N-2 | Speed not documented; file format not specified |
 | 2 | ~~Where installed certificates live on disk; read access for nginx~~ Answered: `/var/cpanel/ssl/apache_tls/<domain>/combined`, root 0640 ([observed](#certificates-varcpanelsslapache_tlsdomain)) | A-1, M-2 | Not documented; support article only |
-| 3 | Which hooks fire for an addon domain (WHM and cPanel), for subdomains created in cPanel, for alias removal from cPanel | A-2, Q-2 | Not stated per event |
-| 4 | Event names actually emitted by the Jupiter UI (`UAPI::…` vs `Api2::…`) for addon, subdomain, park, docroot change, SSL install/delete, PHP version | A-2 | Depends on which API the UI calls |
+| 3 | ~~Which hooks fire for an addon domain (WHM and cPanel), for subdomains created in cPanel, for alias removal from cPanel~~ Answered for the command-line tools: [observed](#hooks-observed-on-the-test-server-2026-11-28) | A-2, Q-2 | Not stated per event |
+| 4 | Event names actually emitted by the Jupiter UI (`UAPI::…` vs `Api2::…`) for addon, subdomain, park, docroot change, SSL install/delete, PHP version | A-2 | Depends on which API the UI calls; `uapi`/`cpapi2` observed, the UI not |
 | 5 | Whether `post` hooks block the caller and any timeout | A-2, A-6 | Not documented |
-| 6 | `manage_hooks list --output JSON` after install; hooks survive `upcp` | A-2, I-1 | Not documented |
+| 6 | ~~`manage_hooks list --output JSON` after install;~~ observed ([hooks.md](../hooks.md)); hooks survive `upcp` not checked | A-2, I-1 | Not documented |
 | 7 | WHM CGI as a compiled binary vs a wrapper | U-1–U-7 | Not stated |
 | 8 | cPanel plugin visible in Jupiter, absent in Meridian; behaviour of `install_plugin --theme` for Meridian | U-8, U-9 | Meridian support stated as missing |
 | 9 | Perl admin module calling the Go CLI; `get_caller_username()` and domain ownership check | A-7, N-6 | Design check |

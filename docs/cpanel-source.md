@@ -80,6 +80,22 @@ and an integration test checks that it loads a file with the key first.
 The file is owned by root:root with mode 0640 (observed); the nginx master process runs as root
 and reads it in place, so no copy of the key is made.
 
+The reader also hashes the file (SHA-256, first 16 bytes) into
+`TLS.Version`, which the generator writes as a comment next to the
+certificate: a renewed certificate lands in the same file, and without the
+comment the configuration would not change and nginx would not reload
+([hooks.md](hooks.md#certificates)).
+
+### Suspended accounts
+
+`Account.Suspended` is set while cPanel has the account suspended. The
+pipeline then serves every domain of the account in proxy mode, uncached
+(customer decision of 28 November 2026, [hooks.md](hooks.md)): on the test
+server Apache answered a suspended account's domain with a 302 redirect to
+`/cgi-sys/suspendedpage.cgi`, through nginx as well. Unsuspending removes
+both markers but leaves `SUSPENDTIME` in the account file, so that key
+alone does not mean suspended.
+
 ## Checks and errors
 
 Everything read is checked before it is used (N-6), here or by the
@@ -122,14 +138,6 @@ in that search, the domain fails instead of being removed.
 
 ## Not yet covered
 
-- **Suspended accounts.** `Account.Suspended` is filled, but the pipeline
-  does not use it yet; serving a suspended account is a separate task. On
-  the test server Apache answered a suspended account's domain with a
-  302 redirect to `/cgi-sys/suspendedpage.cgi`; `httpd.conf` did not
-  change, so the redirect does not come from the virtual host
-  (inference).
-  Unsuspending removes both markers but leaves `SUSPENDTIME` in the
-  account file, so that key alone does not mean suspended.
 - **IPv6.** Dedicated IPv6 addresses are not read: `listips` is in the
   IPv4 section of the API reference
   ([listips](https://api.docs.cpanel.net/specifications/whm.openapi/ipv4-address-settings/ips-listips)),

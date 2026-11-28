@@ -314,6 +314,11 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 		if err := in.saveStateStep(ctx, t, &st, prev); err != nil {
 			return err
 		}
+		// After the state is saved: the queue drops events while the
+		// state does not say the existing sites are registered (M-5).
+		if err := in.hookSteps(ctx, t); err != nil {
+			return err
+		}
 		if in.cfg.NoEnable {
 			return nil
 		}
@@ -773,7 +778,12 @@ func (in *Installer) daemonReload(ctx context.Context) error {
 // writeFile writes data to p unless it already holds it, and returns an
 // undo that restores the previous content (or removes the file) and then
 // calls after.
-func (in *Installer) writeFile(_ context.Context, p string, data []byte, after func(context.Context) error) (undoFunc, error) {
+func (in *Installer) writeFile(ctx context.Context, p string, data []byte, after func(context.Context) error) (undoFunc, error) {
+	return in.writeFilePerm(ctx, p, data, 0o644, after)
+}
+
+// writeFilePerm is writeFile with the file mode given.
+func (in *Installer) writeFilePerm(_ context.Context, p string, data []byte, perm fs.FileMode, after func(context.Context) error) (undoFunc, error) {
 	old, err := in.sys.ReadFile(p)
 	if err != nil && !isNotExist(err) {
 		return nil, err
@@ -785,7 +795,7 @@ func (in *Installer) writeFile(_ context.Context, p string, data []byte, after f
 	undo := func(ctx context.Context) error {
 		var err error
 		if had {
-			err = in.sys.WriteFile(p, old, 0o644)
+			err = in.sys.WriteFile(p, old, perm)
 		} else {
 			err = in.sys.Remove(p)
 		}
@@ -794,7 +804,7 @@ func (in *Installer) writeFile(_ context.Context, p string, data []byte, after f
 		}
 		return err
 	}
-	if err := in.sys.WriteFile(p, data, 0o644); err != nil {
+	if err := in.sys.WriteFile(p, data, perm); err != nil {
 		return nil, err
 	}
 	return undo, nil

@@ -1,0 +1,1 @@
+{"context":{"category":"Whostmgr","event":"Accounts::unsuspendacct","stage":"post","point":"main","escalateprivs":1},"data":{"args":{"user":"user2"},"result":1,"user":"root"},"hook":{}}

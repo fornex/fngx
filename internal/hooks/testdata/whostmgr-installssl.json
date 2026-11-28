@@ -1,0 +1,1 @@
+{"context":{"category":"Whostmgr","event":"SSL::installssl","stage":"post","point":"main"},"data":{"domain":"shop.example.com","ip":null,"crt":"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n","key":"-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n"},"hook":{}}

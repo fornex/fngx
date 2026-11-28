@@ -101,7 +101,10 @@ type Source struct {
 	dedLoaded  bool
 }
 
-var _ pipeline.Source = (*Source)(nil)
+var (
+	_ pipeline.Source       = (*Source)(nil)
+	_ pipeline.NameResolver = (*Source)(nil)
+)
 
 // New opens a Source. Close releases it.
 func New(cfg Config) (*Source, error) {
@@ -194,6 +197,28 @@ func (s *Source) Owner(ctx context.Context, d model.Domain) (model.User, error) 
 	default:
 		return "", fmt.Errorf("domain %q is listed by accounts %q", d, us)
 	}
+}
+
+// NameOwner implements pipeline.NameResolver: the account of any name in
+// /etc/userdomains, which lists aliases and the subdomains behind addon
+// domains too (docs/discovery/cpanel.md). A name of a primary domain
+// that the file lacks is found through Owner. The answer only chooses
+// which account to rebuild, so the file is trusted as long as the account
+// exists.
+func (s *Source) NameOwner(ctx context.Context, name model.Domain) (model.User, error) {
+	if s.owners == nil {
+		owners, err := s.readOwners()
+		if err != nil {
+			owners = map[model.Domain]model.User{}
+		}
+		s.owners = owners
+	}
+	if u, ok := s.owners[name]; ok {
+		if _, err := s.Account(ctx, u); err == nil {
+			return u, nil
+		}
+	}
+	return s.Owner(ctx, name)
 }
 
 func hasDomain(a pipeline.Account, d model.Domain) bool {

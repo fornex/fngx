@@ -4,6 +4,7 @@ package install
 
 import (
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/hooks"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -17,6 +18,14 @@ const (
 	UnitName = product.Name + "-nginx.service"
 	// MonitorName is the service name in cPanel's chkservd.
 	MonitorName = product.Name + "-nginx"
+
+	// Units of the hook queue and the periodic reconcile (A-2,
+	// docs/hooks.md). The path unit starts the queue service whenever
+	// the queue directory is not empty.
+	QueuePathName        = product.Name + "-queue.path"
+	QueueServiceName     = product.Name + "-queue.service"
+	ReconcileServiceName = product.Name + "-reconcile.service"
+	ReconcileTimerName   = product.Name + "-reconcile.timer"
 )
 
 // Default Apache ports while nginx is enabled (M-6). They are the ports
@@ -44,10 +53,21 @@ type Paths struct {
 	State    string // /var/lib/fngx: installer state and backups of moved files
 	Backups  string // where uninstall writes its archive (I-7)
 
+	// Program is the installed fngx program, which the hook script and
+	// the hook units run.
+	Program string
+	// Hook queue (A-2): entries in QueueDir, written in QueueTmp.
+	QueueDir string
+	QueueTmp string
+
 	// System files the plugin adds.
 	Unit     string
 	TmpFiles string
 	Chkserv  string // /etc/chkserv.d
+	// SystemdDir holds the units of the hook queue and the reconcile.
+	SystemdDir string
+	// HookScript is the script registered with cPanel (A-2).
+	HookScript string
 
 	// Files read for the checks.
 	OSRelease     string
@@ -59,6 +79,7 @@ type Paths struct {
 	RebuildHTTPDConf string
 	RestartHTTPD     string
 	RestartChkservd  string
+	ManageHooks      string
 }
 
 // DefaultPaths returns the paths of a production server. The layout under
@@ -79,10 +100,16 @@ func DefaultPaths() Paths {
 		Journal:  apply.DefaultLogFile,
 		State:    "/var/lib/" + n,
 		Backups:  "/root",
+		// install.sh copies the program here (docs/install.md).
+		Program:  "/usr/local/sbin/" + n,
+		QueueDir: hooks.DefaultQueueDir,
+		QueueTmp: hooks.DefaultQueueTmp,
 
-		Unit:     "/etc/systemd/system/" + UnitName,
-		TmpFiles: "/etc/tmpfiles.d/" + n + ".conf",
-		Chkserv:  "/etc/chkserv.d",
+		Unit:       "/etc/systemd/system/" + UnitName,
+		TmpFiles:   "/etc/tmpfiles.d/" + n + ".conf",
+		Chkserv:    "/etc/chkserv.d",
+		SystemdDir: "/etc/systemd/system",
+		HookScript: hooks.DefaultScript,
 
 		OSRelease:     "/etc/os-release",
 		CPanelVersion: "/usr/local/cpanel/version",
@@ -93,6 +120,7 @@ func DefaultPaths() Paths {
 		RebuildHTTPDConf: "/usr/local/cpanel/scripts/rebuildhttpdconf",
 		RestartHTTPD:     "/usr/local/cpanel/scripts/restartsrv_httpd",
 		RestartChkservd:  "/usr/local/cpanel/scripts/restartsrv_chkservd",
+		ManageHooks:      hooks.DefaultManageHooks,
 	}
 }
 

@@ -1,0 +1,1 @@
+{"context":{"category":"Whostmgr","event":"Accounts::Remove","stage":"post","point":"main"},"data":{"user":"user2","killdns":1,"keep_remote_databases":0,"if_child":null},"hook":{}}

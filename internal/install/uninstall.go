@@ -85,6 +85,7 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 			errs = append(errs, err)
 		}
 	}
+	in.removeHooks(remove)
 	remove("remove nginx from chkservd", func(ctx context.Context) (bool, error) {
 		return setMonitor(ctx, in.sys, in.p, monitorRemoved)
 	})

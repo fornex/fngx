@@ -14,6 +14,7 @@
 //	  },
 //	  "accounts": [{
 //	    "user": "alice",
+//	    "suspended": false,
 //	    "domains": [{
 //	      "name": "example.com",
 //	      "aliases": ["www.example.com"],
@@ -67,8 +68,9 @@ type fileApache struct {
 }
 
 type fileAccount struct {
-	User    string       `json:"user"`
-	Domains []fileDomain `json:"domains"`
+	User      string       `json:"user"`
+	Suspended bool         `json:"suspended"`
+	Domains   []fileDomain `json:"domains"`
 }
 
 type fileDomain struct {
@@ -188,7 +190,7 @@ func Parse(data []byte) (*Source, error) {
 		if _, dup := s.accounts[u]; dup {
 			return nil, fmt.Errorf("accounts[%d]: user %q listed twice", i, u)
 		}
-		acct := pipeline.Account{User: u}
+		acct := pipeline.Account{User: u, Suspended: fa.Suspended}
 		for j, fd := range in.Accounts[i].Domains {
 			where := fmt.Sprintf("accounts[%d].domains[%d]", i, j)
 			// Names are passed through unchecked on purpose: the pipeline
