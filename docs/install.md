@@ -215,9 +215,9 @@ While it runs, `rebuild` waits (it takes the same lock).
 Settings or configuration moved with `-settings` or `-root` at
 installation are saved and removed as well: install records them in
 `/var/lib/fngx/install.json`, and uninstall removes only those, never
-directories named on its own command line. Such directories must have
-`fngx` in their path (for example `/srv/fngx-settings`), so a system
-directory can never become one. The PID file stays in `/run/fngx`
+directories named on its own command line. Such directories must have a
+path element `fngx` or `fngx-...` (for example `/srv/fngx-settings`), so a
+system directory or an account's home can never become one. The PID file stays in `/run/fngx`
 (`-pid` must point there): that is the directory the service creates.
 
 ## When something fails

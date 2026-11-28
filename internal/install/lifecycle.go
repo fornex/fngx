@@ -100,6 +100,11 @@ func New(cfg Config) (*Installer, error) {
 			return nil, fmt.Errorf("install: %w", err)
 		}
 	}
+	// The unit's tmpfiles entry creates RunDir at boot; a PID file
+	// elsewhere would have no directory after a reboot.
+	if path.Dir(path.Clean(cfg.Paths.PIDFile)) != path.Clean(cfg.Paths.RunDir) {
+		return nil, fmt.Errorf("install: the PID file must be in %s", cfg.Paths.RunDir)
+	}
 	return &Installer{cfg: cfg, sys: cfg.Sys, p: cfg.Paths}, nil
 }
 

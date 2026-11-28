@@ -47,8 +47,13 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 	}
 	// rebuild takes the settings lock; holding it keeps a rebuild from
 	// writing into the directories while they are saved and removed.
-	if in.p.Settings != "" {
-		unlockSettings, err := in.sys.Lock(ctx, path.Join(in.p.Settings, ".lock"))
+	// The settings directory install used, not the one on this command line.
+	settings := in.p.Settings
+	if len(st.Dirs) > 0 {
+		settings = st.Dirs[0]
+	}
+	if settings != "" {
+		unlockSettings, err := in.sys.Lock(ctx, path.Join(settings, ".lock"))
 		if err != nil {
 			return "", fmt.Errorf("settings lock: %w", err)
 		}
@@ -208,20 +213,21 @@ func (in *Installer) ownDirs(st State) []string {
 }
 
 // checkOwnDir accepts a directory for the plugin's settings or
-// configuration only if one of its path elements contains the product
-// name, so that neither a system directory such as /etc or /run nor a
-// directory of another program can become one.
+// configuration only if one of its path elements is the product name or
+// starts with it and a dash (/etc/fngx/settings, /srv/fngx-settings), so
+// that neither a system directory such as /etc or /run nor a directory of
+// another program (an account's /home/fngxshop) can become one.
 func checkOwnDir(d string) error {
 	d = path.Clean(d)
 	if !path.IsAbs(d) {
 		return fmt.Errorf("%s is not an absolute path", d)
 	}
 	for _, e := range strings.Split(d, "/") {
-		if strings.Contains(e, product.Name) {
+		if e == product.Name || strings.HasPrefix(e, product.Name+"-") {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s: the directory of the plugin's settings or configuration must have %q in its path", d, product.Name)
+	return fmt.Errorf("%s: the directory of the plugin's settings or configuration must have %q or %q in its path", d, product.Name, product.Name+"-...")
 }
 
 // within reports whether p is one of dirs or inside one of them.

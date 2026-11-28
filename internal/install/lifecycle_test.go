@@ -671,11 +671,19 @@ func TestUninstallIgnoresFlagDirs(t *testing.T) {
 	if !r.srv.has("/srv/fngx-other/keep") {
 		t.Error("a directory named only on the uninstall command line was removed")
 	}
-	for _, d := range []string{"/etc", "/etc/nginx", "/run", "/", "relative/fngx"} {
+	for _, d := range []string{"/etc", "/etc/nginx", "/run", "/", "relative/fngx", "/home/fngxshop"} {
 		cfg := newRig(t).cfg
 		cfg.Paths.Config = d
 		if _, err := New(cfg); err == nil {
 			t.Errorf("configuration directory %q accepted", d)
 		}
+	}
+}
+
+func TestNewRejectsPIDOutsideRunDir(t *testing.T) {
+	cfg := newRig(t).cfg
+	cfg.Paths.PIDFile = "/run/nginx.pid"
+	if _, err := New(cfg); err == nil {
+		t.Error("PID file outside /run/fngx accepted")
 	}
 }
