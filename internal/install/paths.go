@@ -3,8 +3,11 @@
 package install
 
 import (
+	"path"
+
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/hooks"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -61,9 +64,12 @@ type Paths struct {
 	QueueTmp string
 
 	// System files the plugin adds.
-	Unit     string
-	TmpFiles string
-	Chkserv  string // /etc/chkserv.d
+	Unit         string
+	PHPUnit      string // systemd template unit of the PHP-FPM masters (PHP-2)
+	PHPRoot      string // PHP-FPM configuration, one directory per version
+	PHPLogrotate string // logrotate file of the PHP-FPM master logs
+	TmpFiles     string
+	Chkserv      string // /etc/chkserv.d
 	// SystemdDir holds the units of the hook queue and the reconcile.
 	SystemdDir string
 	// HookScript is the script registered with cPanel (A-2).
@@ -109,11 +115,14 @@ func DefaultPaths() Paths {
 		QueueDir: hooks.DefaultQueueDir,
 		QueueTmp: hooks.DefaultQueueTmp,
 
-		Unit:       "/etc/systemd/system/" + UnitName,
-		TmpFiles:   "/etc/tmpfiles.d/" + n + ".conf",
-		Chkserv:    "/etc/chkserv.d",
-		SystemdDir: "/etc/systemd/system",
-		HookScript: hooks.DefaultScript,
+		Unit:         "/etc/systemd/system/" + UnitName,
+		PHPUnit:      path.Join(phpfpm.DefaultUnitDir, phpfpm.UnitTemplate),
+		PHPRoot:      phpfpm.DefaultRoot,
+		PHPLogrotate: phpfpm.DefaultLogrotate,
+		TmpFiles:     "/etc/tmpfiles.d/" + n + ".conf",
+		Chkserv:      "/etc/chkserv.d",
+		SystemdDir:   "/etc/systemd/system",
+		HookScript:   hooks.DefaultScript,
 		// EasyApache 4 documents /etc/apache2/conf.d/ for custom
 		// configuration files (docs/install.md, "Visitor address in
 		// Apache").

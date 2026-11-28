@@ -149,8 +149,8 @@ func (Extras) AppTemplates(context.Context) (map[model.TemplateName]string, erro
 }
 
 // Domain implements pipeline.Extras.
-func (e Extras) Domain(_ context.Context, _ model.User, d model.Domain, _ model.Effective) (pipeline.DomainExtras, error) {
-	r, err := e.Store.Load(d)
+func (e Extras) Domain(_ context.Context, _ model.User, d pipeline.Domain, _ model.Effective) (pipeline.DomainExtras, error) {
+	r, err := e.Store.Load(d.Name)
 	if err != nil {
 		return pipeline.DomainExtras{}, err
 	}

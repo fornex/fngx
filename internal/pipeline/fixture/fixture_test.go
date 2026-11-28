@@ -67,7 +67,7 @@ func TestParse(t *testing.T) {
 	if u, err := s.Owner(ctx, "sub.example.com"); err != nil || u != "alice" {
 		t.Errorf("owner = %q, %v", u, err)
 	}
-	ex, _ := s.Domain(ctx, "alice", "example.com", model.Effective{})
+	ex, _ := s.Domain(ctx, "alice", pipeline.Domain{Name: "example.com"}, model.Effective{})
 	if ex.PHPSocket != "/run/php.sock" || ex.Admin.HTTPInclude == "" || ex.Client == nil || ex.Client.Format() != "expires 1h;\n" {
 		t.Errorf("extras = %+v", ex)
 	}

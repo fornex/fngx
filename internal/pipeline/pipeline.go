@@ -266,7 +266,9 @@ type op struct {
 
 	results map[model.Domain]*DomainResult
 	inputs  map[model.Domain]*render.Domain
-	remove  []model.Domain
+	// svc holds the domains for Services, by name.
+	svc    map[model.Domain]ServiceDomain
+	remove []model.Domain
 	// complete is cleared when some account could not be listed: the
 	// set of existing domains is then unknown, so nothing may be
 	// removed as stale.
@@ -361,6 +363,7 @@ func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog
 		users:   map[model.User]*userData{},
 		results: map[model.Domain]*DomainResult{},
 		inputs:  map[model.Domain]*render.Domain{},
+		svc:     map[model.Domain]ServiceDomain{},
 	}
 	if err := o.prepareServer(); err != nil {
 		return rep, err
@@ -386,6 +389,7 @@ func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog
 		o.abort(err)
 		return o.finish(rep), err
 	}
+	o.prepareServices()
 
 	names := make([]model.Domain, 0, len(o.inputs))
 	for n := range o.inputs {
@@ -474,11 +478,79 @@ func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog
 			o.abort(aerr)
 		}
 	}
+	if rep.Applied {
+		o.cleanupServices(t)
+	}
 	o.finish(rep)
 	if aerr != nil {
 		return rep, fmt.Errorf("pipeline: %w", aerr)
 	}
 	return rep, nil
+}
+
+// services returns the Services of the Extras, if it has them.
+func (o *op) services() Services {
+	s, _ := o.p.cfg.Extras.(Services)
+	return s
+}
+
+// prepareServices lets the Services start what the domains that are
+// still going on need, before their configuration is generated.
+func (o *op) prepareServices() {
+	s := o.services()
+	if s == nil {
+		return
+	}
+	names := make([]model.Domain, 0, len(o.inputs))
+	for n := range o.inputs {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	domains := make([]ServiceDomain, 0, len(names))
+	for _, n := range names {
+		domains = append(domains, o.svc[n])
+	}
+	errs := s.Prepare(o.ctx, domains)
+	for _, n := range names {
+		if err := errs[n]; err != nil {
+			o.fail(n, StageExtras, err)
+		}
+	}
+}
+
+// cleanupServices lets the Services remove what the live configuration no
+// longer uses. Its warnings go to the report.
+func (o *op) cleanupServices(t Target) {
+	s := o.services()
+	if s == nil {
+		return
+	}
+	var c Cleanup
+	names := make([]model.Domain, 0, len(o.results))
+	for n := range o.results {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		sd, ok := o.svc[n]
+		switch out := o.results[n].Outcome; {
+		case out == OutcomeApplied && ok:
+			c.Live = append(c.Live, sd)
+		case out == OutcomeRemoved:
+			c.Removed = append(c.Removed, n)
+		case ok && sd.Off:
+			// Blocked, or its account is suspended: it needs no service
+			// whichever configuration nginx keeps for it, so a failure
+			// elsewhere must not keep its pool running (PHP-8).
+			c.Live = append(c.Live, sd)
+		default:
+			c.Kept = append(c.Kept, n)
+		}
+	}
+	c.All = t.All && o.complete
+	for _, w := range s.Cleanup(o.ctx, c) {
+		o.warn(w)
+	}
 }
 
 // prepareServer loads the server settings, the server data and the
@@ -700,6 +772,7 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 	}
 	eff := model.Resolve(o.srv, user, ds)
 	r.Mode = eff.Mode.Value
+	o.svc[d] = ServiceDomain{Domain: d, User: u, Mode: eff.Mode.Value, Off: eff.State.Blocked || ud.acct.Suspended}
 	in := &render.Domain{
 		Name:     d,
 		Aliases:  sd.Aliases,
@@ -732,7 +805,7 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		return
 	}
 	if o.p.cfg.Extras != nil {
-		ex, err := o.p.cfg.Extras.Domain(o.ctx, u, d, eff)
+		ex, err := o.p.cfg.Extras.Domain(o.ctx, u, *sd, eff)
 		if err != nil {
 			o.fail(d, StageExtras, err)
 			return

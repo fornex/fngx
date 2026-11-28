@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/render"
 )
 
@@ -26,7 +27,7 @@ func TestSaveLoad(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(s.root, "example.com", "http-rewrite.conf")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("file mode: %v %v", fi, err)
 	}
-	if ex, err := (Extras{Store: s}).Domain(context.Background(), "u", "example.com", model.Effective{}); err != nil || ex.Admin != r {
+	if ex, err := (Extras{Store: s}).Domain(context.Background(), "u", pipeline.Domain{Name: "example.com"}, model.Effective{}); err != nil || ex.Admin != r {
 		t.Errorf("extras: %+v %v", ex, err)
 	}
 	// Removing every part removes the directory.

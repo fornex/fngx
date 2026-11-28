@@ -61,8 +61,9 @@ type Account struct {
 	User    model.User
 	Domains []Domain
 	// Suspended is true while cPanel has the account suspended. Its
-	// domains are then passed to Apache, which shows cPanel's suspension
-	// page (customer decision on suspended accounts, docs/hooks.md).
+	// domains need no services (ServiceDomain.Off, PHP-8) and are passed
+	// to Apache, which shows cPanel's suspension page (customer decision
+	// on suspended accounts, docs/hooks.md).
 	Suspended bool
 }
 
@@ -107,16 +108,19 @@ type NameResolver interface {
 
 // Extras provides the generator input that comes neither from cPanel nor
 // from the settings store: application templates (T-2), PHP-FPM sockets
-// (PHP-4), the admin's rules (T-6) and the client's rules (T-7). Each will
-// come from its own part of the plugin; until then the fixture package
-// provides them for tests. A nil Extras means none of them exist, so
-// domains in nginx mode fail to render for lack of a PHP-FPM socket.
+// (PHP-4), the admin's rules (T-6) and the client's rules (T-7). The
+// phpfpm package provides the sockets for the real server; templates and
+// rules will come from their own parts of the plugin, and the fixture
+// package provides all of them for tests. A nil Extras means none of them
+// exist, so domains in nginx mode fail to render for lack of a PHP-FPM
+// socket.
 type Extras interface {
 	// AppTemplates returns the text of every application template.
 	AppTemplates(ctx context.Context) (map[model.TemplateName]string, error)
-	// Domain returns the extra input of one domain. eff are its effective
-	// settings, which decide for example the PHP version of the pool.
-	Domain(ctx context.Context, u model.User, d model.Domain, eff model.Effective) (DomainExtras, error)
+	// Domain returns the extra input of one domain. d is its cPanel data;
+	// eff are its effective settings, which decide for example the PHP
+	// version of the pool.
+	Domain(ctx context.Context, u model.User, d Domain, eff model.Effective) (DomainExtras, error)
 }
 
 // DomainExtras is the extra input of one domain.
@@ -126,4 +130,47 @@ type DomainExtras struct {
 	Admin     render.AdminRules
 	// Client must come from userrules.Validator.Validate.
 	Client *userrules.Rules
+}
+
+// Services is implemented by an Extras that runs processes for the
+// domains: the PHP-FPM pools of domains in nginx mode (PHP-4, PHP-8). The
+// pipeline calls Prepare before it generates the configuration, so that a
+// pool exists before nginx sends requests to it, and Cleanup after the
+// configuration is applied, so that a pool the live configuration still
+// uses is never removed.
+type Services interface {
+	// Prepare starts or updates what the domains need. domains are the
+	// domains of the operation that are still going on after their input
+	// was prepared. A domain in the returned map fails at StageExtras and
+	// keeps its live configuration (N-4).
+	Prepare(ctx context.Context, domains []ServiceDomain) map[model.Domain]error
+	// Cleanup removes what the live configuration no longer needs, after
+	// the operation applied its configuration or found it unchanged. It
+	// returns warnings; nothing in it can fail the operation.
+	Cleanup(ctx context.Context, c Cleanup) []string
+}
+
+// ServiceDomain is a domain as Services see it.
+type ServiceDomain struct {
+	Domain model.Domain
+	User   model.User
+	Mode   model.Mode
+	// Off means the domain needs no service whatever its mode: it is
+	// blocked (U-16), or its account is suspended (PHP-8).
+	Off bool
+}
+
+// Cleanup says which domains the operation changed.
+type Cleanup struct {
+	// Live are the domains whose configuration the operation applied, and
+	// the domains that need no service (Off) whatever happened to them.
+	Live []ServiceDomain
+	// Removed are the domains whose configuration was removed.
+	Removed []model.Domain
+	// Kept are the domains that failed: their live configuration is the
+	// previous one, so what it uses must stay.
+	Kept []model.Domain
+	// All is set when the operation covered every domain of a complete
+	// account list: whatever belongs to no domain in Live or Kept may go.
+	All bool
 }
