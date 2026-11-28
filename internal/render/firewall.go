@@ -5,7 +5,9 @@ package render
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -74,8 +76,8 @@ func fwNames() FirewallNames {
 
 // fwDomainVar returns the variable of a domain's own address list. A hash
 // keeps the name short and valid for any domain name; 64 bits make a
-// collision among 10,000 domains improbable (about 3e-12), and
-// checkFirewallVars refuses one anyway.
+// collision among 10,000 domains improbable (about 3e-12). All refuses the
+// second domain of a collision; Domain, which sees one domain, cannot.
 func fwDomainVar(d model.Domain) Arg {
 	sum := sha256.Sum256([]byte(d))
 	return rawArg("$" + fwPrefix + "_deny_" + hex.EncodeToString(sum[:8]))
@@ -291,25 +293,63 @@ func checkFirewall(e model.FirewallEffective) error {
 	return nil
 }
 
+// serverStart finds the start of a server block in generated text.
+var serverStart = regexp.MustCompile(`(?m)^[ \t]*server[ \t]*\{`)
+
 // checkFirewallIncluded refuses a vhost whose template left out a firewall
-// include (S-5): a custom template (T-3) written before the firewall, or
-// one that drops it, would otherwise turn the firewall off silently. It
-// checks for the include directive in the output, which is enough against
-// an oversight; the admin who writes templates is trusted.
+// include or put it too late (S-5): a custom template (T-3) written before
+// the firewall, or one that drops it, would otherwise turn the firewall off
+// silently. Every server block must include the firewall files before any
+// admin or client include, whose server-level return or rewrite would
+// otherwise run before the firewall's checks; the http-level file must come
+// before the first server block. The check reads the generated text, which
+// is enough against an oversight; the admin who writes templates is trusted.
 func checkFirewallIncluded(out []byte, v *VhostData) error {
-	var want []string
-	if v.FirewallHTTP != nil {
-		want = append(want, v.FirewallHTTP.String())
+	text := string(out)
+	starts := serverStart.FindAllStringIndex(text, -1)
+	if len(starts) == 0 {
+		return errors.New("no server block found")
 	}
-	for _, s := range v.Servers {
-		for _, a := range s.Firewall {
-			want = append(want, a.String())
+	if v.FirewallHTTP != nil {
+		inc := "include " + v.FirewallHTTP.String() + ";"
+		if i := strings.Index(text, inc); i < 0 || i > starts[0][0] {
+			return fmt.Errorf("the firewall file %s must be included before the first server block (use the \"firewall_http\" helper, docs/templates.md)", v.FirewallHTTP)
 		}
 	}
-	text := string(out)
-	for _, p := range want {
-		if !strings.Contains(text, "include "+p+";") {
-			return fmt.Errorf("the firewall file %s is not included (use the \"firewall\" helper, docs/templates.md)", p)
+	// Every server block has the same firewall files.
+	var fw, rules []string
+	if len(v.Servers) > 0 {
+		for _, a := range v.Servers[0].Firewall {
+			fw = append(fw, "include "+a.String()+";")
+		}
+	}
+	for _, srv := range v.Servers {
+		for _, a := range []*Arg{srv.AdminRewrite, srv.AdminInclude, srv.ClientRules} {
+			if a != nil {
+				rules = append(rules, "include "+a.String()+";")
+			}
+		}
+	}
+	for n, st := range starts {
+		end := len(text)
+		if n+1 < len(starts) {
+			end = starts[n+1][0]
+		}
+		block := text[st[0]:end]
+		first := len(block)
+		for _, r := range rules {
+			if i := strings.Index(block, r); i >= 0 && i < first {
+				first = i
+			}
+		}
+		for _, inc := range fw {
+			i := strings.Index(block, inc)
+			if i < 0 {
+				return fmt.Errorf("server block %d does not include the firewall (%s; use the \"firewall\" helper, docs/templates.md)", n+1, inc)
+			}
+			if i > first {
+				return fmt.Errorf("server block %d includes the firewall after admin or client rules, which would run first", n+1)
+			}
 		}
 	}
 	return nil

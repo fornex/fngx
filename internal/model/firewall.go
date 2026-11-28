@@ -28,7 +28,7 @@ const (
 	FieldFwReqIPBurst   Field = "fw_req_ip_burst"   // row 15
 	FieldFwReqHost      Field = "fw_req_host"       // row 15: request rate per domain
 	FieldFwReqHostBurst Field = "fw_req_host_burst" // row 15
-	FieldFwConnIP       Field = "fw_conn_ip"        // rows 12, 13, 16: connections per visitor address
+	FieldFwConnIP       Field = "fw_conn_ip"        // rows 12, 13: connections per visitor address
 	FieldFwConnHost     Field = "fw_conn_host"      // rows 12, 14: connections per domain
 	FieldFwRate         Field = "fw_rate"           // rows 13, 14: bandwidth per request
 	FieldFwMaxRanges    Field = "fw_max_ranges"     // row 18
@@ -176,9 +176,15 @@ func (b IPBlock) Prefix() netip.Prefix {
 
 // Pattern is a case-insensitive regular expression for the signature lists
 // (rows 20-22). It must compile with Go's regexp package (RE2 syntax, which
-// nginx's PCRE also accepts for the common constructs) and may not contain
-// '$', which nginx would read as a variable when the pattern is quoted, or
-// control and non-ASCII characters.
+// nginx's PCRE also accepts for the common constructs). Refused as well:
+//   - '$': the map module documentation does not say whether '$' in a regex
+//     key is a variable or literal, and the generator does not rely on
+//     undocumented behaviour;
+//   - named groups, which nginx turns into variables that may clash;
+//   - \p, \P and \x{...} escapes, which PCRE without UTF mode treats
+//     differently or rejects; a failure in the common http-level file
+//     would block every change of every domain;
+//   - control and non-ASCII characters.
 type Pattern string
 
 // ParsePattern validates a signature pattern.
@@ -199,6 +205,11 @@ func (p Pattern) Validate() error {
 		}
 		if c == '$' {
 			return invalid("pattern", string(p), "'$' is not allowed")
+		}
+	}
+	for _, bad := range []string{`(?P<`, `(?<`, `(?'`, `\p`, `\P`, `\x{`} {
+		if strings.Contains(string(p), bad) {
+			return invalid("pattern", string(p), bad+" is not allowed")
 		}
 	}
 	if _, err := regexp.Compile("(?i)" + string(p)); err != nil {
@@ -495,7 +506,8 @@ func BuiltinScanners() []Pattern {
 }
 
 // BuiltinXSS returns the built-in cross-site scripting signatures (row 22),
-// matched against the raw request line ($request_uri), so each also
+// matched against the raw request URI with arguments ($request_uri), so
+// each also
 // matches its percent-encoded form. Script tags and the javascript: scheme
 // are the basic reflected XSS payloads in
 // https://owasp.org/www-community/attacks/xss/.
@@ -506,9 +518,13 @@ func BuiltinXSS() []Pattern {
 // BuiltinSQLi returns the built-in SQL injection signatures (row 22):
 // UNION-based injection and access to the schema catalogue, as described
 // in https://owasp.org/www-community/attacks/SQL_Injection.
+//
+// The alternatives of the repeated separator cannot match the same text
+// in two ways (a comment cannot contain '*' or '%'), so PCRE, which
+// backtracks, needs linear time on a long run of comments.
 func BuiltinSQLi() []Pattern {
 	return []Pattern{
-		`union(?:\s|\+|%20|%09|%0a|/\*.*\*/|%2f%2a.*%2a%2f)+(?:all(?:\s|\+|%20|%09|%0a)+)?select`,
+		`union(?:\s|\+|%20|%09|%0a|/\*[^*]*\*/|%2f%2a[^%]*%2a%2f)+(?:all(?:\s|\+|%20|%09|%0a)+)?select`,
 		`information_schema`,
 	}
 }

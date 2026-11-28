@@ -30,8 +30,8 @@ map $http_user_agent $fngx_scanner {
     "~*sqlmap/" 1;
     "~*Nmap Scripting Engine" 1;
 }
-# $request_uri is the request line as sent, not decoded, so the signatures
-# also match percent-encoded forms.
+# $request_uri is the URI with arguments as sent, not decoded, so the
+# signatures also match percent-encoded forms.
 map $request_uri $fngx_xss {
     default 0;
     "~*(?:<|%3c)(?:\\s|%20|\\+)*script" 1;
@@ -39,7 +39,7 @@ map $request_uri $fngx_xss {
 }
 map $request_uri $fngx_sqli {
     default 0;
-    "~*union(?:\\s|\\+|%20|%09|%0a|/\\*.*\\*/|%2f%2a.*%2a%2f)+(?:all(?:\\s|\\+|%20|%09|%0a)+)?select" 1;
+    "~*union(?:\\s|\\+|%20|%09|%0a|/\\*[^*]*\\*/|%2f%2a[^%]*%2a%2f)+(?:all(?:\\s|\\+|%20|%09|%0a)+)?select" 1;
     "~*information_schema" 1;
 }
 map $request_uri $fngx_file_inj {

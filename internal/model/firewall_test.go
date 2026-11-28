@@ -80,7 +80,8 @@ func TestPatternValidate(t *testing.T) { // S-6 rows 20-22, N-6
 			t.Errorf("%q: %v", p, err)
 		}
 	}
-	for _, p := range []string{"", "a$", "$host", "(", "a\nb", "a\x00", "ä", strings.Repeat("a", 257), `\8`} {
+	for _, p := range []string{"", "a$", "$host", "(", "a\nb", "a\x00", "ä", strings.Repeat("a", 257), `\8`,
+		`(?P<host>x)`, `(?<host>x)`, `\pL`, `\PL`, `\x{263a}`} {
 		if _, err := ParsePattern(p); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q accepted", p)
 		}
@@ -304,7 +305,8 @@ func TestBuiltinSignatures_S6(t *testing.T) {
 			[]string{"/?q=<script>alert(1)</script>", "/?q=%3Cscript%3E", "/?q=%3c%20script", "/?u=javascript:alert(1)", "/?u=JavaScript%3Aalert(1)"},
 			[]string{"/js/script.js", "/?q=description", "/javascript/app.js", "/?q=scripting+tips"}},
 		"sqli": {BuiltinSQLi(),
-			[]string{"/?id=1+UNION+SELECT+1,2", "/?id=1%20union%20all%20select%20pass", "/?id=1/**/UNION/**/SELECT/**/1", "/?t=information_schema.tables"},
+			[]string{"/?id=1+UNION+SELECT+1,2", "/?id=1%20union%20all%20select%20pass", "/?id=1/**/UNION/**/SELECT/**/1",
+				"/?id=1+union/*x*/%2f%2a%2a%2fselect", "/?t=information_schema.tables"},
 			[]string{"/?q=trade+union+news", "/?q=select+a+plan", "/union/select.html"}},
 		"file injection": {BuiltinFileInj(),
 			[]string{"/?f=../../etc/passwd", "/?f=..%2f..%2fetc", "/?f=%2e%2e%2f", "/?f=..\\..\\boot.ini", "/?p=php://filter/resource=index", "/?p=data%3a%2f%2ftext"},
@@ -416,6 +418,14 @@ func TestServerFileSizeLimit(t *testing.T) {
 	}
 	if _, err := ParseServer(data); err != nil {
 		t.Fatalf("server file of %d bytes: %v", len(data), err)
+	}
+	// A server that validates but would not fit is not encoded.
+	huge := make([]Pattern, 17000)
+	for i := range huge {
+		huge[i] = Pattern(fmt.Sprintf("%0250d", i))
+	}
+	if _, err := MarshalServer(Server{Firewall: ServerFirewall{BadUA: &huge}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("oversized server marshalled: %v", err)
 	}
 	big := `{"version":1,"x":"` + strings.Repeat("a", MaxServerFileSize) + `"}`
 	if _, err := ParseServer([]byte(big)); !errors.Is(err, ErrInvalid) {

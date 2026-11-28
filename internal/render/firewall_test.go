@@ -135,12 +135,20 @@ server {
 	e := goldenEnv()
 	s := e.baseServer()
 	d := e.domain("example.com", model.ModeProxy)
+	d.TLS = e.tls("example.com")
+	d.Client = clientSimpleRules(t)
 	d.Settings.Firewall = resolveFirewall(model.FirewallSettings{Deny: ptr([]model.IPBlock{"192.0.2.1"})})
+	onlyHTTP := strings.Replace(server, `{{- template "firewall" .}}`, `{{- if not .TLS}}{{template "firewall" .}}{{end}}`, 1)
+	late := strings.Replace(server, `{{- template "firewall" .}}`, `{{- template "includes" .}}{{template "firewall" .}}`, 1)
 	for name, tc := range map[string]struct {
 		text string
 		ok   bool
 	}{
 		"complete":        {`{{template "firewall_http" .}}` + server, true},
+		"rules after":     {`{{template "firewall_http" .}}` + strings.Replace(server, `{{- template "firewall" .}}`, `{{- template "firewall" .}}{{template "includes" .}}`, 1), true},
+		"only in HTTP":    {`{{template "firewall_http" .}}` + onlyHTTP, false},
+		"after the rules": {`{{template "firewall_http" .}}` + late, false},
+		"http part late":  {server + `{{template "firewall_http" .}}`, false},
 		"no http part":    {server, false},
 		"no server part":  {`{{template "firewall_http" .}}` + strings.Replace(server, `{{- template "firewall" .}}`, "", 1), false},
 		"only in comment": {`# include firewall/server.conf` + "\n" + `{{template "firewall_http" .}}` + strings.Replace(server, `{{- template "firewall" .}}`, "", 1), false},

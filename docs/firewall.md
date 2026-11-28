@@ -19,14 +19,14 @@ merged.
 | --- | --- | --- | --- |
 | `fw_req_ip`, `fw_req_ip_burst` | bool `false`, int `20` | 15 | Request rate per visitor address on this domain. |
 | `fw_req_host`, `fw_req_host_burst` | bool `false`, int `200` | 15 | Request rate of the whole domain. |
-| `fw_conn_ip` | int `0` (off) | 12, 13, 16 | Simultaneous connections per visitor address on this domain. |
+| `fw_conn_ip` | int `0` (off) | 12, 13 | Simultaneous connections per visitor address on this domain. |
 | `fw_conn_host` | int `0` | 12, 14 | Simultaneous connections of the whole domain. |
 | `fw_rate` | int `0`, KB/s | 13, 14 | Bandwidth of each response. |
 | `fw_max_ranges` | int `0` | 18 | A `Range` header with more ranges gets 416. |
 | `fw_methods` | list, empty = all | 19 | Allowed methods, for example `["GET","HEAD","POST"]`. Others get 403. |
 | `fw_bad_ua` | bool `false` | 20 | 403 for user agents in the server's `bad_user_agents` list. |
 | `fw_scanners` | bool `false` | 21 | 403 for user agents in the server's `scanners` list. |
-| `fw_xss`, `fw_sqli`, `fw_file_injection` | bool `false` | 22 | 403 when the request line matches the server's signature list. |
+| `fw_xss`, `fw_sqli`, `fw_file_injection` | bool `false` | 22 | 403 when the URI with arguments matches the server's signature list. |
 | `fw_referer_spam` | bool `false` | 24 | 403 when the Referer host is in the server's `referer_spam` list (subdomains included). |
 | `fw_frame_options` | `off`, `sameorigin`, `deny` | 23 | `X-Frame-Options`, unless the response already has one. |
 | `fw_deny` | list of addresses and networks | 26 | 403 for these visitors on this domain. |
@@ -48,10 +48,25 @@ domain:
 The rates, bursts and zone size are the developer's proposal. Addresses are
 IPv4 or IPv6 addresses or networks in canonical form (`192.0.2.0/24`,
 `2001:db8::/32`). A pattern is printable ASCII of at most 256 characters. It
-must compile as an RE2 regular expression and may not contain `$`: an end
-anchor cannot be used, because nginx expands `$` as a variable inside quoted
-strings. Lists hold at most 20,000 entries on the server and 500 per domain.
-The server file may be up to 4 MiB.
+must compile as an RE2 regular expression. Some constructs are refused:
+
+- `$`, because the map documentation does not say how `$` in a regex key is
+  read, so an end anchor cannot be used;
+- named groups, because nginx turns them into variables;
+- `\p`, `\P` and `\x{…}`, because PCRE without UTF mode reads them
+  differently.
+
+A pattern nginx rejects would break the common file and with it every
+change. Lists hold at most 20,000 entries on the server and 500 per domain.
+The server file may be up to 4 MiB. A larger one is refused when it is
+saved, not when it is next read.
+
+Access levels apply to each key separately. To enforce a limit, lock the
+switch and its burst together: a locked `fw_req_ip` with an open
+`fw_req_ip_burst` lets the client set a burst that makes the limit
+ineffective. Blocks that must apply everywhere belong in `firewall.deny`.
+`defaults.fw_deny` is only a default that each domain may replace, and it
+writes a copy of the list for every domain.
 
 ## Signature lists
 
@@ -80,8 +95,11 @@ No list is made up. Each built-in entry is documented by its source:
   MIT licence, about 700 user agents and 7,100 referrers. Whether to import it
   is the customer's decision.
 
-The XSS, SQL and file filters see only the request line (`$request_uri`), not
-the body or cookies, and they are coarse. The web application firewall is
+The XSS, SQL and file filters see only the URI with arguments
+(`$request_uri`), not the method, the body or the cookies, and they are
+coarse. The built-in SQL pattern is written so that PCRE cannot backtrack on
+it for long. A pattern that hits PCRE's match limit makes the map fall back
+to "no match", and the live test covers a long run of SQL comments. The web application firewall is
 ModSecurity with OWASP CRS (S-1). Setting a list to `[]` empties it, and
 leaving it out keeps the built-in list.
 
@@ -95,8 +113,11 @@ leaving it out keeps the built-in list.
 | `domains/<d>/firewall-http.conf` | http, per domain | `geo` of `fw_deny`. Written only when the list is not empty. |
 
 The vhost templates include them with the `firewall` and `firewall_http`
-helpers ([templates.md](templates.md)). A custom template without them is
-refused. The checks are `if … return` at server level, before the admin and
+helpers ([templates.md](templates.md)). A custom template is refused if any
+server block lacks the firewall, if the firewall comes after admin or
+client rules, or if the http-level file comes after the first server block.
+The four limit zones (4 × `zone_size_mb`, 40 MB by default) exist even when
+no domain uses them. The checks are `if … return` at server level, before the admin and
 client includes. The rewrite module runs them before a location is chosen
 and before access rules
 ([rewrite module](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html)),
@@ -131,12 +152,19 @@ Directives:
   choose the burst.
 - Per-address limits count a visitor separately on each domain
   (`$binary_remote_addr$server_name`).
+- Too many ranges get 416 without a `Content-Range` header, which RFC 9110
+  recommends but nginx's `return` cannot add.
 - Methods outside the list get 403, not 405. A 405 must carry an `Allow`
   header (RFC 9110), and `add_header` is not allowed in a server-level `if`.
-- `X-Frame-Options` is added at server level. A location with its own
-  `add_header`, for example from client rules, does not inherit it. nginx
-  1.29.3 added `add_header_inherit`, which is not used yet because it needs
-  that version.
+- `X-Frame-Options` is added at server level with
+  [`add_header_inherit merge`](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header_inherit),
+  so locations that have their own `add_header` keep it. This needs nginx
+  1.29.3 or later ([CHANGES](https://nginx.org/en/CHANGES)); the project
+  builds 1.30.8. Clients may not set `X-Frame-Options` themselves (two
+  conflicting values void it). They may also not use `limit_*` or
+  `add_header_inherit`, even if the admin adds them to the client whitelist:
+  a location-level `limit_req`, `limit_conn` or `limit_rate` would replace
+  the firewall's (userrules hard-deny list).
 - The visitor address is the TCP peer. Behind a CDN or another proxy, the
   real IP has to be restored first (not configured yet).
 - Blocked and limited requests get 403, 416 or 429 from nginx. They do not

@@ -118,6 +118,7 @@ const (
 	reasonCode     = "it runs code or loads rules"
 	reasonVars     = "it changes variables or conditions the server configuration relies on"
 	reasonServer   = "it changes server-wide behavior or exposes server-wide data"
+	reasonFirewall = "the firewall settings rely on it (S-5)"
 )
 
 // The hard-deny list is an executor proposal (requirement source "executor"
@@ -170,9 +171,16 @@ var hardDenyExact = map[string]string{
 	"status":      reasonServer,
 	"user":        reasonServer,
 	"env":         reasonServer,
+
+	// A location-level limit or header inheritance rule of the client's
+	// would replace the firewall's server-level one (S-5): limit_req,
+	// limit_conn and add_header are inherited only by levels that define
+	// none of their own.
+	"add_header_inherit": reasonFirewall,
 }
 
 var hardDenyPrefix = []struct{ prefix, reason string }{
+	{"limit_", reasonFirewall}, // limit_req, limit_conn, limit_rate and their settings
 	{"proxy_", reasonUpstream},
 	{"fastcgi_", reasonUpstream}, // fastcgi_param PHP_ADMIN_VALUE would override PHP limits
 	{"uwsgi_", reasonUpstream},

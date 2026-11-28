@@ -72,8 +72,8 @@ map $http_user_agent {{.Names.Scanner}} {
     {{.}} 1;
 {{- end}}
 }
-# $request_uri is the request line as sent, not decoded, so the signatures
-# also match percent-encoded forms.
+# $request_uri is the URI with arguments as sent, not decoded, so the
+# signatures also match percent-encoded forms.
 map $request_uri {{.Names.XSS}} {
     default 0;
 {{- range .XSS}}

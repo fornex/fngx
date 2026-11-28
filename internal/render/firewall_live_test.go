@@ -5,6 +5,7 @@ package render
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,7 +72,7 @@ func TestFirewallLive(t *testing.T) {
 		RefererSpam: ptr(true), MaxRanges: ptr(2), FrameOptions: ptr(model.FrameSameOrigin),
 		Deny: ptr([]model.IPBlock{"127.0.0.2"}),
 	})
-	guarded.Client = parseClientRules(t, "location /open/ { allow all; }\n")
+	guarded.Client = parseClientRules(t, "location /open/ { allow all; add_header X-Client yes; }\n")
 
 	// open: no domain firewall; only the server-wide list applies.
 	open := te.domain("open.example", model.ModeNginx)
@@ -179,6 +181,14 @@ func TestFirewallLive(t *testing.T) {
 	for _, p := range []string{"/?q=description", "/?q=trade+union+news", "/?v=1.2.3", "/?u=https://example.com/"} {
 		status(from1, "GET", "guarded.example", p, nil, 200)
 	}
+	// A long run of SQL comments must neither take long (PCRE backtracks)
+	// nor hide an injection after it: a regex that hits PCRE's match limit
+	// makes the map fall back to its default.
+	start := time.Now()
+	status(from1, "GET", "guarded.example", "/?a=union"+strings.Repeat("/**/", 60)+"x&b=1+union+select+1", nil, 403)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("request with 60 SQL comments took %v", d)
+	}
 
 	// Row 24: referrer spam, by host and subdomain only.
 	ref := func(s string) map[string]string { return map[string]string{"Referer": s} }
@@ -206,6 +216,10 @@ func TestFirewallLive(t *testing.T) {
 	}
 	if resp, _ := do(from1, "GET", "proxied.example", "/xfo", nil); strings.Join(resp.Header.Values("X-Frame-Options"), ",") != "DENY" {
 		t.Errorf("backend X-Frame-Options not kept alone: %q", resp.Header.Values("X-Frame-Options"))
+	}
+	// A client location with its own add_header still gets it (merge).
+	if resp, _ := do(from1, "GET", "guarded.example", "/open/", nil); resp.Header.Get("X-Frame-Options") != "SAMEORIGIN" || resp.Header.Get("X-Client") != "yes" {
+		t.Errorf("client location: X-Frame-Options %q, X-Client %q", resp.Header.Values("X-Frame-Options"), resp.Header.Get("X-Client"))
 	}
 	if resp, _ := do(from1, "GET", "open.example", "/", nil); len(resp.Header.Values("X-Frame-Options")) != 0 {
 		t.Errorf("X-Frame-Options without the setting: %q", resp.Header.Values("X-Frame-Options"))
@@ -242,11 +256,23 @@ func TestFirewallLive(t *testing.T) {
 	if err := <-slowDone; err != nil {
 		t.Errorf("slow request: %v", err)
 	}
-	status(clientFrom("127.0.0.1"), "GET", "proxied.example", "/", nil, 200)
+	// The slot is freed when nginx finishes the first request, which may
+	// be a moment after the client has the response.
+	freed := false
+	for range 50 {
+		if resp, _ := do(clientFrom("127.0.0.1"), "GET", "proxied.example", "/", nil); resp.StatusCode == 200 {
+			freed = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !freed {
+		t.Error("connection limit not released after the slow request ended")
+	}
 
-	// Rows 13, 14: bandwidth. 24 KiB at 8 KiB/s takes about 3 s; without
-	// the limit it takes milliseconds.
-	start := time.Now()
+	// Rows 13, 14: bandwidth. 24 KiB at 8 KiB/s takes about 2 s (the first
+	// 8 KiB go at once); without the limit it takes milliseconds.
+	start = time.Now()
 	if resp, body := do(from1, "GET", "slowdown.example", "/big.txt", nil); resp.StatusCode != 200 || len(body) != 24<<10 {
 		t.Errorf("big file: %d, %d bytes", resp.StatusCode, len(body))
 	}
@@ -255,7 +281,8 @@ func TestFirewallLive(t *testing.T) {
 	}
 
 	// Row 16: a client that does not finish its request header is
-	// disconnected after client_header_timeout (2 s).
+	// disconnected after client_header_timeout (2 s). The documentation
+	// says the request ends with 408; nginx may send it or just close.
 	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", te.httpPort))
 	if err != nil {
 		t.Fatal(err)
@@ -266,9 +293,19 @@ func TestFirewallLive(t *testing.T) {
 	}
 	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
 	start = time.Now()
-	_, err = bufio.NewReader(c).ReadByte()
-	if d := time.Since(start); err == nil || d > 8*time.Second || d < time.Second {
-		t.Errorf("incomplete header: read returned %v after %v, want the connection closed after about 2 s", err, d)
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	d := time.Since(start)
+	switch {
+	case err == nil:
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusRequestTimeout {
+			t.Errorf("incomplete header: got %d, want 408 or a closed connection", resp.StatusCode)
+		}
+	case !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, syscall.ECONNRESET):
+		t.Errorf("incomplete header: %v", err)
+	}
+	if d > 8*time.Second || d < time.Second {
+		t.Errorf("incomplete header: answered after %v, want about 2 s", d)
 	}
 	if t.Failed() {
 		if log, err := os.ReadFile(filepath.Join(te.work, "logs", "error.log")); err == nil {

@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -105,15 +106,34 @@ type testEnv struct {
 	certs map[string]bool
 }
 
+// freePort returns a port that was free a moment ago. It never returns a
+// port it returned before in this process: the kernel may hand out a port
+// again once its listener is closed, and two roles on one port make a test
+// fail.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	usedPortsMu.Lock()
+	defer usedPortsMu.Unlock()
+	for range 100 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		if !usedPorts[p] {
+			usedPorts[p] = true
+			return p
+		}
 	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no unused free port")
+	return 0
 }
+
+var (
+	usedPortsMu sync.Mutex
+	usedPorts   = map[int]bool{}
+)
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()

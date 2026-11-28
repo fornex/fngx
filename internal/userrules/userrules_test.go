@@ -76,7 +76,7 @@ func TestAccepted(t *testing.T) {
 		{"return text quoted", `return 200 "say \"hi\" to $remote_addr";`, "return 200 \"say \\\"hi\\\" to $remote_addr\";\n"},
 		{"return text single quoted", `return 200 'it is "ok"';`, "return 200 \"it is \\\"ok\\\"\";\n"},
 		{"return braces kept inside quotes", `return 200 "}";`, "return 200 \"}\";\n"},
-		{"add_header", `add_header X-Frame-Options SAMEORIGIN always;`, "add_header X-Frame-Options SAMEORIGIN always;\n"},
+		{"add_header", `add_header Referrer-Policy same-origin always;`, "add_header Referrer-Policy same-origin always;\n"},
 		{"add_header injection text stays quoted", `add_header X-Note "a; include /etc/passwd; }";`, "add_header X-Note \"a; include /etc/passwd; }\";\n"},
 		{"add_header http variable", `add_header X-UA $http_user_agent;`, "add_header X-UA $http_user_agent;\n"},
 		{"braced variable", `return 301 https://${host}/x;`, "return 301 \"https://${host}/x\";\n"},
@@ -250,6 +250,7 @@ func TestRejected(t *testing.T) {
 		{"content-length header", "add_header Content-Length 0;", 1, 12, "cannot be set"},
 		{"transfer-encoding header", "add_header transfer-encoding chunked always;", 1, 12, "cannot be set"},
 		{"x-accel header", "add_header X-Accel-Redirect /x;", 1, 12, "cannot be set"},
+		{"firewall header (S-5)", "location /a { add_header x-frame-options ALLOWALL; }", 1, 26, "firewall settings"},
 		{"header name with space", `add_header "X A" v;`, 1, 12, "header name"},
 		{"header name with colon", `add_header "X:" v;`, 1, 12, "header name"},
 		{"add_header bad flag", "add_header X v never;", 1, 16, "always"},
@@ -358,28 +359,35 @@ func TestConfig(t *testing.T) {
 			t.Errorf("New accepted limits %+v", c)
 		}
 	}
+	// The firewall relies on these; the admin cannot give them to clients
+	// (S-5).
+	for _, n := range []string{"limit_rate", "limit_rate_after", "limit_req", "limit_conn", "add_header_inherit"} {
+		if _, err := New(Config{ExtraDirectives: []string{n}}); err == nil || !strings.Contains(err.Error(), "firewall") {
+			t.Errorf("%s: New = %v, want a firewall refusal", n, err)
+		}
+	}
 	for _, n := range BuiltinDirectives() {
 		if r := HardDenyReason(n); r != "" {
 			t.Errorf("builtin %q is hard-denied: %s", n, r)
 		}
 	}
 
-	v := mustNew(t, Config{ExtraDirectives: []string{"limit_rate", "autoindex"}})
-	r, err := v.Validate([]byte("location /dl { limit_rate 100k; autoindex on; }"))
+	v := mustNew(t, Config{ExtraDirectives: []string{"charset", "autoindex"}})
+	r, err := v.Validate([]byte("location /dl { charset utf-8; autoindex on; }"))
 	if err != nil {
 		t.Fatalf("extended whitelist: %v", err)
 	}
-	if got, want := r.Format(), "location /dl {\n    limit_rate 100k;\n    autoindex on;\n}\n"; got != want {
+	if got, want := r.Format(), "location /dl {\n    charset utf-8;\n    autoindex on;\n}\n"; got != want {
 		t.Errorf("Format() = %q, want %q", got, want)
 	}
-	if _, err := v.Validate([]byte("limit_rate $document_root;")); err == nil {
+	if _, err := v.Validate([]byte("charset $document_root;")); err == nil {
 		t.Errorf("extended directive accepted an unsafe variable")
 	}
-	if _, err := mustNew(t, Config{}).Validate([]byte("limit_rate 1k;")); err == nil {
-		t.Errorf("limit_rate accepted without whitelisting")
+	if _, err := mustNew(t, Config{}).Validate([]byte("charset utf-8;")); err == nil {
+		t.Errorf("charset accepted without whitelisting")
 	}
 	got := strings.Join(v.Directives(), ",")
-	if want := "add_header,allow,autoindex,deny,expires,limit_rate,location,return,rewrite"; got != want {
+	if want := "add_header,allow,autoindex,charset,deny,expires,location,return,rewrite"; got != want {
 		t.Errorf("Directives() = %s, want %s", got, want)
 	}
 }

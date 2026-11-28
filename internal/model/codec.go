@@ -94,7 +94,13 @@ func MarshalServer(s Server) ([]byte, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
-	return encode(serverFile{Version: FormatVersion, Server: s})
+	data, err := encode(serverFile{Version: FormatVersion, Server: s})
+	if err == nil && len(data) > MaxServerFileSize {
+		// Refused here so that a file is never saved that ParseServer
+		// would then refuse.
+		return nil, fmt.Errorf("%w: server file would be larger than %d bytes", ErrInvalid, MaxServerFileSize)
+	}
+	return data, err
 }
 
 func checkVersion(v int) error {

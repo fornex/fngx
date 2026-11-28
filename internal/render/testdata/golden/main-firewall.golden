@@ -46,8 +46,8 @@ map $http_user_agent $fngx_scanner {
     "~*sqlmap/" 1;
     "~*nikto" 1;
 }
-# $request_uri is the request line as sent, not decoded, so the signatures
-# also match percent-encoded forms.
+# $request_uri is the URI with arguments as sent, not decoded, so the
+# signatures also match percent-encoded forms.
 map $request_uri $fngx_xss {
     default 0;
     "~*<script" 1;

@@ -85,9 +85,11 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
 - A custom template must call `{{template "firewall_http" .}}` outside the
   server blocks and `{{template "firewall" .}}` in every server block, before
   other `if`, `return`, `rewrite` and `set` directives (S-5, S-6;
-  [firewall.md](firewall.md)). A template that leaves out a firewall include
-  fails rendering of the domains in that mode, so that the firewall is never
-  turned off by a template written before it.
+  [firewall.md](firewall.md)). Rendering fails for the domains in that mode
+  if any server block lacks the firewall, if the firewall comes after the
+  admin or client includes, or if `firewall_http` comes after the first
+  server block. A template written before the firewall therefore can never
+  turn it off silently.
 - A syntax error stops the generator when it loads templates. An unknown
   variable fails rendering of the domains in that mode. The generated file
   is then checked with `nginx -t` before it can go live (T-9).
