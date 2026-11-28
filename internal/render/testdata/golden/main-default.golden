@@ -242,6 +242,11 @@ proxy_set_header X-Forwarded-Port $server_port;
 proxy_set_header X-Forwarded-Server "";
 proxy_set_header X-Forwarded-Ssl "";
 proxy_set_header Forwarded "";
+# Headers some frameworks route by instead of the request line. The cache
+# key does not contain them, so one visitor could otherwise store another
+# page under a URI for everyone (C-7).
+proxy_set_header X-Original-URL "";
+proxy_set_header X-Rewrite-URL "";
 # HTTP/1.1 with the Upgrade handshake passed on, so WebSocket connections
 # work (https://nginx.org/en/docs/http/websocket.html); $connection_upgrade
 # is defined by a map in the main file.

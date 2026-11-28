@@ -20,7 +20,8 @@
 // they expire. A request for a removed entry finds no file and is a MISS
 // (ngx_http_file_cache_open treats a missing file as "not cached"), so the
 // next request fetches a fresh copy. When nginx later expires such a key,
-// it logs that it could not delete the file, which is harmless.
+// it logs at level crit that it could not delete the file; nothing else
+// happens.
 package cache
 
 import (
@@ -84,21 +85,24 @@ func Purge(root string, d model.Domain) (Result, error) {
 	}
 	var errs []error
 	for _, e := range entries {
+		n := 0
 		if !e.IsDir() {
-			res.Files++
+			n = 1
 		} else {
 			// WalkDir does not follow symbolic links below its root, so
 			// only entries in this directory are counted.
 			_ = fs.WalkDir(dir.FS(), e.Name(), func(_ string, de fs.DirEntry, err error) error {
 				if err == nil && !de.IsDir() {
-					res.Files++
+					n++
 				}
 				return nil
 			})
 		}
 		if err := dir.RemoveAll(e.Name()); err != nil {
 			errs = append(errs, fmt.Errorf("cache of %s: %w", d, err))
+			continue
 		}
+		res.Files += n
 	}
 	return res, errors.Join(errs...)
 }

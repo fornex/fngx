@@ -18,7 +18,7 @@ map $fngx_static $fngx_expires_bfabc37432958b06 {
 # convert HEAD to GET, so the method is part of the key: a HEAD response
 # has no body and must not answer a GET.
 fastcgi_cache fngx_cache_bfabc37432958b06;
-fastcgi_cache_key $scheme$request_method$host$request_uri;
+fastcgi_cache_key $request_method:$scheme://$host$request_uri;
 
 # Only GET and HEAD requests are cached (C-7).
 fastcgi_cache_methods GET HEAD;

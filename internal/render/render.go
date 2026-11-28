@@ -299,14 +299,14 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 			}
 			fwVars[v] = d.Name
 		}
+		// Cache zones and expiry variables are global in nginx (C-1, C-6).
+		h := ""
 		if usesDomainHash(s, d) {
-			// Cache zones and expiry variables are global in nginx (C-1, C-6).
-			h := domainHash(d.Name)
+			h = domainHash(d.Name)
 			if prev, ok := hashes[h]; ok {
 				res.Failed = append(res.Failed, DomainError{d.Name, fmt.Errorf("render: domain %q: cache names %s already used by %q", d.Name, h, prev)})
 				continue
 			}
-			hashes[h] = d.Name
 		}
 		u, err := r.domain(s, d, &buf)
 		if err != nil {
@@ -314,6 +314,9 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 			continue
 		}
 		res.Change.Units = append(res.Change.Units, u)
+		if h != "" {
+			hashes[h] = d.Name
+		}
 		for _, n := range append([]model.Domain{d.Name}, d.Aliases...) {
 			if prev, ok := owner[n]; ok && prev != d.Name {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("server name %q is used by both %q and %q", n, prev, d.Name))

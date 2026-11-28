@@ -10,9 +10,11 @@ proxy_cache_path /var/cache/fngx/example.com levels=1:2 keys_zone=fngx_cache_a37
 
 # Proxy cache (C-1): responses from Apache. HEAD requests are converted to
 # GET for caching (proxy_cache_convert_head, on by default), so the key
-# leaves out the method; $host keeps the names of the domain apart.
+# leaves out the method; $host keeps the names of the domain apart. "://"
+# separates scheme and host, so that "http" + "sexample.com" and
+# "https" + "example.com" are different keys.
 proxy_cache fngx_cache_a379a6f6eeafb9a5;
-proxy_cache_key $scheme$host$request_uri;
+proxy_cache_key $scheme://$host$request_uri;
 
 # Only GET and HEAD requests are cached (C-7).
 proxy_cache_methods GET HEAD;

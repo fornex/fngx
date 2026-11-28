@@ -20,16 +20,18 @@ Directive references:
 
 # Proxy cache (C-1): responses from Apache. HEAD requests are converted to
 # GET for caching (proxy_cache_convert_head, on by default), so the key
-# leaves out the method; $host keeps the names of the domain apart.
+# leaves out the method; $host keeps the names of the domain apart. "://"
+# separates scheme and host, so that "http" + "sexample.com" and
+# "https" + "example.com" are different keys.
 proxy_cache {{.}};
-proxy_cache_key $scheme$host$request_uri;
+proxy_cache_key $scheme://$host$request_uri;
 {{- else}}
 
 # FastCGI cache (C-1): responses from PHP-FPM. The FastCGI module does not
 # convert HEAD to GET, so the method is part of the key: a HEAD response
 # has no body and must not answer a GET.
 fastcgi_cache {{.}};
-fastcgi_cache_key $scheme$request_method$host$request_uri;
+fastcgi_cache_key $request_method:$scheme://$host$request_uri;
 {{- end}}
 {{- $p := "fastcgi"}}{{if $.Proxy}}{{$p = "proxy"}}{{end}}
 

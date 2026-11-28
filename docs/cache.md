@@ -20,8 +20,11 @@ has no purge module, and none is needed. The settings live in
 server, in the `cache` object of `server.json`: `"proxy": true` and/or
 `"fastcgi": true`. Both are off after installation. While a kind is not
 allowed, the cache of every domain in the matching modes is off, whatever
-the domain's own setting says. The client cannot switch the cache on either.
-Switching it off is always allowed.
+the domain's own setting says. While neither kind is allowed, the client
+cannot switch the cache on either; switching it off is always allowed. A
+client may store `cache: true` for a domain whose kind is not allowed (for
+example in nginx mode while only `proxy` is): it stays off until the admin
+allows that kind, and then turns on.
 Once a kind is allowed, the client switches the cache of their own domains
 with `cache`. This key has client access by default, and the admin can lock
 it (`access` table) or set it per user and per domain.
@@ -81,6 +84,17 @@ Names are case-sensitive. The built-in list:
 | `wp-postpass_*` | WordPress password-protected posts | **Assumption.** The `PASS_COOKIE` constant in `wp-includes/default-constants.php`; the cookies page does not list it. |
 | `woocommerce_items_in_cart`, `woocommerce_cart_hash`, `wp_woocommerce_session_*` | WooCommerce cart | [WooCommerce cookies](https://woocommerce.com/document/woocommerce-cookies/). |
 | `SESS*`, `SSESS*` | Drupal sessions | **Assumption.** No documentation page found. |
+
+**Responses that depend on anything else are shared.** nginx sees only the
+request line, the host and the headers above. In proxy and hybrid mode it
+does not see Apache's access rules: a page protected by `.htaccess` with
+`Require ip` or `Allow from`, once stored for an allowed visitor, is served
+to every visitor until it expires. The same holds for pages built per
+User-Agent or per country without a `Vary` header. Do not switch the cache
+on for such sites, or protect the path with nginx rules (`allow`/`deny` in
+client or admin rules run before the cache). `X-Original-URL` and
+`X-Rewrite-URL`, which some frameworks route by, are removed before the
+request reaches Apache, so they cannot place one page under another URI.
 
 The list does not cover Joomla, whose session cookie name is a hash, or
 other applications whose session cookie name the site chooses. For those,
@@ -144,8 +158,9 @@ Only that domain's cache is removed, for these reasons:
    only root can replace it.
 
 nginx still counts the removed entries towards `max_size` until their keys
-expire (`inactive`). When it then tries to delete their files, it logs a
-harmless `unlink() failed`.
+expire (`inactive`). When it then tries to delete their files, it logs
+`unlink() failed` at level `crit`; nothing else happens, but log monitoring
+may flag it.
 
 ## Generated files
 
