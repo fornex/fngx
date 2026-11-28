@@ -15,6 +15,7 @@
 //	  },
 //	  "accounts": [{
 //	    "user": "alice",
+//	    "suspended": false,
 //	    "domains": [{
 //	      "name": "example.com",
 //	      "aliases": ["www.example.com"],

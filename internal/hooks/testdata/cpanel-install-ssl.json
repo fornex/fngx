@@ -1,0 +1,1 @@
+{"context":{"escalateprivs":1,"stage":"post","point":"main","category":"Cpanel","event":"UAPI::SSL::install_ssl"},"data":{"args":{"api.version":3,"domain":"shop.example.com","cert":"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n","key":"-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n"},"result":{"html":"installed"},"user":"user1"},"hook":{}}

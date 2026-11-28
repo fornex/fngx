@@ -1,0 +1,1 @@
+{"context":{"escalateprivs":1,"stage":"post","point":"main","category":"Cpanel","event":"Api2::Park::unpark"},"data":{"args":{"api.module":"Park","api.function":"unpark","domain":"example.net","cpanel_jsonapi_apiversion":"2"},"output":[{"result":1,"reason":"example.net was successfully unparked"}],"user":"user1"},"hook":{}}

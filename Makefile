@@ -32,7 +32,7 @@ dist: build-linux
 	cp bin/$(CMD)-linux-amd64 $(DIST)/$(CMD)
 	cp build/release/install.sh LICENSE README.md $(DIST)/
 	cp -R build/nginx $(DIST)/build/
-	cp docs/install.md docs/build.md $(DIST)/docs/
+	cp docs/install.md docs/build.md docs/hooks.md $(DIST)/docs/
 	COPYFILE_DISABLE=1 tar --no-xattrs -C dist -czf $(DIST).tar.gz $(notdir $(DIST))
 	rm -rf $(DIST)
 

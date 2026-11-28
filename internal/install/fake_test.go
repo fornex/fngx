@@ -58,6 +58,13 @@ type fakeServer struct {
 	// remoteIPAtRestart records, at each Apache restart, whether the
 	// mod_remoteip file was there: what that Apache runs with.
 	remoteIPAtRestart []bool
+	// hooks are cPanel's hook registrations, as manage_hooks keeps them.
+	hooks []fakeHook
+}
+
+type fakeHook struct {
+	category, event, stage, script string
+	escalate                       bool
 }
 
 type fakeUnit struct {
@@ -85,6 +92,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 	s.write(p.OSRelease, "NAME=\"CloudLinux\"\nID=\"cloudlinux\"\nVERSION_ID=\"9.9\"\nPRETTY_NAME=\"CloudLinux 9.9\"\n")
 	s.write(p.CPanelVersion, "11.134.0.78\n")
 	s.write(p.Nginx, "nginx binary v1")
+	s.write(p.ManageHooks, "#!/bin/sh\n")
 	s.write(p.Chkserv+"/chkservd.conf", "httpd:1\nnamed:0\nlfd:1\n")
 	// TCP_IN of the test server: Apache's internal ports are not listed.
 	s.write(p.CSFConf, "TESTING = \"0\"\nTCP_IN = \"20,21,25,53,80,110,143,443,465,587,993,995,2077,2078,2079,2080,2082,2083,2086,2095,2096,20022,49152:65534\"\nIPV6 = \"1\"\nTCP6_IN = \"20,21,80,443,49152:65534\"\n")
@@ -184,6 +192,8 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		return []byte("no\n"), fmt.Errorf("exit status 1")
 	case "systemctl":
 		return s.systemctl(args)
+	case filepath.Base(p.ManageHooks):
+		return s.manageHooks(args)
 	}
 	return nil, fmt.Errorf("unexpected command %q", line)
 }
@@ -264,8 +274,14 @@ func (s *fakeServer) systemctl(args []string) ([]byte, error) {
 	units := slices.DeleteFunc(slices.Clone(args[1:]), func(a string) bool { return strings.HasPrefix(a, "-") })
 	switch args[0] {
 	case "daemon-reload":
-		u := s.unit(UnitName)
-		u.loaded = s.has(DefaultPaths().Unit)
+		p := DefaultPaths()
+		for _, name := range []string{UnitName, QueuePathName, QueueServiceName, ReconcileServiceName, ReconcileTimerName} {
+			u := s.unit(name)
+			u.loaded = s.has(filepath.Join(p.SystemdDir, name))
+			if !u.loaded {
+				u.active, u.enabled = false, false
+			}
+		}
 		return nil, nil
 	case "show":
 		u := s.units[units[0]]
@@ -313,6 +329,48 @@ func (s *fakeServer) systemctl(args []string) ([]byte, error) {
 		return nil, nil
 	}
 	return nil, fmt.Errorf("unexpected systemctl %v", args)
+}
+
+// manageHooks simulates manage_hooks list, add and del as observed on the
+// test server (docs/hooks.md).
+func (s *fakeServer) manageHooks(args []string) ([]byte, error) {
+	opt := map[string]string{}
+	esc := false
+	for _, a := range args {
+		if a == "--escalateprivs" {
+			esc = true
+			continue
+		}
+		if k, v, ok := strings.Cut(strings.TrimPrefix(a, "--"), "="); ok && strings.HasPrefix(a, "--") {
+			opt[k] = v
+		}
+	}
+	switch args[0] {
+	case "list":
+		out := map[string]map[string][]map[string]string{}
+		for _, h := range s.hooks {
+			if out[h.category] == nil {
+				out[h.category] = map[string][]map[string]string{}
+			}
+			e := "0"
+			if h.escalate {
+				e = "1"
+			}
+			out[h.category][h.event] = append(out[h.category][h.event], map[string]string{
+				"hook": h.script, "stage": h.stage, "escalateprivs": e, "exectype": "script", "weight": "100",
+			})
+		}
+		return json.Marshal(out)
+	case "add":
+		s.hooks = append(s.hooks, fakeHook{category: opt["category"], event: opt["event"], stage: opt["stage"], script: args[2], escalate: esc})
+		return []byte("Added hook\n"), nil
+	case "del":
+		s.hooks = slices.DeleteFunc(s.hooks, func(h fakeHook) bool {
+			return h.script == args[2] && h.category == opt["category"] && h.event == opt["event"]
+		})
+		return nil, nil
+	}
+	return nil, fmt.Errorf("unexpected manage_hooks %v", args)
 }
 
 // fakeSource is the cPanel data: two accounts; Apache's address as the

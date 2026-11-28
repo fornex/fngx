@@ -24,8 +24,9 @@ import (
 // returns the path of the archive ("" when there was nothing to save).
 //
 // Removal is not undone on failure: it starts only after the sites are back
-// on Apache and the archive is written, and each removal is repeatable, so
-// running uninstall again finishes it. The operation journal and the
+// on Apache. The cPanel hooks go first, so nothing changes the files while
+// the archive is written; the rest is removed after the archive. Each
+// removal is repeatable, so running uninstall again finishes it. The operation journal and the
 // archive stay; so do the build tools that build/nginx installed.
 func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 	unlock, err := in.lock(ctx)
@@ -64,18 +65,6 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 	}
 	t := in.newTxn("uninstall")
 	t.log.Info("operation start", "op", t.op)
-	archive := ""
-	if err := t.step(ctx, "save settings and configuration", func(context.Context) (undoFunc, error) {
-		var err error
-		archive, err = in.backup(st)
-		if err != nil || archive == "" {
-			return nil, err
-		}
-		fmt.Fprintf(in.cfg.Out, "    saved to %s\n", archive)
-		return noUndo, nil
-	}); err != nil {
-		return "", err
-	}
 	var errs []error
 	remove := func(name string, fn func(ctx context.Context) (bool, error)) {
 		if err := t.step(ctx, name, func(ctx context.Context) (undoFunc, error) {
@@ -87,6 +76,22 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 		}); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	// The hooks go first: no event is queued and no drain or reconcile
+	// runs while the state directory, which holds the queue, is saved and
+	// removed.
+	in.removeHooks(remove)
+	archive := ""
+	if err := t.step(ctx, "save settings and configuration", func(context.Context) (undoFunc, error) {
+		var err error
+		archive, err = in.backup(st)
+		if err != nil || archive == "" {
+			return nil, err
+		}
+		fmt.Fprintf(in.cfg.Out, "    saved to %s\n", archive)
+		return noUndo, nil
+	}); err != nil {
+		return "", fmt.Errorf("%w; run uninstall again", errors.Join(append(errs, err)...))
 	}
 	remove("remove nginx from chkservd", func(ctx context.Context) (bool, error) {
 		return setMonitor(ctx, in.sys, in.p, monitorRemoved)

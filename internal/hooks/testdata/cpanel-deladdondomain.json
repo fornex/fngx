@@ -1,0 +1,1 @@
+{"context":{"escalateprivs":1,"stage":"post","point":"main","category":"Cpanel","event":"Api2::AddonDomain::deladdondomain"},"data":{"args":{"api.module":"AddonDomain","api.function":"deladdondomain","subdomain":"addon_example.com","domain":"example.org"},"output":[{"reason":"The subdomain was removed.","result":1}],"user":"user1"},"hook":{}}

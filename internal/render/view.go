@@ -62,6 +62,8 @@ type ServerData struct {
 	HTTP2  bool
 	Cert   *Arg // certificate file (HTTPS only)
 	Key    *Arg // key file (HTTPS only)
+	// CertVersion is TLS.Version, written as a comment (HTTPS only).
+	CertVersion string
 
 	// Backend is the proxy_pass URL of Apache for this scheme (proxy and
 	// hybrid mode), BackendTLS whether it is an https:// URL.
@@ -311,6 +313,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			HTTP2:        s.HTTP2,
 			Cert:         argPtr(mustArg("certificate", d.TLS.Cert)),
 			Key:          argPtr(mustArg("certificate key", d.TLS.Key)),
+			CertVersion:  d.TLS.Version,
 			AdminRewrite: file("https-rewrite.conf", d.Admin.HTTPSRewrite),
 			AdminInclude: file("https-include.conf", d.Admin.HTTPSInclude),
 			ClientRules:  client,

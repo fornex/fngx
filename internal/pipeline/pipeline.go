@@ -90,6 +90,10 @@ type Target struct {
 	// Force lets "all" remove more than half of the live domains; see
 	// ErrMassRemoval.
 	Force bool
+	// SkipUnknown leaves out a domain of Domains that is neither in the
+	// cPanel data nor configured, instead of failing it: names that come
+	// from cPanel hooks may be names nginx never served (Reconcile).
+	SkipUnknown bool
 }
 
 // ErrMassRemoval is returned, and nothing is applied, when "all" would
@@ -181,12 +185,18 @@ const (
 
 // DomainResult is the result for one domain.
 type DomainResult struct {
-	Domain  model.Domain `json:"domain"`
-	User    model.User   `json:"user,omitempty"`
-	Mode    model.Mode   `json:"mode,omitempty"`
-	Outcome Outcome      `json:"outcome"`
-	Stage   Stage        `json:"stage,omitempty"`
-	Error   string       `json:"error,omitempty"`
+	Domain model.Domain `json:"domain"`
+	User   model.User   `json:"user,omitempty"`
+	// Mode is the mode the domain is served in: proxy while its account
+	// is suspended, whatever its settings say.
+	Mode model.Mode `json:"mode,omitempty"`
+	// Suspended: the account is suspended in cPanel, so the domain is
+	// passed to Apache (customer decision on suspended accounts,
+	// docs/hooks.md).
+	Suspended bool    `json:"suspended,omitempty"`
+	Outcome   Outcome `json:"outcome"`
+	Stage     Stage   `json:"stage,omitempty"`
+	Error     string  `json:"error,omitempty"`
 }
 
 // UserError is an account whose domains could not be listed.
@@ -220,6 +230,9 @@ type Report struct {
 	Nothing bool `json:"nothing,omitempty"`
 	// RollbackFailed: see OutcomeUnknown.
 	RollbackFailed bool `json:"rollback_failed,omitempty"`
+	// Registered are the domains Reconcile gave settings (M-4) before the
+	// rebuild.
+	Registered []model.Domain `json:"registered,omitempty"`
 }
 
 // Count returns how many domains have outcome o.
@@ -262,6 +275,8 @@ type op struct {
 	complete bool
 	userErrs []UserError
 	warnings []string
+	// skipUnknown is Target.SkipUnknown.
+	skipUnknown bool
 	// names maps every domain name and alias of every account to its
 	// domain; built on first use by serviceNames.
 	names    map[model.Domain]model.Domain
@@ -344,7 +359,7 @@ type hook struct {
 // rebuild is Rebuild after the lock is taken.
 func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog.Logger) (*Report, error) {
 	o := &op{
-		p: p, ctx: ctx, log: log, complete: true,
+		p: p, ctx: ctx, log: log, complete: true, skipUnknown: t.SkipUnknown,
 		users:   map[model.User]*userData{},
 		results: map[model.Domain]*DomainResult{},
 		inputs:  map[model.Domain]*render.Domain{},
@@ -638,6 +653,10 @@ func (o *op) addDomain(d model.Domain) {
 			o.removeDomain(d, "")
 			return
 		}
+		if o.skipUnknown {
+			o.log.Info("domain skipped: not in cPanel data and not configured", "domain", d)
+			return
+		}
 		o.fail(d, StageSource, errors.New("domain not found in cPanel data and not configured"))
 		return
 	}
@@ -768,6 +787,20 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		// A blocked domain needs neither PHP-FPM nor rules, so a broken
 		// extra input cannot keep it from being blocked (U-16).
 		in.ServiceNames = o.serviceNames(u, sd)
+		o.inputs[d] = in
+		return
+	}
+	if ud.acct.Suspended {
+		// While cPanel has the account suspended, Apache answers its
+		// domains with cPanel's suspension page, so every domain is passed
+		// to Apache, uncached, whatever its mode (customer decision on
+		// suspended accounts, docs/hooks.md).
+		// The settings are not changed: unsuspending brings the mode back.
+		// Rules and PHP-FPM belong to the mode and are left out; a blocked
+		// domain stays blocked (above).
+		in.Settings.Mode.Value = model.ModeProxy
+		in.Settings.Cache.Value = false
+		r.Mode, r.Suspended = model.ModeProxy, true
 		o.inputs[d] = in
 		return
 	}

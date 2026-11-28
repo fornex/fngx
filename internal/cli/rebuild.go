@@ -21,6 +21,7 @@ import (
 	"github.com/fornex/fngx/internal/adminrules"
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/cpanel"
+	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/phpfpm"
@@ -91,7 +92,7 @@ func runRebuild(args []string, stdout, stderr io.Writer) int {
 	fs := newCmdFlags("rebuild", stderr, rebuildUsage)
 	p.register(fs)
 	source := fs.String("source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
-	templates := fs.String("templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
+	templates := fs.String("templates", "", "directory with custom <mode>.conf.tmpl templates (T-3); default: the one given to install, \"none\" for the built-in ones")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	force := fs.Bool("force", false, "let \"all\" remove more than half of the configured domains")
 	if code, ok := parseFlags(fs, args); !ok {
@@ -242,6 +243,7 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 	if err != nil {
 		return nil, nil, fmt.Errorf("settings: %w", err)
 	}
+	templates = resolveTemplates(templates)
 	rcfg := render.Config{}
 	if templates != "" {
 		rcfg.Custom = os.DirFS(templates)
@@ -314,6 +316,9 @@ func printReport(w io.Writer, rep *pipeline.Report) {
 			who = " (" + string(d.User)
 			if d.Mode != "" {
 				who += ", " + string(d.Mode)
+			}
+			if d.Suspended {
+				who += ", account suspended"
 			}
 			who += ")"
 		}
@@ -502,6 +507,29 @@ func printStatus(w io.Writer, s *statusReport) {
 func isDir(p string) bool {
 	fi, err := os.Lstat(p)
 	return err == nil && fi.IsDir()
+}
+
+// templatesStateDir is the installer state directory that records the
+// templates directory of the installation; tests replace it.
+var templatesStateDir = install.DefaultPaths().State
+
+// resolveTemplates returns the custom templates directory (T-3) to
+// render with: the one given, none for "none", else the one recorded by
+// "install -templates", which the hook units use as well. Every command
+// that renders then uses the same templates, and none undoes another's.
+func resolveTemplates(flag string) string {
+	switch flag {
+	case "none":
+		return ""
+	case "":
+		ip := install.DefaultPaths()
+		ip.State = templatesStateDir
+		if st, ok, err := install.ReadState(install.Host{}, ip); err == nil && ok {
+			return st.Templates
+		}
+		return ""
+	}
+	return flag
 }
 
 // serverExtras are the extras of a real server: the admin rules (T-6) and

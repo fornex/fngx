@@ -56,7 +56,7 @@ func runDomain(args []string, stdout, stderr io.Writer) int {
 	fs := newCmdFlags("domain", stderr, domainUsage)
 	p.register(fs)
 	source := fs.String("source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
-	templates := fs.String("templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
+	templates := fs.String("templates", "", "directory with custom <mode>.conf.tmpl templates (T-3); default: the one given to install, \"none\" for the built-in ones")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	pos, code, ok := parseInterleaved(fs, args)
 	if !ok {

@@ -4,6 +4,8 @@ package cpanel
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net/netip"
@@ -105,22 +107,30 @@ func TestAccountA1(t *testing.T) {
 		t.Fatal(err)
 	}
 	cert := func(vhost string) string { return filepath.Join(root, "var/cpanel/ssl/apache_tls", vhost, "combined") }
+	tls := func(vhost string) *render.TLS {
+		data, err := os.ReadFile(cert(vhost))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		return &render.TLS{Cert: cert(vhost), Key: cert(vhost), Version: hex.EncodeToString(sum[:16])}
+	}
 	want := pipeline.Account{User: "user1", Domains: []pipeline.Domain{
 		{
 			Name: "example.com", Kind: render.KindMain, DocRoot: "/home/user1/public_html",
 			Aliases: doms("example.net", "mail.example.net", "mail.example.com", "www.example.net", "www.example.com"),
-			TLS:     &render.TLS{Cert: cert("example.com"), Key: cert("example.com")},
+			TLS:     tls("example.com"),
 		},
 		{
 			Name: "example.org", Kind: render.KindAddon, DocRoot: "/home/user1/public_html/example.org",
 			Aliases:     doms("mail.example.org", "www.example.org", "www.addon.example.com"),
 			ServiceName: "addon.example.com",
-			TLS:         &render.TLS{Cert: cert("addon.example.com"), Key: cert("addon.example.com")},
+			TLS:         tls("addon.example.com"),
 		},
 		{
 			Name: "shop.example.com", Kind: render.KindSub, DocRoot: "/home/user1/public_html/shop",
 			Aliases: doms("www.shop.example.com"),
-			TLS:     &render.TLS{Cert: cert("shop.example.com"), Key: cert("shop.example.com")},
+			TLS:     tls("shop.example.com"),
 		},
 	}}
 	if !reflect.DeepEqual(a, want) {

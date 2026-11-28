@@ -1,0 +1,1 @@
+{"context":{"category":"Whostmgr","event":"SSL::delssl","stage":"post","point":"main"},"data":{"domainowner":"user1","host":"shop.example.com","output":["Deleting the SSL host"],"removed_vhost_data":[{"is_ssl":"1","servername":"shop.example.com"}]},"hook":{}}

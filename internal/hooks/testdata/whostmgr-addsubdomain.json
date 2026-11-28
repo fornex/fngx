@@ -1,0 +1,1 @@
+{"context":{"point":"main","stage":"post","event":"Domain::addsubdomain","category":"Whostmgr"},"data":{"user":"user1","rootdomain":"example.com","subdomain":"shop"},"hook":{"hook":"/usr/local/cpanel/3rdparty/bin/fngx-hook","exectype":"script","stage":"post","escalateprivs":"0","weight":"100","id":"00000000-0000-0000-0000-000000000001"}}

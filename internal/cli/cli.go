@@ -31,6 +31,7 @@ func commands() []command {
 		{name: "status", summary: "Show the state of the configuration and nginx", run: runStatus},
 		{name: "domain", summary: "Block a domain or limit its requests (U-14)", run: runDomain},
 		{name: "respdiff", summary: "Record and compare how domains answer (I-11)", run: runRespdiff},
+		{name: "hook", summary: "Apply cPanel account and domain changes (A-2)", run: runHook},
 		{name: "php", summary: "Set up PHP versions for nginx mode (PHP-2)", run: runPHP},
 		{name: "cache", summary: "Purge the nginx cache of domains (C-8)", run: runCache},
 		{name: "install", summary: "Check the server, install and enable nginx (I-1, I-4, I-5)", run: runInstall},

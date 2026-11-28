@@ -113,7 +113,16 @@ In this order; each step is skipped when it is already done:
    domains created later get the default mode (M-4).
 5. `/var/lib/fngx/install.json`: what the installer must remember, such as
    Apache's original ports.
-6. Enable, described next. `-no-enable` stops before it.
+6. The cPanel hooks that keep the configuration in line with cPanel (A-2,
+   [hooks.md](hooks.md)), with the custom templates directory of
+   `-templates` (kept for later installs): the script
+   `/usr/local/cpanel/3rdparty/bin/fngx-hook`, the units
+   `fngx-queue.path`, `fngx-queue.service`, `fngx-reconcile.timer` and
+   `fngx-reconcile.service` (the path unit and the timer are enabled and
+   started), and the registrations with `manage_hooks`. This comes after
+   step 5, because the hooks do nothing until the state says the existing
+   sites have their proxy mode.
+7. Enable, described next. `-no-enable` stops before it.
 
 Running `install` again is safe. It is also how to upgrade: it rewrites the
 unit if it changed and restarts nginx if its program changed.
@@ -146,7 +155,8 @@ with a request every 0.2 s; `disable` took 10 s in all.
 disables `fngx-nginx.service`, removes `fngx-remoteip.conf`, sets Apache's
 original ports back and restarts Apache. The sites are then served by Apache alone, as without the
 plugin. Settings and generated configuration stay, so `enable` brings
-everything back. `enable` uses the internal ports of the last enable unless
+everything back. The cPanel hooks stay too: new domains still get their
+settings and configuration, which `enable` puts in front. `enable` uses the internal ports of the last enable unless
 `-apache-http-port` or `-apache-https-port` is given. To change them,
 `disable` first: while nginx runs, they cannot change.
 
@@ -314,10 +324,13 @@ its master process is missing and notifies the administrator.
 
 1. disables the plugin as above: the sites are served by Apache on 80 and
    443;
-2. saves `/etc/fngx` (settings and generated configuration) and
+2. removes the cPanel hook registrations, the hook units and script
+   ([hooks.md](hooks.md)), so nothing changes the files while they are
+   saved;
+3. saves `/etc/fngx` (settings and generated configuration) and
    `/var/lib/fngx` (installer state and moved Cpnginx leftovers) in
    `/root/fngx-backup-TIME.tar.gz`, readable by root only;
-3. stops and disables the PHP-FPM masters of nginx mode
+4. stops and disables the PHP-FPM masters of nginx mode
    (`fngx-php-fpm@<version>.service`, [php-fpm.md](php-fpm.md)) and removes
    their template unit and `/etc/logrotate.d/fngx-php-fpm`; removes the
    chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
@@ -333,7 +346,7 @@ moved by `-clean-cpnginx` are not put back (they are in the archive) and
 If step 1 fails, nothing is removed. `uninstall` also refuses while Apache
 is not on its original ports (or, when the installer state is lost, not on
 80 and 443): removing nginx would then leave the sites on no port. If a
-removal in step 3 fails, run `uninstall` again: each removal is repeatable.
+removal in step 2 or 4 fails, run `uninstall` again: each removal is repeatable.
 While it runs, `rebuild` waits (it takes the same lock).
 
 Settings or configuration moved with `-settings` or `-root` at
@@ -388,6 +401,9 @@ next to the records of `rebuild`.
 | `/etc/chkserv.d/fngx-nginx` | chkservd service definition |
 | `/etc/apache2/conf.d/fngx-remoteip.conf` | mod_remoteip: Apache takes the visitor address from nginx (while enabled) |
 | `/var/lib/fngx/install.json` | installer state: installed, enabled, Apache's original and internal ports |
+| `/usr/local/cpanel/3rdparty/bin/fngx-hook` | script cPanel runs on account and domain events ([hooks.md](hooks.md)) |
+| `/etc/systemd/system/fngx-queue.*`, `fngx-reconcile.*` | queue of hook events and the periodic reconcile |
+| `/var/lib/fngx/queue/` | queued hook events |
 | `/var/log/fngx/` | operation journal and nginx logs |
 | `/var/cache/fngx/` | nginx cache |
 

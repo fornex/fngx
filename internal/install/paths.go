@@ -6,6 +6,7 @@ import (
 	"path"
 
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/hooks"
 	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
@@ -20,6 +21,14 @@ const (
 	UnitName = product.Name + "-nginx.service"
 	// MonitorName is the service name in cPanel's chkservd.
 	MonitorName = product.Name + "-nginx"
+
+	// Units of the hook queue and the periodic reconcile (A-2,
+	// docs/hooks.md). The path unit starts the queue service whenever
+	// the queue directory is not empty.
+	QueuePathName        = product.Name + "-queue.path"
+	QueueServiceName     = product.Name + "-queue.service"
+	ReconcileServiceName = product.Name + "-reconcile.service"
+	ReconcileTimerName   = product.Name + "-reconcile.timer"
 )
 
 // Default Apache ports while nginx is enabled (M-6). They are the ports
@@ -47,6 +56,13 @@ type Paths struct {
 	State    string // /var/lib/fngx: installer state and backups of moved files
 	Backups  string // where uninstall writes its archive (I-7)
 
+	// Program is the installed fngx program, which the hook script and
+	// the hook units run.
+	Program string
+	// Hook queue (A-2): entries in QueueDir, written in QueueTmp.
+	QueueDir string
+	QueueTmp string
+
 	// System files the plugin adds.
 	Unit         string
 	PHPUnit      string // systemd template unit of the PHP-FPM masters (PHP-2)
@@ -54,6 +70,10 @@ type Paths struct {
 	PHPLogrotate string // logrotate file of the PHP-FPM master logs
 	TmpFiles     string
 	Chkserv      string // /etc/chkserv.d
+	// SystemdDir holds the units of the hook queue and the reconcile.
+	SystemdDir string
+	// HookScript is the script registered with cPanel (A-2).
+	HookScript string
 	// RemoteIP makes Apache take the visitor address from nginx (M-6).
 	RemoteIP string
 
@@ -67,6 +87,7 @@ type Paths struct {
 	RebuildHTTPDConf string
 	RestartHTTPD     string
 	RestartChkservd  string
+	ManageHooks      string
 	// HTTPD is Apache's binary; "httpd -t" checks its configuration.
 	HTTPD string
 }
@@ -89,6 +110,10 @@ func DefaultPaths() Paths {
 		Journal:  apply.DefaultLogFile,
 		State:    "/var/lib/" + n,
 		Backups:  "/root",
+		// install.sh copies the program here (docs/install.md).
+		Program:  "/usr/local/sbin/" + n,
+		QueueDir: hooks.DefaultQueueDir,
+		QueueTmp: hooks.DefaultQueueTmp,
 
 		Unit:         "/etc/systemd/system/" + UnitName,
 		PHPUnit:      path.Join(phpfpm.DefaultUnitDir, phpfpm.UnitTemplate),
@@ -96,6 +121,8 @@ func DefaultPaths() Paths {
 		PHPLogrotate: phpfpm.DefaultLogrotate,
 		TmpFiles:     "/etc/tmpfiles.d/" + n + ".conf",
 		Chkserv:      "/etc/chkserv.d",
+		SystemdDir:   "/etc/systemd/system",
+		HookScript:   hooks.DefaultScript,
 		// EasyApache 4 documents /etc/apache2/conf.d/ for custom
 		// configuration files (docs/install.md, "Visitor address in
 		// Apache").
@@ -110,6 +137,7 @@ func DefaultPaths() Paths {
 		RebuildHTTPDConf: "/usr/local/cpanel/scripts/rebuildhttpdconf",
 		RestartHTTPD:     "/usr/local/cpanel/scripts/restartsrv_httpd",
 		RestartChkservd:  "/usr/local/cpanel/scripts/restartsrv_chkservd",
+		ManageHooks:      hooks.DefaultManageHooks,
 		// Observed on the test server: "httpd -V" names
 		// /etc/apache2/conf/httpd.conf as its configuration.
 		HTTPD: "/usr/sbin/httpd",

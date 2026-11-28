@@ -4,6 +4,8 @@ package cpanel
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -252,6 +254,15 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 		// one file.
 		p := filepath.Join(s.cfg.Root, filepath.FromSlash(cert))
 		d.TLS = &render.TLS{Cert: p, Key: p}
+		// A renewed or replaced certificate lands in the same file; its
+		// hash makes the new one a change, so nginx reloads (A-2).
+		data, err := s.readFile(cert)
+		if err != nil {
+			d.Err = err
+			return d
+		}
+		sum := sha256.Sum256(data)
+		d.TLS.Version = hex.EncodeToString(sum[:16])
 	}
 	return d
 }

@@ -55,6 +55,11 @@ type Config struct {
 	// SkipNginxCheck leaves out the check that nginx is built; install.sh
 	// runs the checks before it builds nginx.
 	SkipNginxCheck bool
+	// Templates is the directory of custom templates (T-3) given to
+	// install; the hook units pass it to every drain and reconcile, which
+	// would otherwise render with the built-in templates. Empty keeps the
+	// one recorded at the last install, "none" clears it.
+	Templates string
 }
 
 // Installer runs the lifecycle operations. One operation runs at a time,
@@ -97,6 +102,18 @@ func New(cfg Config) (*Installer, error) {
 	}
 	for _, d := range []string{cfg.Paths.Settings, cfg.Paths.Config} {
 		if err := checkOwnDir(d); err != nil {
+			return nil, fmt.Errorf("install: %w", err)
+		}
+	}
+	// The units run in /, so a relative templates directory would name
+	// another one there ("none" clears the recorded one).
+	if t := cfg.Templates; t != "" && t != "none" && !path.IsAbs(t) {
+		return nil, fmt.Errorf("install: templates directory %q is not an absolute path", t)
+	}
+	// These paths go into systemd units and the hook script unquoted.
+	for _, v := range []string{cfg.Paths.Program, cfg.Paths.Settings, cfg.Paths.Config, cfg.Paths.Nginx,
+		cfg.Paths.PIDFile, cfg.Paths.Journal, cfg.Paths.State, cfg.Paths.QueueDir, cfg.Paths.QueueTmp, cfg.Templates} {
+		if err := checkUnitPath(v); err != nil {
 			return nil, fmt.Errorf("install: %w", err)
 		}
 	}
@@ -307,12 +324,24 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 			st.SitesRegistered = true
 		}
 		st.Installed = true
+		switch in.cfg.Templates {
+		case "":
+		case "none":
+			st.Templates = ""
+		default:
+			st.Templates = in.cfg.Templates
+		}
 		for _, d := range []string{in.p.Settings, in.p.Config} {
 			if !slices.Contains(st.Dirs, d) {
 				st.Dirs = append(st.Dirs, d)
 			}
 		}
 		if err := in.saveStateStep(ctx, t, &st, prev); err != nil {
+			return err
+		}
+		// After the state is saved: the queue drops events while the
+		// state does not say the existing sites are registered (M-5).
+		if err := in.hookSteps(ctx, t, st.Templates); err != nil {
 			return err
 		}
 		if in.cfg.NoEnable {
@@ -336,6 +365,7 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 	if st.Enabled {
 		f = append(f, in.firewall(ctx, st)...)
 	}
+	f = append(f, in.newDomainMode()...)
 	return f, nil
 }
 

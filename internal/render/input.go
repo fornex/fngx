@@ -199,6 +199,14 @@ type Domain struct {
 type TLS struct {
 	Cert string // certificate chain, PEM
 	Key  string // private key, PEM
+	// Version identifies the content of the files, for example a hash.
+	// nginx reads the certificate only when it starts or reloads, and a
+	// new certificate in the same file leaves the configuration text as
+	// it was, so the engine would see no change and not reload. When
+	// Version is set, it is written as a comment next to the certificate
+	// (by the "tls" helper template), so a new certificate is a change.
+	// Lower-case hexadecimal, 8 to 64 digits.
+	Version string
 }
 
 // AdminRules are trusted texts written by the server admin (T-6), separate
@@ -464,6 +472,7 @@ func (d *Domain) Validate(s *Server) error {
 	if d.TLS != nil {
 		add(checkPath("certificate", d.TLS.Cert))
 		add(checkPath("certificate key", d.TLS.Key))
+		add(checkCertVersion(d.TLS.Version))
 	}
 	add(checkServiceNames(d.ServiceNames))
 	mode := d.Settings.Mode.Value
@@ -505,4 +514,21 @@ func (d *Domain) Validate(s *Server) error {
 	add(checkAdminText("admin HTTPS rewrite", d.Admin.HTTPSRewrite))
 	add(checkAdminText("admin HTTPS include", d.Admin.HTTPSInclude))
 	return errors.Join(errs...)
+}
+
+// checkCertVersion keeps TLS.Version to a token that cannot change the
+// configuration it is written into (N-6).
+func checkCertVersion(v string) error {
+	if v == "" {
+		return nil
+	}
+	if len(v) < 8 || len(v) > 64 {
+		return fmt.Errorf("certificate version: %d characters, want 8 to 64", len(v))
+	}
+	for _, c := range v {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return fmt.Errorf("certificate version %q: not lower-case hexadecimal", v)
+		}
+	}
+	return nil
 }

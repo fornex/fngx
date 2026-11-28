@@ -67,6 +67,7 @@ func TestInjection(t *testing.T) {
 		"docroot": func(_ *Server, d *Domain, v string) { d.DocRoot = v },
 		"cert":    func(_ *Server, d *Domain, v string) { d.TLS = &TLS{Cert: v, Key: "/k"} },
 		"key":     func(_ *Server, d *Domain, v string) { d.TLS = &TLS{Cert: "/c", Key: v} },
+		"certver": func(_ *Server, d *Domain, v string) { d.TLS = &TLS{Cert: "/c", Key: "/k", Version: "abcdef01" + v} },
 		"socket": func(_ *Server, d *Domain, v string) {
 			d.Settings.Mode.Value = model.ModeNginx
 			d.PHPSocket = v
@@ -103,6 +104,38 @@ func TestInjection(t *testing.T) {
 	d.Admin.HTTPInclude = "deny all;\x00"
 	if _, err := r.Domain(&s, &d); err == nil {
 		t.Error("admin text with NUL accepted")
+	}
+}
+
+// A-2: the certificate version is written next to the certificate, so a
+// new certificate in the same file changes the configuration and the
+// engine reloads nginx.
+func TestCertVersion(t *testing.T) {
+	r := newRenderer(t)
+	e := goldenEnv()
+	text := func(v string) string {
+		t.Helper()
+		s, d := e.baseServer(), e.domain("example.com", model.ModeProxy)
+		d.TLS = &TLS{Cert: "/c", Key: "/k", Version: v}
+		u, err := r.Domain(&s, &d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(goldenText(u.Files))
+	}
+	a, b := text("0123456789abcdef"), text("fedcba9876543210")
+	if !strings.Contains(a, "    # certificate 0123456789abcdef\n    ssl_certificate /c;") || a == b {
+		t.Errorf("version not written:\n%s", a)
+	}
+	if strings.Contains(text(""), "# certificate") {
+		t.Error("comment without a version")
+	}
+	for _, bad := range []string{"abc", "ABCDEF0123", strings.Repeat("a", 65)} {
+		s, d := e.baseServer(), e.domain("example.com", model.ModeProxy)
+		d.TLS = &TLS{Cert: "/c", Key: "/k", Version: bad}
+		if _, err := r.Domain(&s, &d); err == nil {
+			t.Errorf("version %q accepted", bad)
+		}
 	}
 }
 

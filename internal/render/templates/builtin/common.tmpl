@@ -24,6 +24,9 @@ Directive references:
 
 {{- define "tls"}}
 {{- if .TLS}}
+{{- with .CertVersion}}
+    # certificate {{.}}
+{{- end}}
     ssl_certificate {{.Cert}};
     ssl_certificate_key {{.Key}};
 {{- if .HTTP2}}

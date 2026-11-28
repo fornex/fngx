@@ -40,8 +40,11 @@ type State struct {
 	DisabledUnits []string `json:"disabled_units,omitempty"`
 	// Dirs are the settings and configuration directories install used,
 	// the only ones besides the fixed paths that uninstall removes.
-	Dirs    []string  `json:"dirs,omitempty"`
-	Changed time.Time `json:"changed"`
+	Dirs []string `json:"dirs,omitempty"`
+	// Templates is the custom templates directory (T-3) the hook units
+	// pass to drain and reconcile.
+	Templates string    `json:"templates,omitempty"`
+	Changed   time.Time `json:"changed"`
 }
 
 func loadState(sys System, p Paths) (State, bool, error) {
@@ -137,4 +140,10 @@ func (t *txn) rollback(ctx context.Context) error {
 		return fmt.Errorf("rollback incomplete: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+// ReadState reads the installer state; ok is false when the plugin was
+// never installed (no state file).
+func ReadState(sys System, p Paths) (st State, ok bool, err error) {
+	return loadState(sys, p)
 }

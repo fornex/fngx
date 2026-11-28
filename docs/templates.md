@@ -281,6 +281,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].HTTP2` | bool | HTTP/2 is on (HTTPS only). |
 | `.Servers[].Cert` | Arg or nil | Certificate file (HTTPS only). |
 | `.Servers[].Key` | Arg or nil | Private key file (HTTPS only). |
+| `.Servers[].CertVersion` | string | Hash of the certificate file, empty when unknown (HTTPS only). The `tls` helper writes it as a comment, so a renewed certificate changes the configuration and nginx reloads. A custom template that does not call `tls` should write it too. |
 | `.Servers[].Backend` | Arg or nil | Apache URL for `proxy_pass` (proxy and hybrid). |
 | `.Servers[].BackendTLS` | bool | The backend URL is `https://`; needs `proxy_ssl_server_name on` and `proxy_ssl_name $host`. |
 | `.Servers[].AdminRewrite` | Arg or nil | Include path of the admin rewrite file for this scheme. |
