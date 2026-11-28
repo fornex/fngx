@@ -6,10 +6,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/fornex/fngx/internal/hooks"
+	"github.com/fornex/fngx/internal/model"
 )
 
 func assertHooksRegistered(t *testing.T, s *fakeServer) {
@@ -36,7 +38,7 @@ func TestInstallRegistersHooks(t *testing.T) {
 	s := r.srv
 	p := DefaultPaths()
 	assertHooksRegistered(t, s)
-	if got, want := s.read(p.HookScript), "exec /usr/local/sbin/fngx hook event \"$@\"\n"; !strings.HasSuffix(got, want) || !strings.HasPrefix(got, "#!/bin/sh\n") {
+	if got, want := s.read(p.HookScript), "exec /usr/local/sbin/fngx hook event -queue /var/lib/fngx/queue -queue-tmp /var/lib/fngx/queue.tmp -log /var/log/fngx/apply.log -state /var/lib/fngx \"$@\"\n"; !strings.HasSuffix(got, want) || !strings.HasPrefix(got, "#!/bin/sh\n") {
 		t.Errorf("hook script = %q", got)
 	}
 	fi, err := os.Stat(filepath.Join(s.Root, p.HookScript))
@@ -55,7 +57,7 @@ func TestInstallRegistersHooks(t *testing.T) {
 	if got := s.read(path.Join(p.SystemdDir, QueuePathName)); !strings.Contains(got, "DirectoryNotEmpty=/var/lib/fngx/queue\n") {
 		t.Errorf("path unit:\n%s", got)
 	}
-	if got := s.read(path.Join(p.SystemdDir, ReconcileTimerName)); !strings.Contains(got, "OnUnitInactiveSec=15min\n") {
+	if got := s.read(path.Join(p.SystemdDir, ReconcileTimerName)); !strings.Contains(got, "OnActiveSec=15min\nOnUnitInactiveSec=15min\n") {
 		t.Errorf("timer:\n%s", got)
 	}
 	if got := s.read(path.Join(p.SystemdDir, ReconcileServiceName)); !strings.Contains(got, " hook reconcile -settings ") || strings.Contains(got, "-queue") {
@@ -179,4 +181,97 @@ func TestDisableKeepsHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertHooksRegistered(t, r.srv)
+}
+
+// T-3: the templates directory given to install reaches the hook units,
+// and is kept when a later install does not give it.
+func TestHookUnitsTemplates(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Templates = "/etc/fngx-templates"
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p := DefaultPaths()
+	for _, name := range []string{QueueServiceName, ReconcileServiceName} {
+		if got := r.srv.read(path.Join(p.SystemdDir, name)); !strings.Contains(got, " -templates /etc/fngx-templates\n") {
+			t.Errorf("%s:\n%s", name, got)
+		}
+	}
+	r.cfg.Templates = ""
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.srv.read(path.Join(p.SystemdDir, QueueServiceName)); !strings.Contains(got, "-templates /etc/fngx-templates") {
+		t.Errorf("templates lost on reinstall:\n%s", got)
+	}
+}
+
+// Paths go into units and the script unquoted.
+func TestNewRejectsUnitPaths(t *testing.T) {
+	for _, bad := range []string{"/srv/fngx templates", "/srv/%h", "/srv/$x", "/srv/a\"b"} {
+		r := newRig(t)
+		r.cfg.Templates = bad
+		if _, err := New(r.cfg); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// A failure while starting the second unit stops the first one again.
+func TestHookStartFailureStopsStarted(t *testing.T) {
+	r := newRig(t)
+	r.srv.fail["systemctl show --property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart -- "+ReconcileTimerName] = -1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded")
+	}
+	if u := r.srv.units[QueuePathName]; u != nil && (u.active || u.enabled) {
+		t.Errorf("path unit left running: %+v", u)
+	}
+}
+
+// When unregistering fails, uninstall keeps the script: cPanel would run
+// a missing script on every event.
+func TestUninstallKeepsScriptWhenUnregisterFails(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.fail["manage_hooks del"] = -1
+	if _, err := r.installer(t).Uninstall(ctx); err == nil {
+		t.Fatal("uninstall succeeded")
+	}
+	if !r.srv.has(DefaultPaths().HookScript) {
+		t.Error("script removed while hooks are registered")
+	}
+	delete(r.srv.fail, "manage_hooks del")
+	if _, err := r.installer(t).Uninstall(ctx); err != nil {
+		t.Fatalf("second uninstall: %v", err)
+	}
+	if r.srv.has(DefaultPaths().HookScript) || len(r.srv.hooks) != 0 {
+		t.Error("not cleaned up by the second uninstall")
+	}
+}
+
+// Until PHP-FPM support exists, install warns when new domains would get
+// nginx mode, and says nothing once the default is proxy.
+func TestInstallWarnsNewDomainMode(t *testing.T) {
+	r := newRig(t)
+	f, err := r.installer(t).Install(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(f, func(x Finding) bool { return x.Code == "new-domain-mode" && x.Level == LevelWarning }) {
+		t.Errorf("no warning: %+v", f)
+	}
+	proxy := model.ModeProxy
+	if err := r.store.SaveServer(model.Server{Defaults: model.Settings{Mode: &proxy}}); err != nil {
+		t.Fatal(err)
+	}
+	f, err = r.installer(t).Install(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(f, func(x Finding) bool { return x.Code == "new-domain-mode" }) {
+		t.Errorf("warning with proxy default: %+v", f)
+	}
 }

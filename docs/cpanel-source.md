@@ -162,4 +162,6 @@ in that search, the domain fails instead of being removed.
 ## Speed
 
 `BenchmarkFullReadN1` reads 2 500 accounts with 10 000 domains, as
-`rebuild all` does: about 1.3 s on a laptop, with one `whmapi1` call.
+`rebuild all` does: about 1.3 s on a laptop, with one `whmapi1` call. Hashing the certificate files adds about 0.3 s: on 28 November 2026 the
+same laptop, busy with other work, took 2.1 s without the hash and 2.4 s
+with it.

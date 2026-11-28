@@ -137,6 +137,7 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 		CleanCpnginx:   f.cleanCpnginx,
 		NoEnable:       f.noEnable,
 		SkipNginxCheck: f.check && f.skipNginx,
+		Templates:      f.templates,
 	}
 	if !f.check {
 		_, closer, err := apply.OpenLog(f.p.log)

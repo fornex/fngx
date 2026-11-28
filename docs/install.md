@@ -114,7 +114,8 @@ In this order; each step is skipped when it is already done:
 5. `/var/lib/fngx/install.json`: what the installer must remember, such as
    Apache's original ports.
 6. The cPanel hooks that keep the configuration in line with cPanel (A-2,
-   [hooks.md](hooks.md)): the script
+   [hooks.md](hooks.md)), with the custom templates directory of
+   `-templates` (kept for later installs): the script
    `/usr/local/cpanel/3rdparty/bin/fngx-hook`, the units
    `fngx-queue.path`, `fngx-queue.service`, `fngx-reconcile.timer` and
    `fngx-reconcile.service` (the path unit and the timer are enabled and
@@ -226,11 +227,13 @@ its master process is missing and notifies the administrator.
 
 1. disables the plugin as above: the sites are served by Apache on 80 and
    443;
-2. saves `/etc/fngx` (settings and generated configuration) and
+2. removes the cPanel hook registrations, the hook units and script
+   ([hooks.md](hooks.md)), so nothing changes the files while they are
+   saved;
+3. saves `/etc/fngx` (settings and generated configuration) and
    `/var/lib/fngx` (installer state and moved Cpnginx leftovers) in
    `/root/fngx-backup-TIME.tar.gz`, readable by root only;
-3. removes the cPanel hook registrations, the hook units and script
-   ([hooks.md](hooks.md)), the chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
+4. removes the chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
    `/run/fngx`, `/var/cache/fngx`, `/opt/fngx`, `/etc/fngx` and
    `/var/lib/fngx`.
 
@@ -242,7 +245,7 @@ moved by `-clean-cpnginx` are not put back (they are in the archive) and
 If step 1 fails, nothing is removed. `uninstall` also refuses while Apache
 is not on its original ports (or, when the installer state is lost, not on
 80 and 443): removing nginx would then leave the sites on no port. If a
-removal in step 3 fails, run `uninstall` again: each removal is repeatable.
+removal in step 2 or 4 fails, run `uninstall` again: each removal is repeatable.
 While it runs, `rebuild` waits (it takes the same lock).
 
 Settings or configuration moved with `-settings` or `-root` at

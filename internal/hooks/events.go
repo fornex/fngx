@@ -55,6 +55,9 @@ type Event struct {
 	// (observed): the first event can make the subdomain a domain of its
 	// own, which the second ends.
 	Domains []string
+	// SubDomain, when set, names the paths of a subdomain label and its
+	// parent domain; the subdomain is rebuilt by name, like Domains.
+	SubDomain *[2]string
 }
 
 // Events are the hooks the plugin registers. The Whostmgr events also
@@ -74,13 +77,17 @@ var Events = []Event{
 	{Category: "Whostmgr", Name: "Accounts::unsuspendacct", Kind: KindUser, Fields: []string{"args.user"}},
 	{Category: "Whostmgr", Name: "Accounts::SiteIP::set", Kind: KindUser, Fields: []string{"user"}},
 	{Category: "Whostmgr", Name: "Domain::addsubdomain", Kind: KindUser, Fields: []string{"user"}},
-	{Category: "Whostmgr", Name: "Domain::delsubdomain", Kind: KindFull},
+	// The subdomain is rebuilt by name, which removes it; an addon domain
+	// on it is removed by Api2::AddonDomain::deladdondomain or, when the
+	// admin removed it, by the reconcile.
+	{Category: "Whostmgr", Name: "Domain::delsubdomain", Kind: KindUser, Fields: []string{"user"}, SubDomain: &[2]string{"subdomain", "rootdomain"}},
 	{Category: "Whostmgr", Name: "Domain::park", Kind: KindUser, Fields: []string{"user"}, Domains: []string{"target_domain"}},
 	{Category: "Whostmgr", Name: "ParkAdmin::park", Kind: KindUser, Fields: []string{"user"}, Domains: []string{"target_domain"}},
 	{Category: "Whostmgr", Name: "ParkAdmin::unpark", Kind: KindUser, Fields: []string{"user"}},
 	{Category: "Whostmgr", Name: "SSL::installssl", Kind: KindName, Fields: []string{"domain"}},
 	{Category: "Whostmgr", Name: "SSL::delssl", Kind: KindUser, Fields: []string{"domainowner"}},
 	{Category: "Whostmgr", Name: "AutoSSL::installssl", Kind: KindUser, Fields: []string{"username"}},
+	{Category: "Cpanel", Name: "Api2::AddonDomain::deladdondomain", Escalate: true, Kind: KindUser, Fields: []string{"user"}, Domains: []string{"args.domain"}},
 	{Category: "Cpanel", Name: "Api2::Park::unpark", Escalate: true, Kind: KindUser, Fields: []string{"user"}},
 	{Category: "Cpanel", Name: "Api2::SubDomain::changedocroot", Escalate: true, Kind: KindUser, Fields: []string{"user"}},
 	{Category: "Cpanel", Name: "UAPI::SSL::install_ssl", Escalate: true, Kind: KindUser, Fields: []string{"user"}},

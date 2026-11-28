@@ -111,7 +111,15 @@ func (q *Queue) Take() ([]Item, error) {
 	var items []Item
 	for _, de := range ents {
 		it := Item{Name: de.Name()}
-		e, err := q.read(de)
+		if it.Name == fullName {
+			// Events added while this batch runs fold into a new
+			// full.json; Remove must not delete that one.
+			unique := fmt.Sprintf("%020d-%s-full.json", 0, randHex())
+			if err := os.Rename(filepath.Join(q.Dir, fullName), filepath.Join(q.Dir, unique)); err == nil {
+				it.Name = unique
+			}
+		}
+		e, err := q.read(it.Name, de)
 		if err != nil {
 			e = Entry{Full: true, Reason: fmt.Sprintf("queue file %s: %v", de.Name(), err)}
 		}
@@ -122,11 +130,11 @@ func (q *Queue) Take() ([]Item, error) {
 	return items, nil
 }
 
-func (q *Queue) read(de fs.DirEntry) (Entry, error) {
+func (q *Queue) read(name string, de fs.DirEntry) (Entry, error) {
 	if !de.Type().IsRegular() {
 		return Entry{}, errors.New("not a regular file")
 	}
-	f, err := os.Open(filepath.Join(q.Dir, de.Name()))
+	f, err := os.Open(filepath.Join(q.Dir, name)) //nolint:gosec // name listed from the queue directory
 	if err != nil {
 		return Entry{}, err
 	}

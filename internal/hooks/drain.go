@@ -139,7 +139,7 @@ func (d *Drainer) Drain(ctx context.Context) (rounds int, err error) {
 	for rounds < maxRounds {
 		items, err := d.Queue.Take()
 		if err != nil {
-			return rounds, errors.Join(append(errs, fmt.Errorf("read the queue: %w", err))...)
+			return rounds, errors.Join(append(errs, &QueueError{fmt.Errorf("read the queue: %w", err)})...)
 		}
 		if len(items) == 0 {
 			break
@@ -157,11 +157,21 @@ func (d *Drainer) Drain(ctx context.Context) (rounds int, err error) {
 			errs = append(errs, rerr)
 		}
 		if err := d.Queue.Remove(items); err != nil {
-			return rounds, errors.Join(append(errs, fmt.Errorf("empty the queue: %w", err))...)
+			return rounds, errors.Join(append(errs, &QueueError{fmt.Errorf("empty the queue: %w", err)})...)
 		}
+	}
+	if rounds == maxRounds {
+		errs = append(errs, &QueueError{fmt.Errorf("the queue did not empty after %d batches", maxRounds)})
 	}
 	return rounds, errors.Join(errs...)
 }
+
+// QueueError is an error of the queue itself, after which entries are
+// left in it.
+type QueueError struct{ Err error }
+
+func (e *QueueError) Error() string { return e.Err.Error() }
+func (e *QueueError) Unwrap() error { return e.Err }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)

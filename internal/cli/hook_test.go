@@ -65,7 +65,7 @@ func (e *cliEnv) hook(t *testing.T, stdin, sub string) (int, string, string) {
 	switch sub {
 	case "event":
 		args = []string{"hook", "event", "-queue", filepath.Join(e.dir, "queue"), "-queue-tmp", filepath.Join(e.dir, "queue.tmp"),
-			"-log", filepath.Join(e.dir, "log", "journal.log")}
+			"-log", filepath.Join(e.dir, "log", "journal.log"), "-state", filepath.Join(e.dir, "state")}
 	default:
 		args = append([]string{"hook", sub}, e.args...)
 		if sub == "reconcile" {
@@ -117,6 +117,15 @@ const parkEvent = `{"context":{"category":"Whostmgr","event":"Domain::park","sta
 func TestHookEvent(t *testing.T) {
 	asRoot(t)
 	e := hookEnv(t, "", "false")
+	// Not installed (no state file): the event is ignored and nothing is
+	// created.
+	if code, out, _ := e.hook(t, parkEvent, "event"); code != ExitOK || !strings.Contains(out, "not installed") {
+		t.Fatalf("without state: %d %q", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "queue")); err == nil {
+		t.Fatal("queue created although not installed")
+	}
+	e.writeState(t, true)
 	code, out, errOut := e.hook(t, parkEvent, "event")
 	if code != ExitOK || out != "1 queued for fngx\n" || errOut != "" {
 		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
@@ -150,6 +159,7 @@ func TestHookEventNotRoot(t *testing.T) {
 	geteuid = func() int { return 1000 }
 	defer func() { geteuid = old }()
 	e := hookEnv(t, "", "false")
+	e.writeState(t, true)
 	code, out, _ := e.hook(t, parkEvent, "event")
 	if code != ExitOK || !strings.HasPrefix(out, "0 ") {
 		t.Errorf("code %d, out %q", code, out)
@@ -217,5 +227,44 @@ func TestHookReconcile(t *testing.T) {
 	e2 := hookEnv(t, "", "false")
 	if code, out, _ := e2.hook(t, "", "reconcile"); code != ExitOK || !strings.Contains(out, "not installed") {
 		t.Errorf("without state: %d %q", code, out)
+	}
+}
+
+// A drain that cannot read the installer state keeps the queue, waits and
+// fails, so the path unit does not restart it in a busy loop.
+func TestHookDrainStuck(t *testing.T) {
+	asRoot(t)
+	old := drainRetryDelay
+	drainRetryDelay = 0
+	defer func() { drainRetryDelay = old }()
+	e := hookEnv(t, "", "false")
+	e.writeState(t, true)
+	e.hook(t, parkEvent, "event")
+	if err := os.WriteFile(filepath.Join(e.dir, "state", "install.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := e.hook(t, "", "drain")
+	if code != ExitError || !strings.Contains(errOut, "retrying in") {
+		t.Fatalf("drain: %d %q", code, errOut)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(e.dir, "queue")); len(ents) != 1 {
+		t.Errorf("queue: %v", ents)
+	}
+}
+
+// One broken domain does not fail the drain service.
+func TestHookDrainDomainFailureIsNotServiceFailure(t *testing.T) {
+	asRoot(t)
+	e := hookEnv(t, `, {"name": "c.test", "docroot": "/home/alice/c"}`, "false")
+	e.writeState(t, true)
+	st, _ := store.Open(filepath.Join(e.dir, "settings"))
+	nginx := model.ModeNginx // no PHP-FPM socket in the fixture: fails at render
+	if err := st.SaveDomain("c.test", model.Settings{Mode: &nginx}); err != nil {
+		t.Fatal(err)
+	}
+	e.hook(t, parkEvent, "event")
+	code, out, errOut := e.hook(t, "", "drain")
+	if code != ExitOK || !strings.Contains(out, "FAILED      c.test") {
+		t.Fatalf("drain: %d\n%s\n%s", code, out, errOut)
 	}
 }

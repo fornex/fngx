@@ -35,8 +35,11 @@ type State struct {
 	DisabledUnits []string `json:"disabled_units,omitempty"`
 	// Dirs are the settings and configuration directories install used,
 	// the only ones besides the fixed paths that uninstall removes.
-	Dirs    []string  `json:"dirs,omitempty"`
-	Changed time.Time `json:"changed"`
+	Dirs []string `json:"dirs,omitempty"`
+	// Templates is the custom templates directory (T-3) the hook units
+	// pass to drain and reconcile.
+	Templates string    `json:"templates,omitempty"`
+	Changed   time.Time `json:"changed"`
 }
 
 func loadState(sys System, p Paths) (State, bool, error) {

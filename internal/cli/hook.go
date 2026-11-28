@@ -75,11 +75,23 @@ func (q *queueFlags) queue() (*hooks.Queue, error) {
 	return &hooks.Queue{Dir: q.dir, Tmp: q.tmp}, nil
 }
 
-// geteuid and hookStdin are replaced by tests.
+// geteuid, hookStdin and drainRetryDelay are replaced by tests.
 var (
-	geteuid             = os.Geteuid
-	hookStdin io.Reader = os.Stdin
+	geteuid                   = os.Geteuid
+	hookStdin       io.Reader = os.Stdin
+	drainRetryDelay           = 20 * time.Second
 )
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // runHookEvent is the cPanel hook script. cPanel reads one line from
 // stdout: "1 message" on success, "0 message" on failure
@@ -97,6 +109,7 @@ func runHookEvent(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	fs := newCmdFlags("hook event", stderr, hookUsage)
 	q.register(fs)
 	logPath := fs.String("log", apply.DefaultLogFile, "operation journal")
+	stateDir := fs.String("state", install.DefaultPaths().State, "installer state directory; events are ignored while the plugin is not installed")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -115,6 +128,13 @@ func runHookEvent(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	}
 	if geteuid() != 0 {
 		return reply(false, product.Name+" hook must run as root; register Cpanel events with --escalateprivs")
+	}
+	ip := install.DefaultPaths()
+	ip.State = *stateDir
+	if _, found, err := install.ReadState(install.Host{}, ip); err == nil && !found {
+		// Uninstalled, with an event already running: recreating the
+		// queue and the journal would leave them behind.
+		return reply(true, product.Name+" is not installed; event ignored")
 	}
 	queue, err := q.queue()
 	if err != nil {
@@ -204,26 +224,34 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// An error that leaves the queue as it is makes the path unit start
+	// the drain again at once; waiting first keeps that to a few starts a
+	// minute instead of a busy loop. The timer reconciles meanwhile.
+	failStuck := func(err error) int {
+		fmt.Fprintf(stderr, "%s hook drain: %v; retrying in %s\n", product.Name, err, drainRetryDelay)
+		_ = sleepCtx(ctx, drainRetryDelay)
+		return ExitError
+	}
+	ok, err := f.installed()
+	if err != nil {
+		return failStuck(fmt.Errorf("installer state: %w", err))
+	}
 	logger, closer, err := journal(f.p.log)
 	if err != nil {
-		return fail(ExitError, fmt.Errorf("journal: %w", err))
+		return failStuck(fmt.Errorf("journal: %w", err))
 	}
 	defer func() { _ = closer.Close() }()
 	logger = logger.With("component", "hooks")
 
 	if err := os.MkdirAll(queue.Tmp, 0o700); err != nil {
-		return fail(ExitError, err)
+		return failStuck(err)
 	}
 	unlock, err := apply.Lock(ctx, filepath.Join(queue.Tmp, ".lock"))
 	if err != nil {
-		return fail(ExitError, fmt.Errorf("queue lock: %w", err))
+		return failStuck(fmt.Errorf("queue lock: %w", err))
 	}
 	defer func() { _ = unlock() }()
 
-	ok, err := f.installed()
-	if err != nil {
-		return fail(ExitError, fmt.Errorf("installer state: %w", err))
-	}
 	if !ok {
 		// Events queued before installation finished, or left behind by
 		// an uninstall, must not register domains.
@@ -234,7 +262,7 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 		logger.Warn("hook events dropped: the plugin is not installed", "entries", len(items))
 		fmt.Fprintf(stdout, "%s is not installed: %d queued events dropped\n", product.Name, len(items))
 		if err != nil {
-			return fail(ExitError, err)
+			return failStuck(err)
 		}
 		return ExitOK
 	}
@@ -246,14 +274,18 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 				return hooks.Resolve(ctx, src, b)
 			})
 			f.print(stdout, rep)
-			if err == nil && rep != nil && !rep.OK() {
-				err = fmt.Errorf("operation %s: not everything was applied", rep.ID)
-			}
+			// Domains that failed are in the report and the journal; they
+			// do not fail the service, or one broken domain would mark it
+			// failed after every cPanel action.
 			return err
 		},
 	}
 	rounds, err := d.Drain(ctx)
 	if err != nil {
+		var qerr *hooks.QueueError
+		if errors.As(err, &qerr) {
+			return failStuck(err)
+		}
 		return fail(ExitError, err)
 	}
 	if rounds == 0 {

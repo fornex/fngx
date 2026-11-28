@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/fornex/fngx/internal/product"
 )
@@ -25,13 +26,18 @@ var (
 	DefaultManageHooks = "/usr/local/cpanel/bin/manage_hooks"
 )
 
-// ScriptText is the hook script for the program at prog. manage_hooks
-// runs the script with --describe when a hook is added (observed); the
-// program answers that itself (see the cli package).
-func ScriptText(prog string) string {
+// ScriptText is the hook script for the program at prog, which it runs
+// as "prog hook event ARGS". manage_hooks runs the script with --describe
+// when a hook is added (observed); the program answers that itself (see
+// the cli package). args must not need quoting.
+func ScriptText(prog string, args []string) string {
+	a := ""
+	if len(args) > 0 {
+		a = " " + strings.Join(args, " ")
+	}
 	return "#!/bin/sh\n" +
 		"# Installed by " + product.Name + ": runs on cPanel hook events (A-2).\n" +
-		"exec " + prog + " hook event \"$@\"\n"
+		"exec " + prog + " hook event" + a + " \"$@\"\n"
 }
 
 // Runner runs a command without a shell and returns its standard output.

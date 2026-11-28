@@ -4,17 +4,20 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"strings"
 
 	"github.com/fornex/fngx/internal/hooks"
+	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/product"
 )
 
 // ReconcileInterval is how long the reconcile timer waits after one
 // reconcile ends before the next starts. Proposal of the developer: a
-// full reconcile reads every account (about 1.3 s for 10 000 domains,
+// full reconcile reads every account (seconds for 10 000 domains,
 // docs/cpanel-source.md) and reloads nginx only when something changed.
 const ReconcileInterval = "15min"
 
@@ -26,7 +29,7 @@ type hookUnit struct {
 
 // hookFlags are the options that make the units use the paths of this
 // installation.
-func hookFlags(p Paths, queue bool) string {
+func hookFlags(p Paths, queue bool, templates string) string {
 	f := []string{
 		"-settings " + p.Settings, "-root " + p.Config, "-nginx " + p.Nginx,
 		"-pid " + p.PIDFile, "-log " + p.Journal, "-state " + p.State,
@@ -34,7 +37,28 @@ func hookFlags(p Paths, queue bool) string {
 	if queue {
 		f = append(f, "-queue "+p.QueueDir, "-queue-tmp "+p.QueueTmp)
 	}
+	if templates != "" {
+		f = append(f, "-templates "+templates)
+	}
 	return strings.Join(f, " ")
+}
+
+// hookEventArgs are the options of "fngx hook event" in the hook script.
+func hookEventArgs(p Paths) []string {
+	return []string{"-queue", p.QueueDir, "-queue-tmp", p.QueueTmp, "-log", p.Journal, "-state", p.State}
+}
+
+// checkUnitPath refuses a path that systemd or the shell would read as
+// something else: the units and the hook script hold paths unquoted, and
+// systemd expands "%" specifiers and "$" variables in ExecStart.
+func checkUnitPath(p string) error {
+	for _, c := range p {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("/._+-", c)
+		if !ok {
+			return fmt.Errorf("path %q: only letters, digits and / . _ + - are allowed", p)
+		}
+	}
+	return nil
 }
 
 // hookUnits are the systemd units of A-2:
@@ -44,9 +68,15 @@ func hookFlags(p Paths, queue bool) string {
 //     the queue and exits, and systemd starts it again if entries arrived
 //     meanwhile;
 //   - the timer runs a full reconcile periodically, for changes no hook
-//     reports (OnUnitInactiveSec=, systemd.timer(5), so runs never
-//     overlap).
-func hookUnits(p Paths) []hookUnit {
+//     reports. OnActiveSec= makes the first run come one interval after
+//     the timer starts (at boot, or when install starts it), not while
+//     install is still enabling; OnUnitInactiveSec= counts from the end
+//     of the last run, so runs never overlap (systemd.timer(5)).
+//
+// StartLimitIntervalSec=0 keeps systemd from giving up on the drain when
+// the path unit starts it often; the drain itself waits before it exits
+// on an error that leaves the queue full (see the cli package).
+func hookUnits(p Paths, templates string) []hookUnit {
 	n, doc := product.Name, "https://github.com/fornex/"+product.Name+"/blob/main/docs/hooks.md"
 	head := fmt.Sprintf("# Managed by %[1]s. Removed by \"%[1]s uninstall\"; do not edit.\n", n)
 	return []hookUnit{
@@ -66,11 +96,12 @@ WantedBy=multi-user.target
 		{QueueServiceName, head + fmt.Sprintf(`[Unit]
 Description=%[1]s: apply queued cPanel hook events
 Documentation=%[2]s
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStart=%[3]s hook drain %[4]s
-`, product.FullName, doc, p.Program, hookFlags(p, true))},
+`, product.FullName, doc, p.Program, hookFlags(p, true, templates))},
 		{ReconcileServiceName, head + fmt.Sprintf(`[Unit]
 Description=%[1]s: bring the nginx configuration in line with cPanel
 Documentation=%[2]s
@@ -78,13 +109,13 @@ Documentation=%[2]s
 [Service]
 Type=oneshot
 ExecStart=%[3]s hook reconcile %[4]s
-`, product.FullName, doc, p.Program, hookFlags(p, false))},
+`, product.FullName, doc, p.Program, hookFlags(p, false, templates))},
 		{ReconcileTimerName, head + fmt.Sprintf(`[Unit]
 Description=%[1]s: periodic reconcile with cPanel
 Documentation=%[2]s
 
 [Timer]
-OnBootSec=10min
+OnActiveSec=%[3]s
 OnUnitInactiveSec=%[3]s
 RandomizedDelaySec=60
 
@@ -97,9 +128,9 @@ WantedBy=timers.target
 // hookSteps installs the hook script, the units and the cPanel hook
 // registrations (A-2). Every step checks first, so running install again
 // changes only what differs.
-func (in *Installer) hookSteps(ctx context.Context, t *txn) error {
+func (in *Installer) hookSteps(ctx context.Context, t *txn, templates string) error {
 	if err := t.step(ctx, "write "+in.p.HookScript, func(ctx context.Context) (undoFunc, error) {
-		return in.writeFilePerm(ctx, in.p.HookScript, []byte(hooks.ScriptText(in.p.Program)), 0o755, nil)
+		return in.writeFilePerm(ctx, in.p.HookScript, []byte(hooks.ScriptText(in.p.Program, hookEventArgs(in.p))), 0o755, nil)
 	}); err != nil {
 		return err
 	}
@@ -113,7 +144,7 @@ func (in *Installer) hookSteps(ctx context.Context, t *txn) error {
 			}
 			return in.daemonReload(ctx)
 		}
-		for _, u := range hookUnits(in.p) {
+		for _, u := range hookUnits(in.p, templates) {
 			un, err := in.writeFile(ctx, path.Join(in.p.SystemdDir, u.name), []byte(u.text), nil)
 			if err != nil {
 				return undo, err
@@ -134,7 +165,7 @@ func (in *Installer) hookSteps(ctx context.Context, t *txn) error {
 		for _, name := range []string{QueuePathName, ReconcileTimerName} {
 			u, err := showUnit(ctx, in.sys, name)
 			if err != nil {
-				return nil, err
+				return in.stopUnits(started), err
 			}
 			if u.Active == "active" && u.UnitFile == "enabled" {
 				continue
@@ -183,11 +214,15 @@ func (in *Installer) stopUnits(names []string) undoFunc {
 // first, so no new event is queued, then the units and the script. The
 // queue itself is in the state directory, which uninstall removes.
 func (in *Installer) removeHooks(remove func(string, func(context.Context) (bool, error))) {
+	unregistered := true
 	remove("unregister the cPanel hooks", func(ctx context.Context) (bool, error) {
 		if !exists(in.sys, in.p.ManageHooks) {
 			return false, nil
 		}
 		removed, err := hooks.Unregister(ctx, in.sys.Run, in.p.ManageHooks, in.p.HookScript)
+		if err != nil {
+			unregistered = false
+		}
 		return len(removed) > 0, err
 	})
 	remove("remove the units of the hook queue and the reconcile", func(ctx context.Context) (bool, error) {
@@ -200,7 +235,7 @@ func (in *Installer) removeHooks(remove func(string, func(context.Context) (bool
 				changed = true
 			}
 		}
-		for _, u := range hookUnits(in.p) {
+		for _, u := range hookUnits(in.p, "") {
 			p := path.Join(in.p.SystemdDir, u.name)
 			if exists(in.sys, p) {
 				if err := in.sys.Remove(p); err != nil {
@@ -218,6 +253,32 @@ func (in *Installer) removeHooks(remove func(string, func(context.Context) (bool
 		if !exists(in.sys, in.p.HookScript) {
 			return false, nil
 		}
+		if !unregistered {
+			// cPanel would run a missing script on every event; keep it
+			// until the registrations are gone (uninstall again).
+			return false, fmt.Errorf("kept %s: the cPanel hooks are still registered", in.p.HookScript)
+		}
 		return true, in.sys.Remove(in.p.HookScript)
 	})
+}
+
+// newDomainMode warns when new domains would get nginx mode (M-4): the
+// PHP-FPM part of the plugin does not exist yet, so such a domain cannot
+// be rendered and nginx does not serve it (docs/hooks.md).
+func (in *Installer) newDomainMode() Findings {
+	if in.cfg.Store == nil {
+		return nil
+	}
+	srv, err := in.cfg.Store.LoadServer()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil // the rebuild reports a broken server file
+	}
+	if model.Resolve(srv, model.Settings{}, model.Settings{}).Mode.Value != model.ModeNginx {
+		return nil
+	}
+	return Findings{{
+		Level: LevelWarning, Code: "new-domain-mode",
+		Msg: "domains created from now on get nginx mode (M-4), which needs PHP-FPM; this version has no PHP-FPM support, so nginx will not serve them",
+		Fix: `until PHP-FPM support exists, set {"version": 1, "defaults": {"mode": "proxy"}} in ` + path.Join(in.p.Settings, "server.json"),
+	}}
 }

@@ -82,6 +82,15 @@ func Parse(r io.Reader, now time.Time) (Entry, error) {
 		e.Full = true
 		return e, nil
 	}
+	if sd := ev.SubDomain; sd != nil {
+		label, ok1 := field(in.Data, sd[0])
+		root, ok2 := field(in.Data, sd[1])
+		if ok1 && ok2 {
+			if d, err := model.ParseDomain(label + "." + root); err == nil {
+				e.Domains = append(e.Domains, d)
+			}
+		}
+	}
 	for _, f := range ev.Domains {
 		if s, ok := field(in.Data, f); ok {
 			if d, err := model.ParseDomain(s); err == nil {

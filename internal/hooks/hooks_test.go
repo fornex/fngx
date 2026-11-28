@@ -40,7 +40,8 @@ func TestParseObserved(t *testing.T) {
 		{file: "whostmgr-suspend.json", users: []model.User{"user2"}},
 		{file: "whostmgr-unsuspend.json", users: []model.User{"user2"}},
 		{file: "whostmgr-remove.json", full: true},
-		{file: "whostmgr-delsubdomain.json", full: true},
+		{file: "whostmgr-delsubdomain.json", users: []model.User{"user1"}, domains: []model.Domain{"shop.example.com"}},
+		{file: "cpanel-deladdondomain.json", users: []model.User{"user1"}, domains: []model.Domain{"example.org"}},
 		{file: "whostmgr-installssl.json", names: []model.Domain{"shop.example.com"}},
 		{file: "whostmgr-delssl.json", users: []model.User{"user1"}},
 		{file: "cpanel-unpark.json", users: []model.User{"user1"}},
@@ -208,8 +209,9 @@ func TestQueueFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != MaxEntries+1 || items[len(items)-1].Name != fullName || !items[len(items)-1].Entry.Full {
-		t.Errorf("%d items, last %+v", len(items), items[len(items)-1])
+	full := slices.IndexFunc(items, func(it Item) bool { return it.Entry.Full })
+	if len(items) != MaxEntries+1 || full < 0 || !strings.HasSuffix(items[full].Name, "-full.json") {
+		t.Errorf("%d items, full entry at %d", len(items), full)
 	}
 }
 
@@ -388,5 +390,40 @@ func TestRegistered(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// Events folded into full.json while a batch runs are not deleted with
+// the batch.
+func TestQueueFullDuringBatch(t *testing.T) {
+	q := newQueue(t)
+	if err := os.MkdirAll(q.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range MaxEntries {
+		if err := os.WriteFile(filepath.Join(q.Dir, fmt.Sprintf("%05d.json", i)), []byte(`{"users":["user1"]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func() {
+		if err := q.Add(Entry{Time: now, Event: "Whostmgr::Domain::park", Users: []model.User{"user2"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add()
+	items, err := q.Take()
+	if err != nil {
+		t.Fatal(err)
+	}
+	add() // arrives while the batch runs
+	if err := q.Remove(items); err != nil {
+		t.Fatal(err)
+	}
+	left, err := q.Take()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 1 || !left[0].Entry.Full {
+		t.Errorf("left = %+v; want the late full entry", left)
 	}
 }
