@@ -256,7 +256,9 @@ var ErrInUse = errors.New("version is in use")
 // to PHP requests until they get another version.
 func (m *Manager) Remove(ctx context.Context, v Version, force bool) error {
 	c := m.cfg
-	if !m.IsSetUp(v) {
+	// A version half removed by an earlier failure (php-fpm.conf gone,
+	// directory left) can still be removed.
+	if _, err := os.Stat(c.fs(c.dir(v))); err != nil {
 		return fmt.Errorf("%s is not set up", v)
 	}
 	pools, err := m.pools(v)
@@ -375,22 +377,31 @@ func (m *Manager) pools(v Version) ([]model.Domain, error) {
 	return out, nil
 }
 
-// restartActive restarts every running master, after the unit changed.
+// restartActive restarts every running master, after the unit changed. A
+// version whose configuration fails "php-fpm -t" is not restarted: it
+// would not start again, while the running master keeps serving with the
+// old unit until it restarts for another reason. Every version is tried.
 func (m *Manager) restartActive(ctx context.Context) error {
 	versions, err := m.setUp()
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, v := range versions {
 		if !m.active(ctx, v) {
 			continue
 		}
+		if err := m.test(ctx, v); err != nil {
+			m.log.Warn("master not restarted for the new unit: configuration fails the test", "version", v.String(), "error", err.Error())
+			continue
+		}
 		if _, err := m.cfg.Run.Run(ctx, "systemctl", "restart", Unit(v)); err != nil {
-			return err
+			errs = append(errs, err)
+			continue
 		}
 		m.log.Info("master restarted: unit changed", "version", v.String())
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (m *Manager) active(ctx context.Context, v Version) bool {
@@ -448,6 +459,11 @@ func (m *Manager) test(ctx context.Context, v Version) error {
 // convention, 0644.
 func writeIfChanged(p string, data []byte, perm fs.FileMode) (bool, error) {
 	if cur, err := os.ReadFile(p); err == nil && bytes.Equal(cur, data) { //nolint:gosec // paths built from the configuration and validated names
+		// Same content: still correct the mode of a file written by an
+		// earlier version.
+		if fi, err := os.Stat(p); err == nil && fi.Mode().Perm() != perm {
+			return false, os.Chmod(p, perm)
+		}
 		return false, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {

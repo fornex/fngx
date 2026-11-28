@@ -685,3 +685,58 @@ func TestPrepareWithBrokenPoolOnDisk(t *testing.T) {
 		t.Fatalf("master touched with a failing configuration: %v", r.run.calls)
 	}
 }
+
+// A master whose configuration fails the test is not restarted for a new
+// unit: it would not come back (review of PHP-2).
+func TestSetupDoesNotRestartBrokenMaster(t *testing.T) {
+	r := newRig(t, "ea-php83", "alt-php83")
+	r.run.active["fngx-php-fpm@ea-php83.service"] = true
+	r.run.active["fngx-php-fpm@alt-php83.service"] = true
+	r.write(poolDir+"gone.com.conf", "[gone.com]\nbad_directive = 1\n")
+	r.write("/etc/fngx/php-fpm/alt-php83/pool.d/a.com.conf", "[a.com]\n")
+	r.write("/etc/systemd/system/fngx-php-fpm@.service", "old unit")
+	v, _ := ParseVersion("alt-php83")
+	if err := r.m.Setup(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if r.run.count("systemctl restart fngx-php-fpm@ea-php83.service") != 0 || r.run.count("systemctl restart fngx-php-fpm@alt-php83.service") != 1 {
+		t.Fatalf("calls %v", r.run.calls)
+	}
+}
+
+// A new pool that fails keeps the old version's pool after a version change.
+func TestVersionChangeWithFailingNewPool(t *testing.T) {
+	r := newRig(t, "ea-php83", "alt-php83")
+	r.write(poolDir+"a.com.conf", "old pool")
+	bad := eff(model.ModeNginx, "alt-php83")
+	bad.PHP.AdminINI = []model.INIEntry{"bad_directive=1"}
+	if _, err := r.m.Domain(ctx, "alice", src("a.com"), bad); err != nil {
+		t.Fatal(err)
+	}
+	if errs := r.m.Prepare(ctx, []pipeline.ServiceDomain{svc("a.com", model.ModeNginx, false)}); errs["a.com"] == nil {
+		t.Fatal("bad pool accepted")
+	}
+	r.m.Cleanup(ctx, pipeline.Cleanup{Kept: []model.Domain{"a.com"}, All: true})
+	if r.read(poolDir+"a.com.conf") != "old pool" || r.has("/etc/fngx/php-fpm/alt-php83/pool.d/a.com.conf") {
+		t.Fatal("old pool not kept")
+	}
+}
+
+func TestLogrotateSpelling(t *testing.T) {
+	text := logrotateText(DefaultConfig())
+	if !strings.Contains(text, "--kill-who=main") || strings.Contains(text, "--kill-whom") || strings.Contains(text, "/dev/null") {
+		t.Fatalf("logrotate:\n%s", text)
+	}
+}
+
+// A version half removed by an earlier failure can still be removed.
+func TestRemoveHalfRemoved(t *testing.T) {
+	r := newRig(t, "ea-php83")
+	if err := os.Remove(filepath.Join(r.cfg.FSRoot, "/etc/fngx/php-fpm/ea-php83/php-fpm.conf")); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := ParseVersion("ea-php83")
+	if err := r.m.Remove(ctx, v, false); err != nil || r.has("/etc/fngx/php-fpm/ea-php83") {
+		t.Fatalf("remove: %v", err)
+	}
+}

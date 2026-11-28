@@ -182,7 +182,11 @@ WantedBy=multi-user.target
 // (/etc/logrotate.d/ea-php83-php-fpm on the test server: "kill -SIGUSR1"
 // to the master's pid). "systemctl kill PATTERN" sends it to the main
 // process of every running master of the template (systemctl(1) on the
-// test server). Weekly and four rotations are proposals of the developer.
+// test server). The option is spelled --kill-who: systemd 252 on the test
+// server documents --kill-whom but accepts both, and the older systemd of
+// EL8 and Ubuntu 22.04 predates the new spelling. Errors are not hidden,
+// so logrotate reports them. Weekly and four rotations are proposals of
+// the developer.
 func logrotateText(c Config) string {
 	return fmt.Sprintf(`# Managed by %[1]s. Removed by "%[1]s uninstall"; do not edit.
 %[2]s/php-fpm-*.log {
@@ -194,7 +198,7 @@ func logrotateText(c Config) string {
     delaycompress
     sharedscripts
     postrotate
-        /usr/bin/systemctl kill -s USR1 --kill-whom=main '%[1]s-php-fpm@*.service' >/dev/null 2>&1 || true
+        /usr/bin/systemctl kill -s USR1 --kill-who=main '%[1]s-php-fpm@*.service'
     endscript
 }
 `, product.Name, c.LogDir)
