@@ -21,8 +21,9 @@ import (
 // returns the path of the archive ("" when there was nothing to save).
 //
 // Removal is not undone on failure: it starts only after the sites are back
-// on Apache and the archive is written, and each removal is repeatable, so
-// running uninstall again finishes it. The operation journal and the
+// on Apache. The cPanel hooks go first, so nothing changes the files while
+// the archive is written; the rest is removed after the archive. Each
+// removal is repeatable, so running uninstall again finishes it. The operation journal and the
 // archive stay; so do the build tools that build/nginx installed.
 func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 	unlock, err := in.lock(ctx)
@@ -87,7 +88,7 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 		fmt.Fprintf(in.cfg.Out, "    saved to %s\n", archive)
 		return noUndo, nil
 	}); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w; run uninstall again", errors.Join(append(errs, err)...))
 	}
 	remove("remove nginx from chkservd", func(ctx context.Context) (bool, error) {
 		return setMonitor(ctx, in.sys, in.p, monitorRemoved)

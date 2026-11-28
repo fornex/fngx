@@ -83,13 +83,16 @@ func Parse(r io.Reader, now time.Time) (Entry, error) {
 		return e, nil
 	}
 	if sd := ev.SubDomain; sd != nil {
+		// The subdomain is what the event changed (a removal): without it
+		// only a full reconcile removes it.
 		label, ok1 := field(in.Data, sd[0])
 		root, ok2 := field(in.Data, sd[1])
-		if ok1 && ok2 {
-			if d, err := model.ParseDomain(label + "." + root); err == nil {
-				e.Domains = append(e.Domains, d)
-			}
+		d, err := model.ParseDomain(label + "." + root)
+		if !ok1 || !ok2 || err != nil {
+			e.Full, e.Reason = true, fmt.Sprintf("no valid %s and %s in the event data", sd[0], sd[1])
+			return e, nil
 		}
+		e.Domains = append(e.Domains, d)
 	}
 	for _, f := range ev.Domains {
 		if s, ok := field(in.Data, f); ok {

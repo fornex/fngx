@@ -61,7 +61,7 @@ func (f *lifecycleFlags) register(fs *flag.FlagSet, name string) {
 	switch name {
 	case "install", "enable":
 		fs.StringVar(&f.source, "source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
-		fs.StringVar(&f.templates, "templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
+		fs.StringVar(&f.templates, "templates", "", "directory with custom <mode>.conf.tmpl templates (T-3); default: the one given to install, \"none\" for the built-in ones")
 		fs.UintVar(&f.httpPort, "apache-http-port", 0, fmt.Sprintf("Apache's HTTP port while nginx is enabled (default: the last one used, else %d)", install.DefaultApacheHTTPPort))
 		fs.UintVar(&f.httpsPort, "apache-https-port", 0, fmt.Sprintf("Apache's HTTPS port while nginx is enabled (default: the last one used, else %d)", install.DefaultApacheHTTPSPort))
 	}

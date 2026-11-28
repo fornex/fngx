@@ -116,7 +116,10 @@ fngx hook reconcile [options]   run by fngx-reconcile.timer
 the paths of the installation and the custom templates directory given
 to `fngx install -templates` (kept in the installer state); without it a
 reconcile would render with the built-in templates and undo the custom
-ones. They do nothing
+ones. `rebuild`, `domain`, `install` and `enable` use the same recorded
+directory when they are run without `-templates`; `-templates none`
+renders with the built-in templates, and `install -templates none`
+clears the recorded directory. They do nothing
 unless the plugin is installed and the sites that existed at installation
 have their proxy mode (M-5): before that, registering domains would give
 existing sites the default for new domains, so queued events are dropped.
@@ -131,7 +134,8 @@ not fail `fngx-queue.service`. An error that leaves the queue as it is
 (unreadable state, journal or queue) makes the drain wait 20 seconds
 before it exits with an error, so the path unit restarts it a few times
 a minute instead of in a loop; the unit has `StartLimitIntervalSec=0`,
-so systemd never gives up on it.
+so systemd never gives up on it. (`StartLimitIntervalSec=` in `[Unit]` needs systemd
+230 or later; AlmaLinux 8, CloudLinux 8 and Ubuntu 22.04 have newer.)
 
 `event` prints one line for cPanel, `1 message` or `0 message`, and exits
 with 0: the events are `post` events, which cannot be blocked. It must run

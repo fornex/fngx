@@ -77,16 +77,17 @@ func TestParseObserved(t *testing.T) {
 // Anything unexpected becomes a full reconcile, never a lost change.
 func TestParseFallsBackToFull(t *testing.T) {
 	tests := map[string]string{
-		"not json":          `<html>`,
-		"unknown event":     `{"context":{"category":"Whostmgr","event":"Accounts::Unknown","stage":"post"},"data":{"user":"user1"}}`,
-		"pre stage":         `{"context":{"category":"Whostmgr","event":"Domain::park","stage":"pre"},"data":{"user":"user1"}}`,
-		"missing user":      `{"context":{"category":"Whostmgr","event":"Domain::park","stage":"post"},"data":{}}`,
-		"invalid user":      `{"context":{"category":"Whostmgr","event":"Domain::park","stage":"post"},"data":{"user":"../etc"}}`,
-		"root as user":      `{"context":{"category":"Whostmgr","event":"Accounts::suspendacct","stage":"post"},"data":{"user":"root"}}`,
-		"user not a string": `{"context":{"category":"Whostmgr","event":"Domain::park","stage":"post"},"data":{"user":5}}`,
-		"args not object":   `{"context":{"category":"Whostmgr","event":"Accounts::suspendacct","stage":"post"},"data":{"args":"x"}}`,
-		"invalid domain":    `{"context":{"category":"Whostmgr","event":"SSL::installssl","stage":"post"},"data":{"domain":"a b"}}`,
-		"empty":             ``,
+		"not json":                        `<html>`,
+		"unknown event":                   `{"context":{"category":"Whostmgr","event":"Accounts::Unknown","stage":"post"},"data":{"user":"user1"}}`,
+		"pre stage":                       `{"context":{"category":"Whostmgr","event":"Domain::park","stage":"pre"},"data":{"user":"user1"}}`,
+		"missing user":                    `{"context":{"category":"Whostmgr","event":"Domain::park","stage":"post"},"data":{}}`,
+		"invalid user":                    `{"context":{"category":"Whostmgr","event":"Domain::park","stage":"post"},"data":{"user":"../etc"}}`,
+		"root as user":                    `{"context":{"category":"Whostmgr","event":"Accounts::suspendacct","stage":"post"},"data":{"user":"root"}}`,
+		"user not a string":               `{"context":{"category":"Whostmgr","event":"Domain::park","stage":"post"},"data":{"user":5}}`,
+		"args not object":                 `{"context":{"category":"Whostmgr","event":"Accounts::suspendacct","stage":"post"},"data":{"args":"x"}}`,
+		"invalid domain":                  `{"context":{"category":"Whostmgr","event":"SSL::installssl","stage":"post"},"data":{"domain":"a b"}}`,
+		"empty":                           ``,
+		"delsubdomain without rootdomain": `{"context":{"category":"Whostmgr","event":"Domain::delsubdomain","stage":"post"},"data":{"user":"user1","subdomain":"shop"}}`,
 	}
 	for name, in := range tests {
 		t.Run(name, func(t *testing.T) {

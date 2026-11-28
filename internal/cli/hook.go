@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -181,7 +182,7 @@ func (f *reconcileFlags) register(fs *flag.FlagSet, withQueue bool) {
 		f.q.register(fs)
 	}
 	fs.StringVar(&f.state, "state", install.DefaultPaths().State, "installer state directory; nothing runs unless the plugin is installed")
-	fs.StringVar(&f.templates, "templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
+	fs.StringVar(&f.templates, "templates", "", "directory with custom <mode>.conf.tmpl templates (T-3); default: the one given to install, \"none\" for the built-in ones")
 	fs.StringVar(&f.source, "source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
 	fs.BoolVar(&f.asJSON, "json", false, "print the reports as JSON")
 }
@@ -235,6 +236,12 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 	ok, err := f.installed()
 	if err != nil {
 		return failStuck(fmt.Errorf("installer state: %w", err))
+	}
+	if _, serr := os.Stat(queue.Dir); !ok && errors.Is(serr, iofs.ErrNotExist) {
+		// Not installed and nothing queued: create nothing (for example
+		// after an uninstall).
+		fmt.Fprintf(stdout, "%s is not installed: nothing queued\n", product.Name)
+		return ExitOK
 	}
 	logger, closer, err := journal(f.p.log)
 	if err != nil {

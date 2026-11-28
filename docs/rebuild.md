@@ -45,7 +45,8 @@ Options go before the target. The path options and their defaults:
 | `-log` | `/var/log/fngx/apply.log` | operation journal |
 
 `rebuild` also takes `-source FILE` (fixture instead of cPanel), `-templates DIR` (custom
-`<mode>.conf.tmpl` templates), `-json` and `-force` (see below); `status`
+`<mode>.conf.tmpl` templates; default: the directory given to `fngx install
+-templates`, `none` for the built-in ones), `-json` and `-force` (see below); `status`
 takes `-json`. `-settings` and `-root` must differ: each holds a `.lock`.
 
 All default paths are proposals awaiting a decision.

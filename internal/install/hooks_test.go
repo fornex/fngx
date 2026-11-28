@@ -275,3 +275,27 @@ func TestInstallWarnsNewDomainMode(t *testing.T) {
 		t.Errorf("warning with proxy default: %+v", f)
 	}
 }
+
+// The units run in /: a relative templates directory is refused; "none"
+// clears the recorded one.
+func TestInstallTemplatesAbsoluteAndNone(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Templates = "tpl"
+	if _, err := New(r.cfg); err == nil {
+		t.Error("relative templates directory accepted")
+	}
+	r.cfg.Templates = "/etc/fngx-templates"
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Templates = "none"
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.state(t); st.Templates != "" {
+		t.Errorf("templates = %q after none", st.Templates)
+	}
+	if got := r.srv.read(path.Join(DefaultPaths().SystemdDir, QueueServiceName)); strings.Contains(got, "-templates") {
+		t.Errorf("unit still passes templates:\n%s", got)
+	}
+}

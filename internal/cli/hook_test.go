@@ -268,3 +268,37 @@ func TestHookDrainDomainFailureIsNotServiceFailure(t *testing.T) {
 		t.Fatalf("drain: %d\n%s\n%s", code, out, errOut)
 	}
 }
+
+// T-3: commands without -templates use the directory recorded at install;
+// "none" means the built-in templates.
+func TestResolveTemplates(t *testing.T) {
+	dir := t.TempDir()
+	old := templatesStateDir
+	templatesStateDir = dir
+	defer func() { templatesStateDir = old }()
+	if got := resolveTemplates(""); got != "" {
+		t.Errorf("without state: %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"installed": true, "templates": "/etc/fngx-tpl"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{"": "/etc/fngx-tpl", "none": "", "/other": "/other"} {
+		if got := resolveTemplates(in); got != want {
+			t.Errorf("resolveTemplates(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// After an uninstall a drain creates nothing.
+func TestHookDrainNotInstalledCreatesNothing(t *testing.T) {
+	e := hookEnv(t, "", "false")
+	code, out, _ := e.hook(t, "", "drain")
+	if code != ExitOK || !strings.Contains(out, "nothing queued") {
+		t.Fatalf("drain: %d %q", code, out)
+	}
+	for _, p := range []string{"queue.tmp", "log"} {
+		if _, err := os.Stat(filepath.Join(e.dir, p)); err == nil {
+			t.Errorf("%s created", p)
+		}
+	}
+}

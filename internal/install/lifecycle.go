@@ -58,7 +58,7 @@ type Config struct {
 	// Templates is the directory of custom templates (T-3) given to
 	// install; the hook units pass it to every drain and reconcile, which
 	// would otherwise render with the built-in templates. Empty keeps the
-	// one recorded at the last install.
+	// one recorded at the last install, "none" clears it.
 	Templates string
 }
 
@@ -104,6 +104,11 @@ func New(cfg Config) (*Installer, error) {
 		if err := checkOwnDir(d); err != nil {
 			return nil, fmt.Errorf("install: %w", err)
 		}
+	}
+	// The units run in /, so a relative templates directory would name
+	// another one there ("none" clears the recorded one).
+	if t := cfg.Templates; t != "" && t != "none" && !path.IsAbs(t) {
+		return nil, fmt.Errorf("install: templates directory %q is not an absolute path", t)
 	}
 	// These paths go into systemd units and the hook script unquoted.
 	for _, v := range []string{cfg.Paths.Program, cfg.Paths.Settings, cfg.Paths.Config, cfg.Paths.Nginx,
@@ -318,7 +323,11 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 			st.SitesRegistered = true
 		}
 		st.Installed = true
-		if in.cfg.Templates != "" {
+		switch in.cfg.Templates {
+		case "":
+		case "none":
+			st.Templates = ""
+		default:
 			st.Templates = in.cfg.Templates
 		}
 		for _, d := range []string{in.p.Settings, in.p.Config} {

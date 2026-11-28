@@ -161,7 +161,9 @@ func (d *Drainer) Drain(ctx context.Context) (rounds int, err error) {
 		}
 	}
 	if rounds == maxRounds {
-		errs = append(errs, &QueueError{fmt.Errorf("the queue did not empty after %d batches", maxRounds)})
+		if items, err := d.Queue.Take(); err != nil || len(items) > 0 {
+			errs = append(errs, &QueueError{fmt.Errorf("the queue did not empty after %d batches", maxRounds)})
+		}
 	}
 	return rounds, errors.Join(errs...)
 }
