@@ -170,13 +170,22 @@ func (s *Store) LoadUser(u model.User) (model.Settings, error) {
 	if err != nil {
 		return model.Settings{}, err
 	}
-	return loadSettings(p)
+	st, err := loadSettings(p)
+	if err == nil {
+		if err = st.CheckUserLayer(); err != nil {
+			return model.Settings{}, fmt.Errorf("%s: %w", p, err)
+		}
+	}
+	return st, err
 }
 
 // SaveUser validates and writes a user layer.
 func (s *Store) SaveUser(u model.User, st model.Settings) error {
 	p, err := s.userPath(u)
 	if err != nil {
+		return err
+	}
+	if err := st.CheckUserLayer(); err != nil {
 		return err
 	}
 	return saveSettings(p, st, true)

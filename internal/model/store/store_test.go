@@ -519,3 +519,24 @@ func TestLargeServerFile_S6(t *testing.T) {
 		t.Fatalf("oversized server file: %v", err)
 	}
 }
+
+// TestUserLayerRefusesState: blocked and request_limited belong to a
+// domain (U-15); a user layer that carries them is neither written nor
+// read.
+func TestUserLayerRefusesState(t *testing.T) {
+	s := newStore(t)
+	on := true
+	if err := s.SaveUser("alice", model.Settings{DomainState: model.DomainState{Blocked: &on}}); !errors.Is(err, model.ErrInvalid) {
+		t.Errorf("SaveUser with a state: %v, want ErrInvalid", err)
+	}
+	p := filepath.Join(s.Root(), usersDirName, "alice")
+	if err := os.WriteFile(p, []byte(`{"version":1,"request_limited":true}`), filePerm); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoadUser("alice"); !errors.Is(err, model.ErrInvalid) {
+		t.Errorf("LoadUser with a state: %v, want ErrInvalid", err)
+	}
+	if err := s.SaveDomain("a.test", model.Settings{DomainState: model.DomainState{Blocked: &on}}); err != nil {
+		t.Errorf("SaveDomain with a state: %v", err)
+	}
+}

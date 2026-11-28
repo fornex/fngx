@@ -23,6 +23,8 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `domains/<domain>/https-rewrite.conf` | Admin rewrite rules for HTTPS (T-6). |
 | `domains/<domain>/https-include.conf` | Admin include for HTTPS (T-6). |
 | `domains/<domain>/client.conf` | Client rules (T-7), normalized by `internal/userrules`. |
+| `state/http.conf` | Request limit zones of the domain states (U-14, [domain-state.md](domain-state.md)). Built-in only. |
+| `domains/<domain>/limit.conf` | Request limit of a request-limited domain, included in every location that passes requests to Apache or PHP-FPM. |
 
 A per-domain file exists only when its text is not empty. The files of one
 domain form one apply unit, so a broken domain does not block the others
@@ -43,7 +45,10 @@ the nginx documentation; the templates link the pages they rely on.
   PHP-FPM socket (M-9). If the domain selects an application template, it is
   included in place of the default `location /`.
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
-  `firewall`, `firewall_http`, `cache`, `cache_http`, `includes`, `proxy`.
+  `firewall`, `firewall_http`, `cache`, `cache_http`, `includes`, `proxy`, `limit`.
+- `state/blocked.conf.tmpl`: a blocked domain (U-16) whatever its mode:
+  every name answers 444 ([domain-state.md](domain-state.md)). It cannot be
+  replaced by a custom template.
 
 All modes set `root` to the document root and `disable_symlinks if_not_owner`
 ([disable_symlinks](https://nginx.org/en/docs/http/ngx_http_core_module.html#disable_symlinks)):
@@ -94,6 +99,10 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
   `{{template "cache" .}}` in every server block (C-1 to C-9;
   [cache.md](cache.md)). Rendering fails for a domain whose cache or browser
   expiry is on if either is missing.
+- For a request-limited domain (U-14, [domain-state.md](domain-state.md)),
+  every block with `proxy_pass`, `fastcgi_pass` (or another `*_pass`) must
+  call `{{template "limit" .}}` directly in it (an `if` inside it does not
+  count). The `proxy` helper does this. Rendering fails otherwise.
 - A syntax error stops the generator when it loads templates. An unknown
   variable fails rendering of the domains in that mode. The generated file
   is then checked with `nginx -t` before it can go live (T-9).
@@ -278,6 +287,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].ClientRules` | Arg or nil | Include path of the client rules (same file for both schemes). |
 | `.Servers[].Firewall[]` | list of Arg | Firewall include paths for this server block: the common file first, then the domain's own if it turns any feature on (S-6). Use the `firewall` helper. |
 | `.Servers[].Cache` | Arg or nil | Include path of the domain's server-level cache file, when its cache or browser expiry is on (C-1 to C-9). Use the `cache` helper. |
+| `.Servers[].Limit` | Arg or nil | Include path of the request limit file of a request-limited domain (U-14). Use the `limit` helper in every location that passes requests to a backend. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |

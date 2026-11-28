@@ -21,6 +21,7 @@
 //	      "docroot": "/home/alice/public_html",
 //	      "ips": [],
 //	      "tls": {"cert": "/path/cert.pem", "key": "/path/key.pem"},
+//	      "service_name": "example.main.example",
 //	      "php_socket": "/path/php.sock",
 //	      "admin": {"http_rewrite": "", "http_include": "", "https_rewrite": "", "https_include": ""},
 //	      "client_rules": "expires 1h;"
@@ -77,6 +78,7 @@ type fileDomain struct {
 	DocRoot     string       `json:"docroot"`
 	IPs         []netip.Addr `json:"ips"`
 	TLS         *render.TLS  `json:"tls"`
+	ServiceName string       `json:"service_name"`
 	PHPSocket   string       `json:"php_socket"`
 	Admin       *fileAdmin   `json:"admin"`
 	ClientRules string       `json:"client_rules"`
@@ -199,6 +201,8 @@ func Parse(data []byte) (*Source, error) {
 				DocRoot: fd.DocRoot,
 				IPs:     fd.IPs,
 				TLS:     fd.TLS,
+				// The cPanel service name (U-16).
+				ServiceName: model.Domain(fd.ServiceName),
 			}
 			if d.Kind == "" {
 				d.Kind = render.KindMain

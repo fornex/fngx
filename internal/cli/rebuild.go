@@ -177,13 +177,24 @@ func parseTarget(args []string) (pipeline.Target, error) {
 }
 
 func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline.Target) (*pipeline.Report, error) {
+	pl, closeLog, err := newPipeline(p, source, templates)
+	if err != nil {
+		return nil, err
+	}
+	defer closeLog()
+	return pl.Rebuild(ctx, t)
+}
+
+// newPipeline builds the pipeline of rebuild and domain. closeLog closes
+// the journal.
+func newPipeline(p *paths, source, templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
 	src, err := fixture.Load(source)
 	if err != nil {
-		return nil, fmt.Errorf("source: %w", err)
+		return nil, nil, fmt.Errorf("source: %w", err)
 	}
 	st, err := store.Open(p.settings)
 	if err != nil {
-		return nil, fmt.Errorf("settings: %w", err)
+		return nil, nil, fmt.Errorf("settings: %w", err)
 	}
 	rcfg := render.Config{}
 	if templates != "" {
@@ -191,16 +202,21 @@ func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline
 	}
 	r, err := render.New(rcfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	applyLog, logFile, err := apply.OpenLog(p.log)
 	if err != nil {
-		return nil, fmt.Errorf("journal: %w", err)
+		return nil, nil, fmt.Errorf("journal: %w", err)
 	}
-	defer func() { _ = logFile.Close() }()
+	closeLog = func() { _ = logFile.Close() }
+	defer func() {
+		if err != nil {
+			closeLog()
+		}
+	}()
 	w, ok := logFile.(io.Writer)
 	if !ok {
-		return nil, errors.New("journal: not writable")
+		return nil, nil, errors.New("journal: not writable")
 	}
 	cfg := apply.DefaultConfig()
 	cfg.Root = p.root
@@ -210,18 +226,18 @@ func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline
 	}
 	eng, err := apply.New(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	srv := render.DefaultServer()
 	srv.PIDFile = p.pid // must match what the engine signals
-	pl, err := pipeline.New(pipeline.Config{
+	pl, err = pipeline.New(pipeline.Config{
 		Store: st, Source: src, Extras: src, Renderer: r, Server: srv, Engine: eng,
 		Logger: slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return pl.Rebuild(ctx, t)
+	return pl, closeLog, nil
 }
 
 func printReport(w io.Writer, rep *pipeline.Report) {

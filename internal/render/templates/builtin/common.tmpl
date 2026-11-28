@@ -105,4 +105,18 @@ regex locations are checked in order of appearance.
         proxy_ssl_server_name on;
         proxy_ssl_name $host;
 {{- end}}
+{{- template "limit" .}}
+{{- end}}
+
+{{- /*
+Request limit of a request-limited domain (U-14, docs/domain-state.md).
+Goes into every location that passes requests to Apache or PHP-FPM, as a
+direct child of that location; the "proxy" helper calls it. Called with a
+ServerData value. A template that passes requests without it is refused
+for a limited domain.
+*/ -}}
+{{- define "limit"}}
+{{- with .Limit}}
+        include {{.}};
+{{- end}}
 {{- end}}

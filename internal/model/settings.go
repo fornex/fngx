@@ -105,7 +105,8 @@ const (
 // Fields returns every setting in a stable order.
 func Fields() []Field {
 	out := append([]Field{FieldMode, FieldPHPVersion, FieldAppTemplate, FieldCache}, firewallFields()...)
-	return append(out, cacheFields()...)
+	out = append(out, cacheFields()...)
+	return append(out, stateFields()...)
 }
 
 // Validate reports whether f is a known field.
@@ -136,10 +137,14 @@ const (
 // open to the client, but stays off until the admin allows the cache kind
 // on the server (C-2, C-3, ServerCache). The rest, the firewall included,
 // is open to the client as in U-8: the client changes the firewall of own
-// domains unless the admin forbids it (S-5).
+// domains unless the admin forbids it (S-5). The domain
+// states are the admin's (U-15).
 func builtinAccess(f Field) Access {
 	if a, ok := cacheAccess(f); ok {
 		return a
+	}
+	if isStateField(f) {
+		return AccessAdmin
 	}
 	return AccessClient
 }
@@ -156,6 +161,8 @@ type Settings struct {
 	FirewallSettings
 	// CacheSettings is embedded the same way ("cache_*", C-4 to C-6).
 	CacheSettings
+	// DomainState holds the domain states (U-14); domain layer only.
+	DomainState
 }
 
 // Validate checks every value that is set.
@@ -201,7 +208,8 @@ func (s Settings) Diff(o Settings) []Field {
 		out = append(out, FieldCache)
 	}
 	out = append(out, s.FirewallSettings.diff(o.FirewallSettings)...)
-	return append(out, s.CacheSettings.diff(o.CacheSettings)...)
+	out = append(out, s.CacheSettings.diff(o.CacheSettings)...)
+	return append(out, s.diffState(o.DomainState)...)
 }
 
 // Server is the server layer: defaults for every domain and the access
@@ -216,11 +224,14 @@ type Server struct {
 	// Cache holds the cache settings that exist only on the server (C-1,
 	// C-2, C-7).
 	Cache ServerCache `json:"cache,omitzero"`
+	// DomainState holds the request limit profile and the technical
+	// domain suffixes of the domain states (U-14, U-16).
+	DomainState ServerDomainState `json:"domain_state,omitzero"`
 }
 
 // Validate checks the defaults and the access table.
 func (s Server) Validate() error {
-	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate()}
+	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), checkServerState(s)}
 	for f, a := range s.Access {
 		errs = append(errs, f.Validate(), a.Validate())
 	}
@@ -252,6 +263,7 @@ type Effective struct {
 	Cache       Resolved[bool]
 	CacheTuning CacheEffective
 	Firewall    FirewallEffective
+	State       StateEffective
 }
 
 // pick fails closed: only a known unlocking access level lets the user
@@ -285,6 +297,7 @@ func Resolve(srv Server, user, domain Settings) Effective {
 		Cache:       resolveCacheOn(srv, mode.Value, pick(srv.AccessFor(FieldCache), BuiltinCache, d.Cache, user.Cache, domain.Cache)),
 		CacheTuning: resolveCacheTuning(srv, user.CacheSettings, domain.CacheSettings),
 		Firewall:    resolveFirewall(srv, user.FirewallSettings, domain.FirewallSettings),
+		State:       resolveState(domain.DomainState),
 	}
 }
 

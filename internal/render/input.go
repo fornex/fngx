@@ -88,6 +88,9 @@ type Server struct {
 	// (C-8). It must exist; nginx creates the domain directories in it.
 	// Empty means no domain may have its cache on.
 	CacheDir string
+	// DomainState holds the request limit profile of the domain states
+	// (U-14); the zero value uses the built-in values.
+	DomainState model.ServerDomainState
 
 	// AppTemplates maps an application template name (T-2) to its text.
 	// Each becomes the common file apps/<name>.conf, included by
@@ -185,6 +188,11 @@ type Domain struct {
 	// userrules.Rules.Format reaches the configuration. Rules with location
 	// blocks are refused unless the domain is in nginx mode (T-8).
 	Client *userrules.Rules
+	// ServiceNames are further names the site opens under, such as the
+	// cPanel service name ("servername" in the cPanel data of the domain).
+	// They are served only while the domain is blocked, so that they too
+	// answer 444 (U-16); otherwise they are not part of the vhost.
+	ServiceNames []model.Domain
 }
 
 // TLS holds the certificate files installed by cPanel (M-2).
@@ -372,6 +380,7 @@ func (s *Server) Validate() error {
 	if s.CacheDir != "" {
 		add(checkPath("cache dir", s.CacheDir))
 	}
+	add(s.DomainState.Validate())
 	return errors.Join(errs...)
 }
 
@@ -456,8 +465,15 @@ func (d *Domain) Validate(s *Server) error {
 		add(checkPath("certificate", d.TLS.Cert))
 		add(checkPath("certificate key", d.TLS.Key))
 	}
+	add(checkServiceNames(d.ServiceNames))
 	mode := d.Settings.Mode.Value
 	add(mode.Validate())
+	if d.Settings.State.Blocked {
+		// A blocked domain renders nothing of its mode, firewall or rules
+		// (U-16), so blocking works even when, for example, the PHP-FPM
+		// socket of an nginx-mode domain is missing.
+		return errors.Join(errs...)
+	}
 	switch mode {
 	case model.ModeProxy, model.ModeHybrid:
 		if s.Apache == nil {

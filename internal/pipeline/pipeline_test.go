@@ -40,6 +40,8 @@ type fakeNginx struct {
 	reloadErr error
 	// failReloads, when positive, fails only that many reloads.
 	failReloads int
+	// onReload, when set, runs at the start of every reload.
+	onReload func()
 }
 
 func (f *fakeNginx) Test(_ context.Context, conf string) (string, error) {
@@ -76,6 +78,9 @@ func (f *fakeNginx) Test(_ context.Context, conf string) (string, error) {
 func (f *fakeNginx) Reload(context.Context, string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onReload != nil {
+		f.onReload()
+	}
 	f.reloads++
 	if f.reloadErr != nil && f.failReloads >= 0 {
 		if f.failReloads > 0 {
@@ -109,6 +114,8 @@ type fxDomain struct {
 	DocRoot   string            `json:"docroot"`
 	PHPSocket string            `json:"php_socket,omitempty"`
 	Admin     map[string]string `json:"admin,omitempty"`
+	// ServiceName is the cPanel service name (U-16).
+	ServiceName string `json:"service_name,omitempty"`
 }
 
 func baseFixture() *fx {

@@ -77,6 +77,10 @@ type ServerData struct {
 	// Firewall lists the firewall include files of the server block (S-5,
 	// S-6): the common one first, then the domain's own, if any.
 	Firewall []Arg
+	// Limit is the include path of the request limit file of a
+	// request-limited domain, or nil (U-14). It goes into every location
+	// that passes requests to Apache or PHP-FPM; use the "limit" helper.
+	Limit *Arg
 	// Cache is the include path of the domain's server-level cache file,
 	// or nil when the domain has neither the cache nor a browser expiry
 	// (C-1 to C-9).
@@ -250,6 +254,11 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	limitFiles, limitInc, err := buildLimitDomain(s, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	files = append(files, limitFiles...)
 	v.FirewallHTTP = fwHTTP
 	cacheFiles, cacheHTTP, cacheServer, err := buildCacheDomain(s, d)
 	if err != nil {
@@ -280,6 +289,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		AdminInclude: file("http-include.conf", d.Admin.HTTPInclude),
 		ClientRules:  client,
 		Firewall:     fwServer,
+		Limit:        limitInc,
 		Cache:        cacheServer,
 	}
 	if v.Apache != nil {
@@ -299,6 +309,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			AdminInclude: file("https-include.conf", d.Admin.HTTPSInclude),
 			ClientRules:  client,
 			Firewall:     fwServer,
+			Limit:        limitInc,
 			Cache:        cacheServer,
 		}
 		if s.HTTP3 {
