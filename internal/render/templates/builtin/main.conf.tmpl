@@ -88,5 +88,8 @@ http {
     # Request limit of the domain states (U-14).
     include state/http.conf;
 
+    # Cache, http level (C-6, C-7).
+    include cache/http.conf;
+
     include vhosts/*.conf;
 }

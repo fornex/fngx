@@ -462,14 +462,14 @@ func TestInitExistingSitesDuplicates_M5(t *testing.T) {
 // stored layer, not a client-supplied one, is the base of the check.
 func TestUpdateDomainAsClient_U8(t *testing.T) {
 	s := newStore(t)
-	srv := model.Server{}
+	srv := model.Server{Access: map[model.Field]model.Access{model.FieldCache: model.AccessLocked}}
 	if err := s.UpdateDomainAsClient("new.com", srv, model.Settings{Mode: ptr(model.ModeProxy)}); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("unregistered domain: %v", err)
 	}
 	if err := s.SaveDomain("a.com", model.Settings{Mode: ptr(model.ModeNginx), Cache: ptr(true)}); err != nil {
 		t.Fatal(err)
 	}
-	// Cache is locked by default, so dropping it is a forbidden change.
+	// The admin locked the cache, so dropping it is a forbidden change.
 	if err := s.UpdateDomainAsClient("a.com", srv, model.Settings{Mode: ptr(model.ModeProxy)}); !errors.Is(err, model.ErrNotPermitted) {
 		t.Fatalf("forbidden change accepted: %v", err)
 	}

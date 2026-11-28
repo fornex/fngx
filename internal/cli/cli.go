@@ -31,6 +31,7 @@ func commands() []command {
 		{name: "status", summary: "Show the state of the configuration and nginx", run: runStatus},
 		{name: "domain", summary: "Block a domain or limit its requests (U-14)", run: runDomain},
 		{name: "respdiff", summary: "Record and compare how domains answer (I-11)", run: runRespdiff},
+		{name: "cache", summary: "Purge the nginx cache of domains (C-8)", run: runCache},
 	}
 }
 

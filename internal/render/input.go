@@ -81,6 +81,13 @@ type Server struct {
 	// the zero value uses the built-in values.
 	Firewall model.ServerFirewall
 
+	// Cache holds the server-wide cache settings (C-1, C-2, C-7); the zero
+	// value allows no cache.
+	Cache model.ServerCache
+	// CacheDir holds one cache directory per domain whose cache is on
+	// (C-8). It must exist; nginx creates the domain directories in it.
+	// Empty means no domain may have its cache on.
+	CacheDir string
 	// DomainState holds the request limit profile of the domain states
 	// (U-14); the zero value uses the built-in values.
 	DomainState model.ServerDomainState
@@ -123,6 +130,7 @@ func DefaultServer() Server {
 		HTTP3:             true,
 		SSLProtocols:      []string{"TLSv1.2", "TLSv1.3"},
 		StaticExtensions:  DefaultStaticExtensions(),
+		CacheDir:          "/var/cache/" + product.Name,
 	}
 }
 
@@ -368,6 +376,10 @@ func (s *Server) Validate() error {
 		add(checkAdminText("app template "+string(name), text))
 	}
 	add(s.Firewall.Validate())
+	add(s.Cache.Validate())
+	if s.CacheDir != "" {
+		add(checkPath("cache dir", s.CacheDir))
+	}
 	add(s.DomainState.Validate())
 	return errors.Join(errs...)
 }
@@ -487,6 +499,7 @@ func (d *Domain) Validate(s *Server) error {
 		add(fmt.Errorf("client rules in %s mode: %w", mode, err))
 	}
 	add(checkFirewall(d.Settings.Firewall))
+	add(checkCache(s, d))
 	add(checkAdminText("admin HTTP rewrite", d.Admin.HTTPRewrite))
 	add(checkAdminText("admin HTTP include", d.Admin.HTTPInclude))
 	add(checkAdminText("admin HTTPS rewrite", d.Admin.HTTPSRewrite))

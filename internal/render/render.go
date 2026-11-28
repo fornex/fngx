@@ -27,6 +27,10 @@ const builtinDir = "templates/builtin"
 var firewallTemplates = template.Must(template.New("firewall").Funcs(funcs()).Option("missingkey=error").
 	ParseFS(builtinFS, builtinDir+"/firewall/*.tmpl"))
 
+// cacheTemplates are the built-in cache templates (C-1 to C-9).
+var cacheTemplates = template.Must(template.New("cache").Funcs(funcs()).Option("missingkey=error").
+	ParseFS(builtinFS, builtinDir+"/cache/*.tmpl"))
+
 // TemplateExt is the file extension of vhost templates.
 const TemplateExt = ".conf.tmpl"
 
@@ -169,6 +173,11 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 		}
 		files = append(files, apply.File{Path: f.path, Data: []byte(text)})
 	}
+	text, err := execCache("http.conf.tmpl", buildCacheHTTP(s))
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, apply.File{Path: cacheHTTPFile, Data: []byte(text)})
 	stateText, err := execState("http.conf.tmpl", buildStateHTTP(s))
 	if err != nil {
 		return nil, err
@@ -236,6 +245,9 @@ func (r *Renderer) domain(s *Server, d *Domain, buf *bytes.Buffer) (apply.Unit, 
 	if err := checkAppNoPass(s, d); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
 	}
+	if err := checkCacheIncluded(buf.Bytes(), v); err != nil {
+		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
+	}
 	if err := checkLimitIncluded(buf.Bytes(), v); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
 	}
@@ -299,6 +311,7 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 	res := &Result{Change: apply.Change{Common: common, Units: make([]apply.Unit, 0, len(domains))}}
 	owner := make(map[model.Domain]model.Domain, len(domains)*2)
 	fwVars := map[string]model.Domain{}
+	hashes := map[string]model.Domain{}
 	var buf bytes.Buffer
 	for i, idx := range order {
 		d := &domains[idx]
@@ -315,12 +328,24 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 			}
 			fwVars[v] = d.Name
 		}
+		// Cache zones and expiry variables are global in nginx (C-1, C-6).
+		h := ""
+		if usesDomainHash(s, d) {
+			h = domainHash(d.Name)
+			if prev, ok := hashes[h]; ok {
+				res.Failed = append(res.Failed, DomainError{d.Name, fmt.Errorf("render: domain %q: cache names %s already used by %q", d.Name, h, prev)})
+				continue
+			}
+		}
 		u, err := r.domain(s, d, &buf)
 		if err != nil {
 			res.Failed = append(res.Failed, DomainError{d.Name, err})
 			continue
 		}
 		res.Change.Units = append(res.Change.Units, u)
+		if h != "" {
+			hashes[h] = d.Name
+		}
 		names := append([]model.Domain{d.Name}, d.Aliases...)
 		if d.Settings.State.Blocked {
 			names = append(names, d.ServiceNames...)

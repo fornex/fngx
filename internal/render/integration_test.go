@@ -139,7 +139,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	ng := nginxForTest(t)
 	work := t.TempDir()
-	for _, d := range []string{"home", "certs", "php", "temp", "logs"} {
+	for _, d := range []string{"home", "certs", "php", "temp", "logs", "cache"} {
 		if err := os.MkdirAll(filepath.Join(work, d), 0o750); err != nil {
 			t.Fatal(err)
 		}
@@ -171,6 +171,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		s.AccessLog = filepath.Join(work, "logs", "access.log")
 		s.MimeTypes = mime
 		s.TempDir = filepath.Join(work, "temp")
+		s.CacheDir = filepath.Join(work, "cache")
 		s.HTTP3 = ng.http3
 		return s
 	}

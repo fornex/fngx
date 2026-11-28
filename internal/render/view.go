@@ -44,6 +44,9 @@ type VhostData struct {
 	// FirewallHTTP is the include path of the domain's http-level firewall
 	// file, or nil (S-6). It must be included outside the server blocks.
 	FirewallHTTP *Arg
+	// CacheHTTP is the include path of the domain's http-level cache file,
+	// or nil (C-1, C-6). It must be included outside the server blocks.
+	CacheHTTP *Arg
 }
 
 // ServerData is one server block: HTTP or HTTPS.
@@ -78,6 +81,10 @@ type ServerData struct {
 	// request-limited domain, or nil (U-14). It goes into every location
 	// that passes requests to Apache or PHP-FPM; use the "limit" helper.
 	Limit *Arg
+	// Cache is the include path of the domain's server-level cache file,
+	// or nil when the domain has neither the cache nor a browser expiry
+	// (C-1 to C-9).
+	Cache *Arg
 }
 
 // ApacheData describes the backend (M-6).
@@ -253,6 +260,12 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	}
 	files = append(files, limitFiles...)
 	v.FirewallHTTP = fwHTTP
+	cacheFiles, cacheHTTP, cacheServer, err := buildCacheDomain(s, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	files = append(files, cacheFiles...)
+	v.CacheHTTP = cacheHTTP
 	file := func(name, text string) *Arg {
 		if strings.TrimSpace(text) == "" {
 			return nil
@@ -277,6 +290,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		ClientRules:  client,
 		Firewall:     fwServer,
 		Limit:        limitInc,
+		Cache:        cacheServer,
 	}
 	if v.Apache != nil {
 		httpSrv.Backend = &v.Apache.HTTP
@@ -296,6 +310,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			ClientRules:  client,
 			Firewall:     fwServer,
 			Limit:        limitInc,
+			Cache:        cacheServer,
 		}
 		if s.HTTP3 {
 			tlsSrv.QUIC = tlsSrv.Listen
