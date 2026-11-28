@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package install
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"strings"
+
+	"github.com/fornex/fngx/internal/product"
+)
+
+// Uninstall disables the plugin, saves its settings and generated
+// configuration in an archive and removes what install created (I-7). It
+// returns the path of the archive ("" when there was nothing to save).
+//
+// Removal is not undone on failure: it starts only after the sites are back
+// on Apache and the archive is written, and each removal is repeatable, so
+// running uninstall again finishes it. The operation journal and the
+// archive stay; so do the build tools that build/nginx installed.
+func (in *Installer) Uninstall(ctx context.Context) (string, error) {
+	unlock, err := in.lock(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	st, found, err := loadState(in.sys, in.p)
+	if err != nil {
+		return "", err
+	}
+	if found && st.Installed {
+		if err := in.disable(ctx); err != nil {
+			return "", fmt.Errorf("disable: %w; nothing was removed", err)
+		}
+	}
+	t := in.newTxn("uninstall")
+	t.log.Info("operation start", "op", t.op)
+	archive := ""
+	if err := t.step(ctx, "save settings and configuration", func(context.Context) (undoFunc, error) {
+		var err error
+		archive, err = in.backup()
+		if err != nil || archive == "" {
+			return nil, err
+		}
+		fmt.Fprintf(in.cfg.Out, "    saved to %s\n", archive)
+		return noUndo, nil
+	}); err != nil {
+		return "", err
+	}
+	var errs []error
+	remove := func(name string, fn func(ctx context.Context) (bool, error)) {
+		if err := t.step(ctx, name, func(ctx context.Context) (undoFunc, error) {
+			changed, err := fn(ctx)
+			if err != nil || !changed {
+				return nil, err
+			}
+			return noUndo, nil
+		}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	remove("remove nginx from chkservd", func(ctx context.Context) (bool, error) {
+		return setMonitor(ctx, in.sys, in.p, monitorRemoved)
+	})
+	remove("remove "+UnitName, func(ctx context.Context) (bool, error) {
+		changed := false
+		if u, err := showUnit(ctx, in.sys, UnitName); err == nil && u.Load == "loaded" {
+			if _, err := in.sys.Run(ctx, "systemctl", "disable", "--now", "--", UnitName); err != nil {
+				return false, err
+			}
+			changed = true
+		}
+		if exists(in.sys, in.p.Unit) {
+			if err := in.sys.Remove(in.p.Unit); err != nil {
+				return changed, err
+			}
+			changed = true
+		}
+		if changed {
+			return true, in.daemonReload(ctx)
+		}
+		return false, nil
+	})
+	for _, p := range []string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt, in.p.Etc, in.p.State} {
+		remove("remove "+p, func(context.Context) (bool, error) {
+			if !exists(in.sys, p) {
+				return false, nil
+			}
+			return true, in.sys.RemoveAll(p)
+		})
+	}
+	if err := errors.Join(errs...); err != nil {
+		t.log.Error("operation failed", "op", t.op, "error", err.Error())
+		return archive, fmt.Errorf("%w; run uninstall again to finish", err)
+	}
+	t.log.Info("operation done", "op", t.op, "backup", archive)
+	return archive, nil
+}
+
+// backup writes the settings, the generated configuration and the
+// installer state (with moved Cpnginx leftovers) into a gzip'ed tar file
+// readable by root only.
+func (in *Installer) backup() (string, error) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	n := 0
+	for _, dir := range []string{in.p.Etc, in.p.State} {
+		if !exists(in.sys, dir) {
+			continue
+		}
+		fsys := in.sys.DirFS(dir)
+		prefix := strings.TrimPrefix(dir, "/")
+		err := fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if path.Base(name) == ".lock" || strings.HasSuffix(name, ".lock") {
+				return nil
+			}
+			info, err := fs.Lstat(fsys, name)
+			if err != nil {
+				return err
+			}
+			link := ""
+			if info.Mode()&fs.ModeSymlink != 0 {
+				if link, err = fs.ReadLink(fsys, name); err != nil {
+					return err
+				}
+			}
+			hdr, err := tar.FileInfoHeader(info, link)
+			if err != nil {
+				return err
+			}
+			hdr.Name = path.Join(prefix, name)
+			if d.IsDir() {
+				hdr.Name += "/"
+			}
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			if info.Mode().IsRegular() {
+				data, err := fs.ReadFile(fsys, name)
+				if err != nil {
+					return err
+				}
+				if _, err := tw.Write(data); err != nil {
+					return err
+				}
+			}
+			n++
+			return nil
+		})
+		if err != nil {
+			return "", fmt.Errorf("backup of %s: %w", dir, err)
+		}
+	}
+	if n == 0 {
+		return "", nil
+	}
+	if err := tw.Close(); err != nil {
+		return "", err
+	}
+	if err := gz.Close(); err != nil {
+		return "", err
+	}
+	name := path.Join(in.p.Backups, product.Name+"-backup-"+in.cfg.Now().UTC().Format("20060102T150405Z")+".tar.gz")
+	if err := in.sys.WriteFile(name, buf.Bytes(), 0o600); err != nil {
+		return "", err
+	}
+	return name, nil
+}

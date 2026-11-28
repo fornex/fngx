@@ -35,7 +35,7 @@ const (
 var (
 	DefaultRoot        = "/etc/" + product.Name + "/nginx"
 	DefaultLogFile     = "/var/log/" + product.Name + "/apply.log"
-	DefaultNginxBinary = "/usr/local/" + product.Name + "/sbin/nginx" // assumption: install path of the nginx build
+	DefaultNginxBinary = "/opt/" + product.Name + "/nginx/sbin/nginx" // --sbin-path of build/nginx (docs/build.md)
 	DefaultPIDFile     = "/run/" + product.Name + "/nginx.pid"        // assumption: "pid" directive of the generated main file
 )
 

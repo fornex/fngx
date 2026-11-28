@@ -1,0 +1,274 @@
+# Installing, enabling and removing
+
+This page is for the administrator of a cPanel & WHM server. It explains how
+to install the plugin, how to switch nginx on and off, and how to remove it
+(requirements I-1 and I-4 to I-7).
+
+> **Not ready for production.** Reading the real cPanel data is not
+> implemented yet, so `install` and `enable` need `-source FILE`, the same
+> fixture file as `rebuild` ([rebuild.md](rebuild.md)). Servers with
+> Cpnginx cannot be switched yet: moving its settings (U-12) is not
+> implemented, and `install` refuses to run while Cpnginx is installed.
+
+## In short
+
+```sh
+tar xzf fngx-VERSION-linux-amd64.tar.gz
+cd fngx-VERSION-linux-amd64
+./install.sh -- -check             # only checks the server, changes nothing
+./install.sh -- -source FILE       # checks, builds nginx, installs, enables
+```
+
+Afterwards, as root:
+
+```sh
+fngx disable          # sites served by Apache alone; nginx stopped
+fngx enable -source FILE
+fngx install -check   # checks again, for example the firewall
+fngx uninstall        # removes the plugin, keeps a backup
+```
+
+## What you need
+
+- AlmaLinux 8, 9 or 10, CloudLinux 8, 9 or 10, or Ubuntu 22.04 or 24.04, on
+  x86_64 (SPEC section 3).
+- cPanel & WHM 134 or later with EasyApache 4 and Apache 2.4
+  (`ea-apache24`). An older cPanel gets a warning: it was not tested.
+- Apache on ports 80 and 443, as cPanel sets it up.
+- None of: ea-nginx, Engintron, LiteSpeed Web Server, Cpnginx, another nginx
+  on ports 80 and 443.
+- A firewall that keeps Apache's internal ports closed from outside (see
+  [Ports and the firewall](#ports-and-the-firewall)).
+
+## Installing
+
+`install.sh` (in the release archive) does three things:
+
+1. runs `fngx install -check -skip-nginx-check`: the checks below, without
+   changing anything. If a check fails, the script stops here;
+2. builds nginx with ModSecurity from source with `build/nginx/build.sh`
+   (several minutes; [build.md](build.md)). `--skip-build` leaves this out,
+   for example when only the program is upgraded;
+3. copies the program to `/usr/local/sbin/fngx` and runs `fngx install`
+   with the options given after `--`.
+
+Why the build runs in the script and not in the program: the build takes
+minutes, installs a compiler and downloads sources, and has its own checks
+and log. Keeping it apart lets `fngx install` be repeated (for example after
+a failed step) without building again, and keeps the program testable.
+`fngx install` only checks that nginx is built and runs.
+
+### The checks (I-4)
+
+| Check | Result if it fails |
+| --- | --- |
+| Operating system and version from `/etc/os-release` | error |
+| cPanel version from `/usr/local/cpanel/version` | error if missing; warning below 134 |
+| `ea-apache24` among the EasyApache 4 packages (`whmapi1 ea4_get_currently_installed_packages`) | error |
+| ea-nginx (package `ea-nginx*` or `/etc/nginx/conf.d/ea-nginx.conf`) | error |
+| Engintron (`/opt/engintron`, its WHM page, `/usr/local/sbin/engintron`) | error |
+| LiteSpeed Web Server (`/usr/local/lsws`) | error |
+| Cpnginx (`/etc/cpnginx`, `/usr/bin/nginxctl`, its cPanel scripts) | error |
+| Another nginx in `/usr/local/nginx` or running as `nginx.service` | error |
+| Leftovers of a removed Cpnginx (see below) | warning or info |
+| nginx built at `/opt/fngx/nginx/sbin/nginx` | error |
+| Ports 80 and 443 used by anything but Apache | error |
+| Apache's planned internal ports used by anything but Apache | error |
+| Apache not on ports 80 and 443 in Tweak Settings (another proxy moved it) | error |
+| Apache's internal ports open in the firewall | warning |
+
+The PHP packages `ea-phpNN-php-litespeed` and `mod_lsapi` are not
+LiteSpeed Web Server and are not reported.
+
+### Leftovers of a removed Cpnginx
+
+Cpnginx's own removal (`install.py remove`) leaves files behind. On the test
+server it left an enabled `nginx.service` whose program no longer exists,
+`/etc/cron.d/cpnginx-cron`, `/etc/logrotate.d/cpnginx`,
+`/etc/ld.so.conf.d/cpnginx-quictls.conf`, `/opt/cpnginx`, `/var/cache/nginx`,
+`/var/log/cpnginx.*` and its source directories `/home/cpnginx-*`. The
+plugin does not need any of them removed: its nginx runs as
+`fngx-nginx.service`, so the name `nginx.service` does not matter.
+
+`install` lists them and touches nothing. With `-clean-cpnginx` it disables
+the stale `nginx.service` and moves the cron and logrotate files to
+`/var/lib/fngx/cpnginx-leftovers/`. Everything else is only listed; remove it
+by hand if you do not need it.
+
+### What install changes
+
+In this order; each step is skipped when it is already done:
+
+1. With `-clean-cpnginx`: the leftovers above.
+2. `/etc/tmpfiles.d/fngx.conf`, which creates `/run/fngx` at boot.
+3. `/etc/systemd/system/fngx-nginx.service`, then `systemctl daemon-reload`.
+4. Every domain that exists now gets **proxy** mode (M-5, I-5): nginx passes
+   all its requests to Apache, so the sites keep working as before,
+   `.htaccess` included. This happens once, at the first installation;
+   domains created later get the default mode (M-4).
+5. `/var/lib/fngx/install.json`: what the installer must remember, such as
+   Apache's original ports.
+6. Enable, described next. `-no-enable` stops before it.
+
+Running `install` again is safe. It is also how to upgrade: it rewrites the
+unit if it changed and restarts nginx if its program changed.
+
+## Enabling and disabling (I-6)
+
+`fngx enable`:
+
+1. sets Apache's ports in WHM's Tweak Settings to the internal ports
+   (`apache_port`, `apache_ssl_port`) with `whmapi1 set_tweaksetting` and
+   rebuilds `httpd.conf` with `/usr/local/cpanel/scripts/rebuildhttpdconf`.
+   Apache keeps running on 80 and 443: that script does not restart it;
+2. builds and applies the nginx configuration of every site;
+3. restarts Apache with `/usr/local/cpanel/scripts/restartsrv_httpd`; it now
+   listens on the internal ports;
+4. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
+5. adds nginx to cPanel's service monitor (chkservd).
+
+Between steps 3 and 4 no program listens on ports 80 and 443 for a moment
+(the time systemd takes to start nginx).
+
+`fngx disable` does the reverse: removes nginx from the monitor, stops and
+disables `fngx-nginx.service`, sets Apache's original ports back and
+restarts Apache. The sites are then served by Apache alone, as without the
+plugin. Settings and generated configuration stay, so `enable` brings
+everything back. `enable` uses the internal ports of the last enable unless
+`-apache-http-port` or `-apache-https-port` is given.
+
+## Ports and the firewall
+
+While nginx is enabled Apache listens on **9080** (HTTP) and **9443**
+(HTTPS) by default, the same ports Cpnginx uses, so a firewall prepared for
+Cpnginx already keeps them closed. Apache keeps the addresses cPanel gave it
+(`0.0.0.0` by default); only the port changes.
+
+These ports must not be reachable from outside: a request sent straight to
+Apache skips nginx, including the blocking of a domain (U-17, decision 30).
+The plugin does not change firewall rules. It checks them after `enable` and
+on `install -check` and warns:
+
+- **CSF**: the ports must not be in `TCP_IN` and `TCP6_IN` of
+  `/etc/csf/csf.conf`. A rule that accepts everything
+  (`-A INPUT -j ACCEPT` or `-A ALLOWIN -j ACCEPT` in `iptables -S`) is
+  reported as well, since it opens every port whatever `TCP_IN` says. CSF in
+  testing mode (`TESTING = "1"`) is reported.
+- **firewalld**: `firewall-cmd --query-port=9080/tcp` must say `no`. Services
+  and rich rules are not checked.
+- **ufw**: no `ALLOW` rule for the ports in `ufw status`.
+- No active firewall: a warning that the ports are probably open.
+
+To close them in CSF, remove the ports from `TCP_IN` and `TCP6_IN` and run
+`csf -r`.
+
+## Service and monitoring
+
+nginx runs as `fngx-nginx.service`. The unit tests the configuration before
+each start (`nginx -t`), restarts nginx if it crashes and reloads it with
+`HUP`; `fngx rebuild` reloads it itself. Logs: `journalctl -u
+fngx-nginx.service` and `/var/log/fngx/nginx/`.
+
+cPanel's chkservd watches it too: `/etc/chkserv.d/fngx-nginx` and the line
+`fngx-nginx:1` in `/etc/chkserv.d/chkservd.conf`, in the form cPanel
+documents for process checks. chkservd restarts nginx with `systemctl` if
+its master process is missing and notifies the administrator.
+
+## Removing (I-7)
+
+`fngx uninstall` (or `./install.sh --uninstall`, which also deletes
+`/usr/local/sbin/fngx`):
+
+1. disables the plugin as above: the sites are served by Apache on 80 and
+   443;
+2. saves `/etc/fngx` (settings and generated configuration) and
+   `/var/lib/fngx` (installer state and moved Cpnginx leftovers) in
+   `/root/fngx-backup-TIME.tar.gz`, readable by root only;
+3. removes the chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
+   `/run/fngx`, `/var/cache/fngx`, `/opt/fngx`, `/etc/fngx` and
+   `/var/lib/fngx`.
+
+What stays: the backup archive, the operation journal `/var/log/fngx/`, and
+the compiler and libraries that `build.sh` installed. Cpnginx leftovers
+moved by `-clean-cpnginx` are not put back (they are in the archive) and
+`nginx.service` stays disabled.
+
+If step 1 fails, nothing is removed. If a removal in step 3 fails, run
+`uninstall` again: each removal is repeatable.
+
+## When something fails
+
+Every operation is a list of steps. When a step fails, the steps already
+done are undone in reverse order: Apache gets its ports back, files written
+are restored or removed, nginx is stopped. The output shows each step
+(`==>`), each undo (`<==`) and the error. If an undo fails too, the message
+says so; fix the cause and run the same command again.
+
+Two things are not undone, because they do not affect the sites: the
+settings of the existing sites (step 4 of install) and the generated nginx
+configuration. A later run reuses them.
+
+Every step, its result and every undo are written to the journal
+`/var/log/fngx/apply.log` (one JSON object per line, `"component":"install"`),
+next to the records of `rebuild`.
+
+| Problem | What to do |
+| --- | --- |
+| `port 80 is used by ...` | Another web server or proxy runs. Remove it or move it. |
+| `Apache is set to ... instead of ports 80 and 443` | Something else moved Apache (another proxy). Remove it, or set the ports back in WHM > Tweak Settings. |
+| `fngx-nginx.service did not start` | `journalctl -u fngx-nginx.service`; then `fngx rebuild -source FILE all`. |
+| Firewall warning | Close Apache's ports in the firewall. The plugin works, but blocked domains can be reached through Apache. |
+
+## Files
+
+| Path | Content |
+| --- | --- |
+| `/usr/local/sbin/fngx` | the program |
+| `/opt/fngx/` | nginx and libmodsecurity ([build.md](build.md)) |
+| `/etc/fngx/settings/` | settings of the server, accounts and domains |
+| `/etc/fngx/nginx/` | generated nginx configuration ([rebuild.md](rebuild.md)) |
+| `/etc/systemd/system/fngx-nginx.service` | the service |
+| `/etc/tmpfiles.d/fngx.conf` | creates `/run/fngx` at boot |
+| `/etc/chkserv.d/fngx-nginx` | chkservd service definition |
+| `/var/lib/fngx/install.json` | installer state: installed, enabled, Apache's original and internal ports |
+| `/var/log/fngx/` | operation journal and nginx logs |
+| `/var/cache/fngx/` | nginx cache |
+
+## Sources and assumptions
+
+Checked in the cPanel documentation or on the test server (CloudLinux 9.9,
+cPanel 134):
+
+- Apache's ports are the Tweak Settings keys `apache_port` and
+  `apache_ssl_port`, default `0.0.0.0:80` and `0.0.0.0:443`
+  ([Tweak Settings: System](https://docs.cpanel.net/whm/server-configuration/tweak-settings/system/),
+  [cpanel.config](https://docs.cpanel.net/knowledge-base/cpanel-product/the-cpanel-config-file/));
+  [`set_tweaksetting`](https://api.docs.cpanel.net/specifications/whm.openapi/configurations/cpanel-set_tweaksetting)
+  stores a key in `/var/cpanel/cpanel.config`. `whmapi1 get_tweaksetting
+  key=apache_port` returns the value (test server).
+- `rebuildhttpdconf` rebuilds `httpd.conf` and does not restart Apache;
+  `restartsrv_httpd` restarts it (their `--help` on the test server).
+  Engintron moves Apache the same way (`set_tweaksetting`, then
+  `rebuildhttpdconf`).
+- chkservd: a service file in `/etc/chkserv.d/` and a `name:1` line in
+  `chkservd.conf` ([TailWatch](https://docs.cpanel.net/knowledge-base/cpanel-product/tailwatch/));
+  the process-check form is the one `lfd` and `apache_php_fpm` use on the
+  test server.
+- The systemd unit follows the
+  [nginx wiki example](https://www.nginx.com/resources/wiki/start/topics/examples/systemd/).
+
+Assumptions, not yet verified:
+
+- whether `set_tweaksetting` alone restarts Apache. The order of steps is
+  safe either way: Apache moves before nginx starts, and nginx stops before
+  Apache moves back;
+- that chkservd needs `restartsrv_chkservd` to read a changed
+  `chkservd.conf`, and that it finds the nginx master process by the name
+  `nginx`;
+- that Apache's process is called `apache2` on Ubuntu (it is `httpd` on
+  CloudLinux);
+- Ubuntu as a whole: the installer was only run against the CloudLinux test
+  server;
+- the default internal ports, the state directory `/var/lib/fngx`, the
+  backup location `/root` and `LimitNOFILE=131072` are proposals of the
+  developer.

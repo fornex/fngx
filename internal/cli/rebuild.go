@@ -192,6 +192,11 @@ func newPipeline(p *paths, source, templates string) (pl *pipeline.Pipeline, clo
 	if err != nil {
 		return nil, nil, fmt.Errorf("source: %w", err)
 	}
+	return newPipelineFrom(p, src, src, templates)
+}
+
+// newPipelineFrom is newPipeline with the cPanel data and the extras given.
+func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
 	st, err := store.Open(p.settings)
 	if err != nil {
 		return nil, nil, fmt.Errorf("settings: %w", err)
@@ -231,7 +236,7 @@ func newPipeline(p *paths, source, templates string) (pl *pipeline.Pipeline, clo
 	srv := render.DefaultServer()
 	srv.PIDFile = p.pid // must match what the engine signals
 	pl, err = pipeline.New(pipeline.Config{
-		Store: st, Source: src, Extras: src, Renderer: r, Server: srv, Engine: eng,
+		Store: st, Source: src, Extras: extras, Renderer: r, Server: srv, Engine: eng,
 		Logger: slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})),
 	})
 	if err != nil {

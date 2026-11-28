@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package install
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"time"
+)
+
+// State is what the installer remembers between operations, in
+// /var/lib/fngx/install.json.
+type State struct {
+	Installed bool `json:"installed"`
+	Enabled   bool `json:"enabled"`
+	// SitesRegistered: the sites that existed at the first installation got
+	// proxy mode (M-5). Done once, so later domains are not caught by it.
+	SitesRegistered bool `json:"sites_registered,omitempty"`
+	// ApacheOriginal are the Tweak Settings values before the plugin first
+	// moved Apache; disable and uninstall restore them (I-6, I-7).
+	ApacheOriginal *ApachePorts `json:"apache_original,omitempty"`
+	// ApacheInternal are the values while nginx is enabled.
+	ApacheInternal *ApachePorts `json:"apache_internal,omitempty"`
+	// NginxSHA256 is the nginx binary nginx was last started with, so an
+	// upgrade knows when to restart it.
+	NginxSHA256 string `json:"nginx_sha256,omitempty"`
+	// Moved are Cpnginx leftovers moved aside by -clean-cpnginx: original
+	// path to the path they were moved to.
+	Moved map[string]string `json:"moved,omitempty"`
+	// DisabledUnits were disabled by -clean-cpnginx.
+	DisabledUnits []string  `json:"disabled_units,omitempty"`
+	Changed       time.Time `json:"changed"`
+}
+
+func loadState(sys System, p Paths) (State, bool, error) {
+	data, err := sys.ReadFile(p.stateFile())
+	if isNotExist(err) {
+		return State{}, false, nil
+	}
+	if err != nil {
+		return State{}, false, err
+	}
+	var s State
+	if err := json.Unmarshal(data, &s); err != nil {
+		return State{}, false, fmt.Errorf("%s: %w", p.stateFile(), err)
+	}
+	return s, true, nil
+}
+
+func saveState(sys System, p Paths, s State, now time.Time) error {
+	s.Changed = now.UTC()
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return sys.WriteFile(p.stateFile(), append(data, '\n'), 0o600)
+}
+
+// undoFunc reverses a step.
+type undoFunc func(ctx context.Context) error
+
+// txn runs the steps of one operation, journals them and undoes the done
+// ones in reverse order when a later step fails.
+type txn struct {
+	op    string
+	log   *slog.Logger
+	out   io.Writer
+	undos []namedUndo
+}
+
+type namedUndo struct {
+	name string
+	fn   undoFunc
+}
+
+// step runs do. A nil undo means the step changed nothing (already in the
+// wanted state) and there is nothing to reverse. A step that fails after a
+// partial change returns its error together with an undo, which the
+// rollback runs first.
+func (t *txn) step(ctx context.Context, name string, do func(ctx context.Context) (undoFunc, error)) error {
+	fmt.Fprintf(t.out, "==> %s\n", name)
+	undo, err := do(ctx)
+	if err != nil {
+		if undo != nil {
+			t.undos = append(t.undos, namedUndo{name, undo})
+		}
+		t.log.Error("step failed", "op", t.op, "step", name, "error", err.Error())
+		fmt.Fprintf(t.out, "    failed: %v\n", err)
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if undo == nil {
+		t.log.Info("step unchanged", "op", t.op, "step", name)
+		fmt.Fprintf(t.out, "    already done\n")
+		return nil
+	}
+	t.log.Info("step done", "op", t.op, "step", name)
+	t.undos = append(t.undos, namedUndo{name, undo})
+	return nil
+}
+
+// rollback undoes the done steps in reverse order. It runs even when ctx
+// is canceled, since stopping halfway would leave the server in between.
+func (t *txn) rollback(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
+	var errs []error
+	for i := len(t.undos) - 1; i >= 0; i-- {
+		u := t.undos[i]
+		fmt.Fprintf(t.out, "<== undo: %s\n", u.name)
+		if err := u.fn(ctx); err != nil {
+			t.log.Error("undo failed", "op", t.op, "step", u.name, "error", err.Error())
+			fmt.Fprintf(t.out, "    undo failed: %v\n", err)
+			errs = append(errs, fmt.Errorf("undo %s: %w", u.name, err))
+			continue
+		}
+		t.log.Info("undo done", "op", t.op, "step", u.name)
+	}
+	t.undos = nil
+	if len(errs) > 0 {
+		return fmt.Errorf("rollback incomplete: %w", errors.Join(errs...))
+	}
+	return nil
+}

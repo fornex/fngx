@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package install
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/pipeline"
+	"github.com/fornex/fngx/internal/render"
+)
+
+// fakeServer is a cPanel server in a directory: files live under Root,
+// commands are simulated. Its state follows what the real commands do as
+// far as the installer depends on it.
+type fakeServer struct {
+	Host
+	t *testing.T
+
+	mu sync.Mutex
+	// Tweak Settings values, the values httpd.conf was built from, and the
+	// ports Apache listens on.
+	tweaks       map[string]string
+	httpdConf    ApachePorts
+	apacheListen []uint16
+	apacheUp     bool
+	eaPackages   []string
+	units        map[string]*fakeUnit
+	// other listeners: port -> process name
+	others   map[uint16]string
+	iptables string
+	// fail makes a command fail: key is the command line, value how many
+	// more calls fail (-1: always).
+	fail  map[string]int
+	calls []string
+}
+
+type fakeUnit struct {
+	loaded, enabled, active bool
+	execPath                string
+	startFails              bool
+}
+
+func newFakeServer(t *testing.T) *fakeServer {
+	t.Helper()
+	s := &fakeServer{
+		Host:         Host{Root: t.TempDir()},
+		t:            t,
+		tweaks:       map[string]string{keyApachePort: "0.0.0.0:80", keyApacheSSLPort: "0.0.0.0:443"},
+		httpdConf:    ApachePorts{HTTP: "0.0.0.0:80", HTTPS: "0.0.0.0:443"},
+		apacheListen: []uint16{80, 443},
+		apacheUp:     true,
+		eaPackages:   []string{"ea-apache24", "ea-apache24-mod_remoteip", "ea-php83-php-litespeed"},
+		units:        map[string]*fakeUnit{},
+		others:       map[uint16]string{8080: "crowdsec"},
+		fail:         map[string]int{},
+	}
+	p := DefaultPaths()
+	s.write(p.OSRelease, "NAME=\"CloudLinux\"\nID=\"cloudlinux\"\nVERSION_ID=\"9.9\"\nPRETTY_NAME=\"CloudLinux 9.9\"\n")
+	s.write(p.CPanelVersion, "11.134.0.78\n")
+	s.write(p.Nginx, "nginx binary v1")
+	s.write(p.Chkserv+"/chkservd.conf", "httpd:1\nnamed:0\nlfd:1\n")
+	// TCP_IN of the test server: Apache's internal ports are not listed.
+	s.write(p.CSFConf, "TESTING = \"0\"\nTCP_IN = \"20,21,25,53,80,110,143,443,465,587,993,995,2077,2078,2079,2080,2082,2083,2086,2095,2096,20022,49152:65534\"\nIPV6 = \"1\"\nTCP6_IN = \"20,21,80,443,49152:65534\"\n")
+	s.iptables = "-P INPUT DROP\n-N ALLOWIN\n-A INPUT -j ALLOWIN\n"
+	s.units["csf.service"] = &fakeUnit{loaded: true, enabled: true, active: true}
+	return s
+}
+
+func (s *fakeServer) write(p, content string) {
+	s.t.Helper()
+	full := filepath.Join(s.Root, p)
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *fakeServer) read(p string) string {
+	s.t.Helper()
+	data, err := os.ReadFile(filepath.Join(s.Root, p)) //nolint:gosec // test fixture under t.TempDir
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func (s *fakeServer) has(p string) bool {
+	_, err := os.Lstat(filepath.Join(s.Root, p))
+	return err == nil
+}
+
+func (s *fakeServer) unit(name string) *fakeUnit {
+	u, ok := s.units[name]
+	if !ok {
+		u = &fakeUnit{}
+		s.units[name] = u
+	}
+	return u
+}
+
+func (s *fakeServer) called(prefix string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, c := range s.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// Run simulates the commands the installer uses.
+func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	line := strings.Join(append([]string{filepath.Base(name)}, args...), " ")
+	s.calls = append(s.calls, line)
+	for k, n := range s.fail {
+		if strings.HasPrefix(line, k) && n != 0 {
+			s.fail[k] = n - 1
+			return nil, fmt.Errorf("%s: simulated failure", line)
+		}
+	}
+	p := DefaultPaths()
+	switch filepath.Base(name) {
+	case "whmapi1":
+		return s.whmapi(args)
+	case filepath.Base(p.RebuildHTTPDConf):
+		s.httpdConf = ApachePorts{HTTP: s.tweaks[keyApachePort], HTTPS: s.tweaks[keyApacheSSLPort]}
+		return nil, nil
+	case filepath.Base(p.RestartHTTPD):
+		h, hs, err := s.httpdConf.ports()
+		if err != nil {
+			return nil, err
+		}
+		for _, port := range []uint16{h, hs} {
+			if s.portUsedByOther(port) {
+				s.apacheUp, s.apacheListen = false, nil
+				return nil, fmt.Errorf("httpd: port %d in use", port)
+			}
+		}
+		s.apacheUp, s.apacheListen = true, []uint16{h, hs}
+		return nil, nil
+	case filepath.Base(p.RestartChkservd), "systemd-tmpfiles", "ufw":
+		if filepath.Base(name) == "ufw" {
+			return nil, fmt.Errorf("ufw: not found")
+		}
+		return nil, nil
+	case filepath.Base(p.Nginx):
+		return []byte("nginx version: nginx/1.30.8\n"), nil
+	case "ss":
+		return []byte(s.ss()), nil
+	case "iptables", "ip6tables":
+		return []byte(s.iptables), nil
+	case "firewall-cmd":
+		return []byte("no\n"), fmt.Errorf("exit status 1")
+	case "systemctl":
+		return s.systemctl(args)
+	}
+	return nil, fmt.Errorf("unexpected command %q", line)
+}
+
+func (s *fakeServer) portUsedByOther(port uint16) bool {
+	if _, ok := s.others[port]; ok {
+		return true
+	}
+	u := s.units[UnitName]
+	return u != nil && u.active && (port == 80 || port == 443)
+}
+
+func (s *fakeServer) whmapi(args []string) ([]byte, error) {
+	ok := func(data any) ([]byte, error) {
+		return json.Marshal(map[string]any{"metadata": map[string]any{"result": 1, "reason": "OK"}, "data": data})
+	}
+	fn := args[1]
+	kv := map[string]string{}
+	for _, a := range args[2:] {
+		k, v, _ := strings.Cut(a, "=")
+		kv[k] = v
+	}
+	switch fn {
+	case "ea4_get_currently_installed_packages":
+		return ok(map[string]any{"packages": s.eaPackages})
+	case "get_tweaksetting":
+		return ok(map[string]any{"tweaksetting": map[string]any{"key": kv["key"], "value": s.tweaks[kv["key"]]}})
+	case "set_tweaksetting":
+		s.tweaks[kv["key"]] = kv["value"]
+		return ok(nil)
+	}
+	return nil, fmt.Errorf("unexpected whmapi1 %s", fn)
+}
+
+func (s *fakeServer) ss() string {
+	var b strings.Builder
+	line := func(port uint16, proc string) {
+		fmt.Fprintf(&b, "LISTEN 0      511          0.0.0.0:%d       0.0.0.0:*    users:((\"%s\",pid=1,fd=5),(\"%s\",pid=2,fd=5))\n", port, proc, proc)
+	}
+	if s.apacheUp {
+		for _, port := range s.apacheListen {
+			line(port, "httpd")
+		}
+	}
+	if u := s.units[UnitName]; u != nil && u.active {
+		line(80, "nginx")
+		line(443, "nginx")
+	}
+	for port, proc := range s.others {
+		line(port, proc)
+	}
+	return b.String()
+}
+
+func (s *fakeServer) systemctl(args []string) ([]byte, error) {
+	units := slices.DeleteFunc(slices.Clone(args[1:]), func(a string) bool { return strings.HasPrefix(a, "-") })
+	switch args[0] {
+	case "daemon-reload":
+		u := s.unit(UnitName)
+		u.loaded = s.has(DefaultPaths().Unit)
+		return nil, nil
+	case "show":
+		u := s.units[units[0]]
+		if u == nil || !u.loaded {
+			return []byte("LoadState=not-found\nActiveState=inactive\nUnitFileState=\nFragmentPath=\nExecStart=\n"), nil
+		}
+		state := func(b bool, y, n string) string {
+			if b {
+				return y
+			}
+			return n
+		}
+		return []byte(fmt.Sprintf("LoadState=loaded\nActiveState=%s\nUnitFileState=%s\nFragmentPath=/etc/systemd/system/%s\nExecStart={ path=%s ; argv[]=%s ; ignore_errors=no }\n",
+			state(u.active, "active", "inactive"), state(u.enabled, "enabled", "disabled"), units[0], u.execPath, u.execPath)), nil
+	case "is-active":
+		if u := s.units[units[0]]; u != nil && u.active {
+			return []byte("active\n"), nil
+		}
+		return []byte("inactive\n"), fmt.Errorf("exit status 3")
+	case "enable", "disable", "restart", "start", "stop":
+		u := s.units[units[0]]
+		if u == nil || !u.loaded {
+			return nil, fmt.Errorf("Unit %s not found", units[0])
+		}
+		now := slices.Contains(args, "--now")
+		switch args[0] {
+		case "enable":
+			u.enabled = true
+		case "disable":
+			u.enabled = false
+		}
+		if (args[0] == "enable" && now) || args[0] == "start" || args[0] == "restart" {
+			if units[0] == UnitName && (u.startFails || (s.apacheUp && (slices.Contains(s.apacheListen, 80) || slices.Contains(s.apacheListen, 443)))) {
+				u.active = false
+				return nil, fmt.Errorf("Job for %s failed", units[0])
+			}
+			u.active = true
+		}
+		if (args[0] == "disable" && now) || args[0] == "stop" {
+			u.active = false
+		}
+		return nil, nil
+	}
+	if args[0] == "is-active" {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("unexpected systemctl %v", args)
+}
+
+// fakeSource is the cPanel data: two accounts; Apache's address as the
+// cPanel reader gives it before the move.
+type fakeSource struct {
+	accounts map[model.User][]model.Domain
+	badUser  model.User
+}
+
+func newFakeSource() *fakeSource {
+	return &fakeSource{accounts: map[model.User][]model.Domain{
+		"user1": {"example.com", "shop.example.com"},
+		"user2": {"example.org"},
+	}}
+}
+
+func (f *fakeSource) Server(context.Context) (pipeline.ServerData, error) {
+	return pipeline.ServerData{Apache: &render.Apache{
+		HTTP:  netip.MustParseAddrPort("192.0.2.10:80"),
+		HTTPS: netip.MustParseAddrPort("192.0.2.10:443"),
+	}}, nil
+}
+
+func (f *fakeSource) Users(context.Context) ([]model.User, error) {
+	var us []model.User
+	for u := range f.accounts {
+		us = append(us, u)
+	}
+	slices.Sort(us)
+	return us, nil
+}
+
+func (f *fakeSource) Account(_ context.Context, u model.User) (pipeline.Account, error) {
+	if u == f.badUser {
+		return pipeline.Account{}, fmt.Errorf("account %s: broken userdata", u)
+	}
+	a := pipeline.Account{User: u}
+	for _, d := range f.accounts[u] {
+		a.Domains = append(a.Domains, pipeline.Domain{Name: d})
+	}
+	return a, nil
+}
+
+func (f *fakeSource) Owner(context.Context, model.Domain) (model.User, error) {
+	return "", pipeline.ErrNotFound
+}
+
+// rig is an installer on a fake server.
+type rig struct {
+	srv     *fakeServer
+	src     *fakeSource
+	store   *store.Store
+	journal *bytes.Buffer
+	out     *bytes.Buffer
+	// rebuilds records Apache's address each rebuild saw.
+	rebuilds    []render.Apache
+	rebuildFail error
+	cfg         Config
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	r := &rig{srv: newFakeServer(t), src: newFakeSource(), journal: &bytes.Buffer{}, out: &bytes.Buffer{}}
+	st, err := store.Open(filepath.Join(t.TempDir(), "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.store = st
+	now := time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)
+	r.cfg = Config{
+		Sys: r.srv, Paths: DefaultPaths(), Out: r.out, Source: r.src, Store: st,
+		Log: slog.New(slog.NewJSONHandler(r.journal, nil)),
+		Now: func() time.Time { now = now.Add(time.Second); return now },
+		Rebuild: func(ctx context.Context, src pipeline.Source) (*pipeline.Report, error) {
+			sd, err := src.Server(ctx)
+			if err != nil {
+				return nil, err
+			}
+			r.rebuilds = append(r.rebuilds, *sd.Apache)
+			if r.rebuildFail != nil {
+				return nil, r.rebuildFail
+			}
+			return &pipeline.Report{ID: "op1", Applied: true, Domains: []pipeline.DomainResult{
+				{Domain: "example.com", Outcome: pipeline.OutcomeApplied},
+			}}, nil
+		},
+	}
+	return r
+}
+
+func (r *rig) installer(t *testing.T) *Installer {
+	t.Helper()
+	in, err := New(r.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+func (r *rig) state(t *testing.T) State {
+	t.Helper()
+	st, _, err := loadState(r.srv, DefaultPaths())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}

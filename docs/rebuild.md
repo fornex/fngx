@@ -33,7 +33,7 @@ Options go before the target. The path options and their defaults:
 | --- | --- | --- |
 | `-settings` | `/etc/fngx/settings` | settings directory |
 | `-root` | `/etc/fngx/nginx` | generated configuration; nginx runs with `-c ROOT/live/nginx.conf` |
-| `-nginx` | `/usr/local/fngx/sbin/nginx` | nginx binary |
+| `-nginx` | `/opt/fngx/nginx/sbin/nginx` | nginx binary (installed by `build/nginx/build.sh`) |
 | `-pid` | `/run/fngx/nginx.pid` | nginx PID file |
 | `-log` | `/var/log/fngx/apply.log` | operation journal |
 

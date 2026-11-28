@@ -75,3 +75,24 @@ func TestCommandNamesUnique(t *testing.T) {
 		seen[c.name] = true
 	}
 }
+
+// I-1, I-6, I-7: usage errors of the lifecycle commands change nothing.
+func TestLifecycleUsage(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"install"}, "-source is required"},
+		{[]string{"enable"}, "-source is required"},
+		{[]string{"disable", "x"}, "unexpected arguments"},
+		{[]string{"uninstall", "-check"}, "flag provided but not defined"},
+		{[]string{"install", "-check", "-apache-http-port", "80"}, "nginx needs it"},
+		{[]string{"install", "-check", "-apache-http-port", "70000"}, "out of range"},
+		{[]string{"install", "-check", "-settings", "relative"}, "not an absolute path"},
+	} {
+		var out, errOut bytes.Buffer
+		if code := Run(tc.args, &out, &errOut); code != ExitUsage || !strings.Contains(errOut.String(), tc.want) {
+			t.Errorf("%v: code %d, stderr %q; want %d and %q", tc.args, code, errOut.String(), ExitUsage, tc.want)
+		}
+	}
+}
