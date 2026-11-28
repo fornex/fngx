@@ -329,7 +329,7 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 	t.log.Info("operation done", "op", t.op)
 	if in.cfg.CleanCpnginx {
 		// The leftovers found before were moved: report what is left now.
-		f = slices.DeleteFunc(f, func(x Finding) bool { return x.Code == "cpnginx-leftover" })
+		f = slices.DeleteFunc(f, func(x Finding) bool { return x.Code == "cpnginx-leftover" || x.Code == "nginx-unit" })
 		checker{sys: in.sys, p: in.p}.checkLeftovers(ctx, &f)
 	}
 	if st.Enabled {
