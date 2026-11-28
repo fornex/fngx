@@ -299,13 +299,21 @@ func TestUninstall(t *testing.T) {
 	s.write("/etc/fngx/settings/.lock", "")
 	s.write("/opt/fngx/modsecurity/lib/libmodsecurity.so", "x")
 	s.write("/var/cache/fngx/proxy/x", "x")
+	// A PHP version set up with "php add" (PHP-2), its master running.
+	s.write("/etc/fngx/php-fpm/ea-php83/php-fpm.conf", "[global]")
+	s.write(DefaultPaths().PHPUnit, "[Unit]")
+	php := &fakeUnit{loaded: true, enabled: true, active: true}
+	s.units["fngx-php-fpm@ea-php83.service"] = php
 	archive, err := r.installer(t).Uninstall(ctx)
 	if err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, r.out)
 	}
 	assertApache(t, s, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
 	p := DefaultPaths()
-	for _, f := range []string{p.Unit, p.TmpFiles, p.Etc, p.Opt, p.Cache, p.State, "/etc/chkserv.d/fngx-nginx"} {
+	if php.active || php.enabled {
+		t.Errorf("PHP-FPM master left running: %+v", php)
+	}
+	for _, f := range []string{p.Unit, p.PHPUnit, p.TmpFiles, p.Etc, p.Opt, p.Cache, p.State, "/etc/chkserv.d/fngx-nginx"} {
 		if s.has(f) {
 			t.Errorf("%s left behind", f)
 		}

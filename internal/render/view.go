@@ -104,6 +104,9 @@ type StaticData struct {
 // PHPData describes the PHP-FPM pool (M-9).
 type PHPData struct {
 	Pass Arg // fastcgi_pass target: unix:/path/to/socket
+	// ReadTimeout is the fastcgi_read_timeout value ("60s", PHP-5); nil
+	// leaves the nginx default.
+	ReadTimeout *Arg
 }
 
 // MainData is the root of the main file template.
@@ -240,6 +243,9 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	}
 	if mode == model.ModeNginx {
 		v.PHP = &PHPData{Pass: mustArg("php socket", "unix:"+d.PHPSocket)}
+		if t := d.Settings.PHP.FCGIReadTimeout.Value; t > 0 {
+			v.PHP.ReadTimeout = argPtr(mustArg("fastcgi read timeout", strconv.Itoa(t)+"s"))
+		}
 		if app := d.Settings.AppTemplate.Value; app != model.TemplateNone {
 			v.App = argPtr(mustArg("app template", appPath(app)))
 		}

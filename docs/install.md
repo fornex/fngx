@@ -220,7 +220,10 @@ its master process is missing and notifies the administrator.
 2. saves `/etc/fngx` (settings and generated configuration) and
    `/var/lib/fngx` (installer state and moved Cpnginx leftovers) in
    `/root/fngx-backup-TIME.tar.gz`, readable by root only;
-3. removes the chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
+3. stops and disables the PHP-FPM masters of nginx mode
+   (`fngx-php-fpm@<version>.service`, [php-fpm.md](php-fpm.md)) and removes
+   their template unit; removes the chkservd entry, the unit,
+   `/etc/tmpfiles.d/fngx.conf`,
    `/run/fngx`, `/var/cache/fngx`, `/opt/fngx`, `/etc/fngx` and
    `/var/lib/fngx`.
 

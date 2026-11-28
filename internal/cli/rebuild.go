@@ -22,6 +22,7 @@ import (
 	"github.com/fornex/fngx/internal/cpanel"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/pipeline/fixture"
 	"github.com/fornex/fngx/internal/product"
@@ -186,9 +187,9 @@ func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline
 var openCPanel = func() (*cpanel.Source, error) { return cpanel.New(cpanel.Config{}) }
 
 // openSource opens the cPanel data (A-1), or the fixture file when one is
-// given. The cPanel reader provides no Extras yet: PHP-FPM sockets, rules
-// and application templates come from their own parts of the plugin,
-// which do not exist yet.
+// given. With the cPanel data, the PHP-FPM pools of the server provide
+// the Extras (section 6); rules and application templates come from their
+// own parts of the plugin, which do not exist yet.
 func openSource(fixtureFile string) (pipeline.Source, pipeline.Extras, func(), error) {
 	if fixtureFile != "" {
 		src, err := fixture.Load(fixtureFile)
@@ -201,7 +202,12 @@ func openSource(fixtureFile string) (pipeline.Source, pipeline.Extras, func(), e
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return src, nil, func() { _ = src.Close() }, nil
+	php, err := newPHPManager(phpfpm.DefaultRoot)
+	if err != nil {
+		_ = src.Close()
+		return nil, nil, nil, fmt.Errorf("php-fpm: %w", err)
+	}
+	return src, php, func() { _ = src.Close() }, nil
 }
 
 // newPipeline builds the pipeline of rebuild and domain. closeLog closes
@@ -260,9 +266,13 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 	}
 	srv := render.DefaultServer()
 	srv.PIDFile = p.pid // must match what the engine signals
+	logger := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if m, ok := extras.(*phpfpm.Manager); ok {
+		m.SetLogger(logger)
+	}
 	pl, err = pipeline.New(pipeline.Config{
 		Store: st, Source: src, Extras: extras, Renderer: r, Server: srv, Engine: eng,
-		Logger: slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})),
+		Logger: logger,
 	})
 	if err != nil {
 		return nil, nil, err

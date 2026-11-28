@@ -106,6 +106,7 @@ const (
 func Fields() []Field {
 	out := append([]Field{FieldMode, FieldPHPVersion, FieldAppTemplate, FieldCache}, firewallFields()...)
 	out = append(out, cacheFields()...)
+	out = append(out, phpFields()...)
 	return append(out, stateFields()...)
 }
 
@@ -143,6 +144,9 @@ func builtinAccess(f Field) Access {
 	if a, ok := cacheAccess(f); ok {
 		return a
 	}
+	if a, ok := phpAccess(f); ok {
+		return a
+	}
 	if isStateField(f) {
 		return AccessAdmin
 	}
@@ -161,6 +165,9 @@ type Settings struct {
 	FirewallSettings
 	// CacheSettings is embedded the same way ("cache_*", C-4 to C-6).
 	CacheSettings
+	// PHPSettings is embedded the same way ("php_*", "fpm_*", "fcgi_*";
+	// PHP-3, PHP-5).
+	PHPSettings
 	// DomainState holds the domain states (U-14); domain layer only.
 	DomainState
 }
@@ -177,7 +184,7 @@ func (s Settings) Validate() error {
 	if s.AppTemplate != nil {
 		errs = append(errs, s.AppTemplate.Validate())
 	}
-	errs = append(errs, s.FirewallSettings.validate(), s.CacheSettings.validate())
+	errs = append(errs, s.FirewallSettings.validate(), s.CacheSettings.validate(), s.PHPSettings.validate())
 	return errors.Join(errs...)
 }
 
@@ -209,6 +216,7 @@ func (s Settings) Diff(o Settings) []Field {
 	}
 	out = append(out, s.FirewallSettings.diff(o.FirewallSettings)...)
 	out = append(out, s.CacheSettings.diff(o.CacheSettings)...)
+	out = append(out, s.PHPSettings.diff(o.PHPSettings)...)
 	return append(out, s.diffState(o.DomainState)...)
 }
 
@@ -227,11 +235,13 @@ type Server struct {
 	// DomainState holds the request limit profile and the technical
 	// domain suffixes of the domain states (U-14, U-16).
 	DomainState ServerDomainState `json:"domain_state,omitzero"`
+	// PHP holds the PHP settings that exist only on the server (PHP-3).
+	PHP ServerPHP `json:"php,omitzero"`
 }
 
 // Validate checks the defaults and the access table.
 func (s Server) Validate() error {
-	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), checkServerState(s)}
+	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), s.PHP.Validate(), checkServerState(s)}
 	for f, a := range s.Access {
 		errs = append(errs, f.Validate(), a.Validate())
 	}
@@ -263,6 +273,7 @@ type Effective struct {
 	Cache       Resolved[bool]
 	CacheTuning CacheEffective
 	Firewall    FirewallEffective
+	PHP         PHPEffective
 	State       StateEffective
 }
 
@@ -297,6 +308,7 @@ func Resolve(srv Server, user, domain Settings) Effective {
 		Cache:       resolveCacheOn(srv, mode.Value, pick(srv.AccessFor(FieldCache), BuiltinCache, d.Cache, user.Cache, domain.Cache)),
 		CacheTuning: resolveCacheTuning(srv, user.CacheSettings, domain.CacheSettings),
 		Firewall:    resolveFirewall(srv, user.FirewallSettings, domain.FirewallSettings),
+		PHP:         resolvePHP(srv, user.PHPSettings, domain.PHPSettings),
 		State:       resolveState(domain.DomainState),
 	}
 }
@@ -347,7 +359,7 @@ func CheckClientChange(srv Server, before, after Settings) error {
 	}
 	var denied []string
 	for _, f := range before.Diff(after) {
-		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) {
+		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) || !clientMayChangePHP(srv, f, after) {
 			denied = append(denied, string(f))
 		}
 	}

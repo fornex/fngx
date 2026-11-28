@@ -69,6 +69,8 @@ type fileApache struct {
 type fileAccount struct {
 	User    string       `json:"user"`
 	Domains []fileDomain `json:"domains"`
+	// Suspended: cPanel has the account suspended (PHP-8).
+	Suspended bool `json:"suspended"`
 }
 
 type fileDomain struct {
@@ -188,7 +190,7 @@ func Parse(data []byte) (*Source, error) {
 		if _, dup := s.accounts[u]; dup {
 			return nil, fmt.Errorf("accounts[%d]: user %q listed twice", i, u)
 		}
-		acct := pipeline.Account{User: u}
+		acct := pipeline.Account{User: u, Suspended: fa.Suspended}
 		for j, fd := range in.Accounts[i].Domains {
 			where := fmt.Sprintf("accounts[%d].domains[%d]", i, j)
 			// Names are passed through unchecked on purpose: the pipeline
@@ -277,6 +279,6 @@ func (s *Source) AppTemplates(context.Context) (map[model.TemplateName]string, e
 }
 
 // Domain implements pipeline.Extras.
-func (s *Source) Domain(_ context.Context, u model.User, d model.Domain, _ model.Effective) (pipeline.DomainExtras, error) {
-	return s.extras[ownedDomain{u, d}], nil
+func (s *Source) Domain(_ context.Context, u model.User, d pipeline.Domain, _ model.Effective) (pipeline.DomainExtras, error) {
+	return s.extras[ownedDomain{u, d.Name}], nil
 }

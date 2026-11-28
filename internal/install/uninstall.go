@@ -13,6 +13,8 @@ import (
 	"path"
 	"strings"
 
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/product"
 )
 
@@ -106,6 +108,9 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 			return true, in.daemonReload(ctx)
 		}
 		return false, nil
+	})
+	remove("stop the PHP-FPM masters", func(ctx context.Context) (bool, error) {
+		return in.removePHPFPM(ctx)
 	})
 	for _, p := range append([]string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt}, in.ownDirs(st)...) {
 		remove("remove "+p, func(context.Context) (bool, error) {
@@ -265,4 +270,36 @@ func (in *Installer) checkApacheBack(ctx context.Context, st State) error {
 		return fmt.Errorf("apache is set to %s and %s and the original ports are not known (no installer state); set them back to 80 and 443 in WHM > Tweak Settings first", cur.HTTP, cur.HTTPS)
 	}
 	return nil
+}
+
+// removePHPFPM stops and disables the plugin's PHP-FPM masters, one per
+// version set up under PHPRoot (PHP-2), and removes their template unit.
+// The configuration goes with /etc/fngx; systemd removes the sockets when
+// a master stops (RuntimeDirectory).
+func (in *Installer) removePHPFPM(ctx context.Context) (bool, error) {
+	confs, err := in.sys.Glob(path.Join(in.p.PHPRoot, "*", "php-fpm.conf"))
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for _, c := range confs {
+		v, err := phpfpm.ParseVersion(model.PHPVersion(path.Base(path.Dir(c))))
+		if err != nil {
+			continue
+		}
+		if _, err := in.sys.Run(ctx, "systemctl", "disable", "--now", "--", phpfpm.Unit(v)); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	if exists(in.sys, in.p.PHPUnit) {
+		if err := in.sys.Remove(in.p.PHPUnit); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	if changed {
+		return true, in.daemonReload(ctx)
+	}
+	return false, nil
 }

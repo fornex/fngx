@@ -3,7 +3,10 @@
 package install
 
 import (
+	"path"
+
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -46,6 +49,8 @@ type Paths struct {
 
 	// System files the plugin adds.
 	Unit     string
+	PHPUnit  string // systemd template unit of the PHP-FPM masters (PHP-2)
+	PHPRoot  string // PHP-FPM configuration, one directory per version
 	TmpFiles string
 	Chkserv  string // /etc/chkserv.d
 
@@ -81,6 +86,8 @@ func DefaultPaths() Paths {
 		Backups:  "/root",
 
 		Unit:     "/etc/systemd/system/" + UnitName,
+		PHPUnit:  path.Join(phpfpm.DefaultUnitDir, phpfpm.UnitTemplate),
+		PHPRoot:  phpfpm.DefaultRoot,
 		TmpFiles: "/etc/tmpfiles.d/" + n + ".conf",
 		Chkserv:  "/etc/chkserv.d",
 

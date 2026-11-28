@@ -104,8 +104,9 @@ type fx struct {
 }
 
 type fxAccount struct {
-	User    string     `json:"user"`
-	Domains []fxDomain `json:"domains"`
+	User      string     `json:"user"`
+	Domains   []fxDomain `json:"domains"`
+	Suspended bool       `json:"suspended,omitempty"`
 }
 
 type fxDomain struct {
