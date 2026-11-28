@@ -21,11 +21,12 @@ import (
 // server with 10 000 domains (N-1) stays far below this.
 const maxFileSize = 16 << 20
 
-// readFile reads a regular file under the source root. Symbolic links are
-// refused for the file itself: cPanel writes these files in place, and a
-// link there is not cPanel's. A FIFO, device or directory is refused
-// before it is opened, so it cannot block the reader, and a file larger
-// than maxFileSize is refused. os.Root keeps relative paths inside
+// readFile reads a regular file under the source root. The file itself
+// must not be a symbolic link (cPanel writes these files in place, and a
+// link there is not cPanel's), a FIFO, device or directory: Lstat checks
+// that before the file is opened, so a FIFO cannot block the reader, and
+// os.SameFile after opening makes sure the file opened is the one
+// checked. A file larger than maxFileSize is refused. os.Root keeps relative paths inside
 // Config.Root; on a server Config.Root is "/", so what keeps a path
 // inside the cPanel directories is that every name used in one is
 // checked first (model.ParseUser, model.ParseDomain).
@@ -37,16 +38,18 @@ func (s *Source) readFile(name string) ([]byte, error) {
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("/%s: not a regular file", name)
 	}
-	f, err := s.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	// O_NONBLOCK in case the entry was swapped for a FIFO after Lstat.
+	f, err := s.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	if st, err = f.Stat(); err != nil {
+	fst, err := f.Stat()
+	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("/%s: not a regular file", name)
+	if !os.SameFile(st, fst) {
+		return nil, fmt.Errorf("/%s: changed while being opened", name)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	if err != nil {
@@ -58,8 +61,10 @@ func (s *Source) readFile(name string) ([]byte, error) {
 	return data, nil
 }
 
-// isRegular reports whether name is a regular file (not a symbolic link)
-// under the root. A missing file is (false, nil).
+// isRegular reports whether name exists as a regular file under the root.
+// A missing file is (false, nil); an entry that exists but is not a
+// regular file (a symbolic link, directory or FIFO) is an error, so that
+// it cannot silently count as missing.
 func (s *Source) isRegular(name string) (bool, error) {
 	st, err := s.root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -68,7 +73,10 @@ func (s *Source) isRegular(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return st.Mode().IsRegular(), nil
+	if !st.Mode().IsRegular() {
+		return false, fmt.Errorf("/%s: not a regular file", name)
+	}
+	return true, nil
 }
 
 // readYAML decodes a cPanel YAML file into v. Fields v does not name are

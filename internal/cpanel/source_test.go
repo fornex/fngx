@@ -506,3 +506,25 @@ func TestFIFORefused(t *testing.T) {
 		}
 	}
 }
+
+// An _SSL entry that is not a regular file must not silently turn HTTPS
+// off.
+func TestNonRegularSSLEntry(t *testing.T) {
+	root := copyTree(t)
+	ssl := filepath.Join(root, "var/cpanel/userdata/user1/shop.example.com_SSL")
+	if err := os.Remove(ssl); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("shop.example.com", ssl); err != nil {
+		t.Fatal(err)
+	}
+	a, err := open(t, root).Account(context.Background(), "user1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range a.Domains {
+		if d.Name == "shop.example.com" && (d.Err == nil || d.DocRoot == "") {
+			t.Errorf("symlinked _SSL: %+v", d)
+		}
+	}
+}

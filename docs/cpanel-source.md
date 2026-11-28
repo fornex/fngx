@@ -140,7 +140,9 @@ in that search, the domain fails instead of being removed.
   service name (`addon.example.com`) too; nginx serves it only to block
   it. Serving it normally needs the pipeline to check it the way it checks
   it for blocking (the account's technical name, collisions with other
-  domains); a decision for the customer.
+  domains); a decision for the customer. Its `www.` name is in
+  `serveralias` and stays an ordinary alias: it is served, and blocked
+  with the domain even when the service name itself is left open.
 - **PHP version and PHP-FPM sockets** come from their own part of the
   plugin (PHP-1, PHP-4); until it exists, domains in nginx mode fail for
   lack of a socket.

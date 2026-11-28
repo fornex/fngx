@@ -186,6 +186,12 @@ the virtual host of a subdomain of the main domain, and that subdomain is
 the service name ([cpanel-source.md](cpanel-source.md#domains)). The
 fixture source takes it as `service_name`.
 
+When cPanel's data of a blocked domain is only partly readable (its
+address or certificate file), the domain is still rendered blocked, with a
+warning; without the certificate it is blocked over HTTP only, and HTTPS
+connections to it are refused by the default server. Unblocking such a
+domain fails until the data is fixed, so it stays blocked.
+
 ### Known bypass (U-17)
 
 A blocked site can still be reached on Apache's own ports if they are open

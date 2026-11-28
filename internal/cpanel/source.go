@@ -94,10 +94,11 @@ type Source struct {
 	cfg  Config
 	root *os.Root
 
-	owners    map[model.Domain]model.User   // from /etc/userdomains, read on first use
-	primary   map[model.Domain][]model.User // from every account, built on first need
-	dedicated []netip.Addr                  // from whmapi1 listips, read on first use
-	dedLoaded bool
+	owners     map[model.Domain]model.User   // from /etc/userdomains, read on first use
+	primary    map[model.Domain][]model.User // from every account, built on first need
+	primaryErr error
+	dedicated  []netip.Addr // from whmapi1 listips, read on first use
+	dedLoaded  bool
 }
 
 var _ pipeline.Source = (*Source)(nil)
@@ -167,7 +168,9 @@ func (s *Source) Owner(ctx context.Context, d model.Domain) (model.User, error) 
 	if s.owners == nil {
 		owners, err := s.readOwners()
 		if err != nil {
-			// Only the fast path is lost.
+			// Only the fast path is lost; the answer still comes from the
+			// account lists, just more slowly. The Source has no logger to
+			// report it to.
 			owners = map[model.Domain]model.User{}
 		}
 		s.owners = owners
@@ -177,12 +180,11 @@ func (s *Source) Owner(ctx context.Context, d model.Domain) (model.User, error) 
 			return u, nil
 		}
 	}
-	if s.primary == nil {
-		idx, err := s.primaryIndex(ctx)
-		if err != nil {
-			return "", fmt.Errorf("domain %q: %w", d, err)
-		}
-		s.primary = idx
+	if s.primary == nil && s.primaryErr == nil {
+		s.primary, s.primaryErr = s.primaryIndex(ctx)
+	}
+	if s.primaryErr != nil {
+		return "", fmt.Errorf("domain %q: %w", d, s.primaryErr)
 	}
 	switch us := s.primary[d]; len(us) {
 	case 0:
