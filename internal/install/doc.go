@@ -8,11 +8,13 @@
 //	install    checks the server (I-4), registers the existing sites in
 //	           proxy mode (M-5, I-5), writes the systemd unit and enables
 //	           nginx
-//	enable     moves Apache to internal ports through cPanel's Tweak
-//	           Settings, applies a full rebuild, starts nginx on 80/443 and
-//	           adds it to cPanel's service monitor (I-6, M-6)
-//	disable    stops nginx and returns Apache to its original ports, so the
-//	           sites are served by Apache alone (I-6)
+//	enable     applies a full rebuild, makes Apache take the visitor
+//	           address from nginx (mod_remoteip), moves Apache to internal
+//	           ports through cPanel's Tweak Settings, starts nginx on
+//	           80/443 and adds it to cPanel's service monitor (I-6, M-6)
+//	disable    stops nginx, removes the mod_remoteip file and returns
+//	           Apache to its original ports, so the sites are served by
+//	           Apache alone (I-6)
 //	uninstall  disables, saves the settings and generated configuration in
 //	           a backup archive and removes what install created (I-7)
 //

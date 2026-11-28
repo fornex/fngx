@@ -113,6 +113,18 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 	remove("stop the PHP-FPM masters", func(ctx context.Context) (bool, error) {
 		return in.removePHPFPM(ctx)
 	})
+	// disable removed the mod_remoteip file; this is for a state file that
+	// was lost. Apache is on its original ports by now (checkApacheBack).
+	remove("remove "+in.p.RemoteIP, func(ctx context.Context) (bool, error) {
+		if !exists(in.sys, in.p.RemoteIP) {
+			return false, nil
+		}
+		if err := in.sys.Remove(in.p.RemoteIP); err != nil {
+			return false, err
+		}
+		_, err := in.sys.Run(ctx, in.p.RestartHTTPD)
+		return true, err
+	})
 	for _, p := range append([]string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt}, in.ownDirs(st)...) {
 		remove("remove "+p, func(context.Context) (bool, error) {
 			if !exists(in.sys, p) {

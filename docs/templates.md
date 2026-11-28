@@ -232,9 +232,10 @@ address) the main file defines a default server
 visitor address, appends it to `X-Forwarded-For`, and sets
 `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` from nginx's
 own values. `Forwarded`, `X-Forwarded-Server`, `X-Forwarded-Ssl` and `Proxy`
-from the visitor are removed, so a visitor cannot spoof them. Apache must be
-configured to trust these headers only from nginx (mod_remoteip); that is
-not part of the generator.
+from the visitor are removed, so a visitor cannot spoof them. Apache
+trusts `X-Forwarded-For` only from nginx's address through mod_remoteip,
+which the installer sets up ([install.md](install.md), "Visitor address in
+Apache"); `X-Real-IP` is not read by Apache.
 
 If Apache has no TLS port for nginx (`Apache.HTTPS` unset), requests that
 came over HTTPS reach Apache as plain HTTP with `X-Forwarded-Proto: https`.

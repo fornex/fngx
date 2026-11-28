@@ -8,6 +8,7 @@
 //	{
 //	  "server": {
 //	    "addresses": ["192.0.2.1"],
+//	    "ipv6": false,
 //	    "dedicated": ["192.0.2.10"],
 //	    "apache": {"http": "127.0.0.1:8080", "https": "127.0.0.1:8443"},
 //	    "app_templates": {"wordpress": "location = /xmlrpc.php { deny all; }"}
@@ -56,6 +57,7 @@ const maxFileSize = 64 << 20
 
 type fileServer struct {
 	Addresses    []netip.Addr      `json:"addresses"`
+	IPv6         bool              `json:"ipv6"`
 	Dedicated    []netip.Addr      `json:"dedicated"`
 	Apache       *fileApache       `json:"apache"`
 	AppTemplates map[string]string `json:"app_templates"`
@@ -158,7 +160,7 @@ func Parse(data []byte) (*Source, error) {
 		return nil, err
 	}
 	s := &Source{
-		server:   pipeline.ServerData{Addresses: in.Server.Addresses, Dedicated: in.Server.Dedicated},
+		server:   pipeline.ServerData{Addresses: in.Server.Addresses, IPv6: in.Server.IPv6, Dedicated: in.Server.Dedicated},
 		apps:     map[model.TemplateName]string{},
 		accounts: map[model.User]pipeline.Account{},
 		owner:    map[model.Domain]model.User{},

@@ -46,6 +46,9 @@ type ServerData struct {
 	// Addresses are the shared addresses nginx listens on; empty means
 	// all addresses (render.Server.Addresses).
 	Addresses []netip.Addr
+	// IPv6 makes nginx also listen on the IPv6 wildcard address when
+	// Addresses is empty (render.Server.IPv6, M-1).
+	IPv6 bool
 	// Dedicated are all dedicated addresses of the server.
 	Dedicated []netip.Addr
 	// Apache is where Apache listens for proxy and hybrid domains (M-6).

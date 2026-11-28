@@ -36,6 +36,9 @@ const (
 // later and the loopback address. Dedicated are the addresses
 // "whmapi1 listips" marks dedicated.
 //
+// IPv6 is set when Apache listens on IPv6 (apacheIPv6), so nginx takes
+// over the address families Apache served the sites on (M-1).
+//
 // Apache is the main address of the server with the ports of the Tweak
 // Settings keys apache_port and apache_ssl_port, unless a key names a
 // specific address. cPanel binds its Apache virtual hosts to an
@@ -54,7 +57,67 @@ func (s *Source) Server(ctx context.Context) (pipeline.ServerData, error) {
 		return sd, err
 	}
 	sd.Apache = a
+	if sd.IPv6, err = s.apacheIPv6(); err != nil {
+		return sd, err
+	}
 	return sd, nil
+}
+
+// apacheIPv6 reports whether Apache listens on an IPv6 address. cPanel
+// writes the "Listen" lines of httpd.conf from the Tweak Settings: on the
+// test server (CloudLinux 9, cPanel 134, no global IPv6 address) they are
+// "Listen 0.0.0.0:80" and "Listen [::]:80", and the same pair for 443, and
+// "ss -ltn" shows Apache on both 0.0.0.0 and [::]. A Listen with an IPv6
+// address ("[...]:port") means IPv6. A bare port listens on every address
+// (https://httpd.apache.org/docs/2.4/bind.html), which includes IPv6 when
+// the kernel has it: then the answer is whether /proc/net/if_inet6 lists
+// an address. Only httpd.conf is read, not the files it includes.
+func (s *Source) apacheIPv6() (bool, error) {
+	data, err := s.readFile(httpdConf)
+	if err != nil {
+		return false, fmt.Errorf("cpanel: Apache's addresses: %w", err)
+	}
+	ipv6, bare, found := listenFamilies(data)
+	if !found {
+		return false, fmt.Errorf("cpanel: /%s: no Listen directive", httpdConf)
+	}
+	if ipv6 || !bare {
+		return ipv6, nil
+	}
+	return s.kernelIPv6(), nil
+}
+
+// listenFamilies reads the Listen directives of an Apache configuration
+// (https://httpd.apache.org/docs/2.4/mod/mpm_common.html#listen):
+// "Listen [IP-address:]portnumber [protocol]". ipv6 is set by a bracketed
+// IPv6 address, bare by a Listen without an address. Quotes around the
+// argument are removed. Conditional sections (<IfModule>, <IfDefine>) are
+// not evaluated: cPanel puts the Listen lines for HTTPS inside
+// <IfModule ssl_module>, which is loaded on the test server.
+func listenFamilies(conf []byte) (ipv6, bare, found bool) {
+	for line := range bytes.Lines(conf) {
+		f := strings.Fields(string(line))
+		if len(f) < 2 || !strings.EqualFold(f[0], "Listen") {
+			continue
+		}
+		found = true
+		arg := strings.Trim(f[1], `"'`)
+		switch {
+		case strings.HasPrefix(arg, "["):
+			ipv6 = true
+		case !strings.Contains(arg, ":"):
+			bare = true
+		}
+	}
+	return ipv6, bare, found
+}
+
+// kernelIPv6 reports whether the kernel has an IPv6 address (any scope,
+// loopback included). The file lists one address per line and does not
+// exist when IPv6 is off in the kernel.
+func (s *Source) kernelIPv6() bool {
+	data, err := s.readFile(ifInet6)
+	return err == nil && len(bytes.TrimSpace(data)) > 0
 }
 
 // apache reads the Apache ports from cpanel.config.
