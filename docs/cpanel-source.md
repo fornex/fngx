@@ -158,9 +158,9 @@ in that search, the domain fails instead of being removed.
   domains); a decision for the customer. Its `www.` name is in
   `serveralias` and stays an ordinary alias: it is served, and blocked
   with the domain even when the service name itself is left open.
-- **PHP version and PHP-FPM sockets** come from their own part of the
-  plugin (PHP-1, PHP-4); until it exists, domains in nginx mode fail for
-  lack of a socket.
+- **PHP version and PHP-FPM sockets** come from the plugin's own pools
+  ([php-fpm.md](php-fpm.md)); the version a domain inherits comes from WHM
+  API 1 `php_get_vhost_versions`, not from these files.
 - **Domains on a dedicated address in proxy and hybrid mode.** Their Apache
   virtual host listens on the dedicated address, while nginx connects to
   the server-wide Apache address. The generator needs a per-domain Apache

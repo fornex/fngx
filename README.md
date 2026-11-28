@@ -20,11 +20,13 @@ cPanel/WHM server. Each domain can run in one of three modes:
   your sites behave as before.
 - **hybrid**: nginx serves static files itself. `.htaccess` rules
   (deny, password protection, rewrites) do not apply to those files.
-- **nginx**: Apache is not used for the domain. PHP runs in PHP-FPM.
+- **nginx**: Apache is not used for the domain. PHP runs in a PHP-FPM
+  pool of the domain owner, with the PHP version chosen per domain
+  (EasyApache 4 packages, and alt-php on CloudLinux).
   Rewrite rules come from an application template (WordPress, Joomla,
   and others), not from `.htaccess`.
 
-Planned features: PHP version per domain, ModSecurity 3 with the OWASP
+Planned features: ModSecurity 3 with the OWASP
 Core Rule Set, request limits and blocking, proxy and FastCGI caching,
 WHM and cPanel interfaces, a command-line tool, and automatic migration
 from Cpnginx.

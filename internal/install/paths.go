@@ -3,7 +3,10 @@
 package install
 
 import (
+	"path"
+
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -45,9 +48,12 @@ type Paths struct {
 	Backups  string // where uninstall writes its archive (I-7)
 
 	// System files the plugin adds.
-	Unit     string
-	TmpFiles string
-	Chkserv  string // /etc/chkserv.d
+	Unit         string
+	PHPUnit      string // systemd template unit of the PHP-FPM masters (PHP-2)
+	PHPRoot      string // PHP-FPM configuration, one directory per version
+	PHPLogrotate string // logrotate file of the PHP-FPM master logs
+	TmpFiles     string
+	Chkserv      string // /etc/chkserv.d
 	// RemoteIP makes Apache take the visitor address from nginx (M-6).
 	RemoteIP string
 
@@ -84,9 +90,12 @@ func DefaultPaths() Paths {
 		State:    "/var/lib/" + n,
 		Backups:  "/root",
 
-		Unit:     "/etc/systemd/system/" + UnitName,
-		TmpFiles: "/etc/tmpfiles.d/" + n + ".conf",
-		Chkserv:  "/etc/chkserv.d",
+		Unit:         "/etc/systemd/system/" + UnitName,
+		PHPUnit:      path.Join(phpfpm.DefaultUnitDir, phpfpm.UnitTemplate),
+		PHPRoot:      phpfpm.DefaultRoot,
+		PHPLogrotate: phpfpm.DefaultLogrotate,
+		TmpFiles:     "/etc/tmpfiles.d/" + n + ".conf",
+		Chkserv:      "/etc/chkserv.d",
 		// EasyApache 4 documents /etc/apache2/conf.d/ for custom
 		// configuration files (docs/install.md, "Visitor address in
 		// Apache").

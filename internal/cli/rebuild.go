@@ -23,6 +23,7 @@ import (
 	"github.com/fornex/fngx/internal/cpanel"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/pipeline/fixture"
 	"github.com/fornex/fngx/internal/product"
@@ -187,9 +188,10 @@ func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline
 var openCPanel = func() (*cpanel.Source, error) { return cpanel.New(cpanel.Config{}) }
 
 // openSource opens the cPanel data (A-1), or the fixture file when one is
-// given. With the cPanel data the extras are the admin rules (T-6); PHP-FPM
-// sockets, client rules and application templates come from their own
-// parts of the plugin, which do not exist yet.
+// given. With the cPanel data the extras are the admin rules (T-6) and
+// the PHP-FPM pools of the server (section 6); client rules and
+// application templates come from their own parts of the plugin, which do
+// not exist yet.
 func openSource(p *paths, fixtureFile string) (pipeline.Source, pipeline.Extras, func(), error) {
 	if fixtureFile != "" {
 		src, err := fixture.Load(fixtureFile)
@@ -202,7 +204,13 @@ func openSource(p *paths, fixtureFile string) (pipeline.Source, pipeline.Extras,
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return src, adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}, func() { _ = src.Close() }, nil
+	php, err := newPHPManager(phpfpm.DefaultRoot)
+	if err != nil {
+		_ = src.Close()
+		return nil, nil, nil, fmt.Errorf("php-fpm: %w", err)
+	}
+	ex := serverExtras{rules: adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}, php: php}
+	return src, ex, func() { _ = src.Close() }, nil
 }
 
 // adminRulesRoot is the directory of the admin rules (T-6), inside the
@@ -268,9 +276,13 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 	}
 	srv := render.DefaultServer()
 	srv.PIDFile = p.pid // must match what the engine signals
+	logger := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if ex, ok := extras.(serverExtras); ok {
+		ex.php.SetLogger(logger)
+	}
 	pl, err = pipeline.New(pipeline.Config{
 		Store: st, Source: src, Extras: extras, Renderer: r, Server: srv, Engine: eng,
-		Logger: slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})),
+		Logger: logger,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -490,4 +502,38 @@ func printStatus(w io.Writer, s *statusReport) {
 func isDir(p string) bool {
 	fi, err := os.Lstat(p)
 	return err == nil && fi.IsDir()
+}
+
+// serverExtras are the extras of a real server: the admin rules (T-6) and
+// the PHP-FPM pools (section 6), which also run as pipeline.Services.
+type serverExtras struct {
+	rules adminrules.Extras
+	php   *phpfpm.Manager
+}
+
+var _ pipeline.Services = serverExtras{}
+
+func (e serverExtras) AppTemplates(context.Context) (map[model.TemplateName]string, error) {
+	return nil, nil
+}
+
+func (e serverExtras) Domain(ctx context.Context, u model.User, d pipeline.Domain, eff model.Effective) (pipeline.DomainExtras, error) {
+	ex, err := e.rules.Domain(ctx, u, d, eff)
+	if err != nil {
+		return pipeline.DomainExtras{}, err
+	}
+	php, err := e.php.Domain(ctx, u, d, eff)
+	if err != nil {
+		return pipeline.DomainExtras{}, err
+	}
+	ex.PHPSocket = php.PHPSocket
+	return ex, nil
+}
+
+func (e serverExtras) Prepare(ctx context.Context, domains []pipeline.ServiceDomain) map[model.Domain]error {
+	return e.php.Prepare(ctx, domains)
+}
+
+func (e serverExtras) Cleanup(ctx context.Context, c pipeline.Cleanup) []string {
+	return e.php.Cleanup(ctx, c)
 }

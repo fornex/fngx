@@ -299,13 +299,26 @@ func TestUninstall(t *testing.T) {
 	s.write("/etc/fngx/settings/.lock", "")
 	s.write("/opt/fngx/modsecurity/lib/libmodsecurity.so", "x")
 	s.write("/var/cache/fngx/proxy/x", "x")
+	// A PHP version set up with "php add" (PHP-2), its master running.
+	s.write("/etc/fngx/php-fpm/ea-php83/php-fpm.conf", "[global]")
+	s.write(DefaultPaths().PHPUnit, "[Unit]")
+	s.write(DefaultPaths().PHPLogrotate, "rotate")
+	php := &fakeUnit{loaded: true, enabled: true, active: true}
+	s.units["fngx-php-fpm@ea-php83.service"] = php
+	// Enabled, but its configuration is already gone: found by the link.
+	s.write("/etc/systemd/system/multi-user.target.wants/fngx-php-fpm@alt-php83.service", "link")
+	alt := &fakeUnit{loaded: true, enabled: true, active: true}
+	s.units["fngx-php-fpm@alt-php83.service"] = alt
 	archive, err := r.installer(t).Uninstall(ctx)
 	if err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, r.out)
 	}
 	assertApache(t, s, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
 	p := DefaultPaths()
-	for _, f := range []string{p.Unit, p.TmpFiles, p.Etc, p.Opt, p.Cache, p.State, "/etc/chkserv.d/fngx-nginx"} {
+	if php.active || php.enabled || alt.active || alt.enabled {
+		t.Errorf("PHP-FPM master left running: %+v %+v", php, alt)
+	}
+	for _, f := range []string{p.Unit, p.PHPUnit, p.PHPLogrotate, p.TmpFiles, p.Etc, p.Opt, p.Cache, p.State, "/etc/chkserv.d/fngx-nginx"} {
 		if s.has(f) {
 			t.Errorf("%s left behind", f)
 		}
@@ -328,6 +341,27 @@ func TestUninstall(t *testing.T) {
 	// Again: nothing left to do, no error.
 	if _, err := r.installer(t).Uninstall(ctx); err != nil {
 		t.Fatalf("second uninstall: %v", err)
+	}
+}
+
+// A PHP-FPM master that cannot be stopped keeps the template unit, so that
+// uninstall run again still finds the instances; the others are stopped.
+func TestUninstallPHPFPMStopFails(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := r.srv
+	s.write("/etc/fngx/php-fpm/ea-php83/php-fpm.conf", "[global]")
+	s.write("/etc/fngx/php-fpm/ea-php74/php-fpm.conf", "[global]") // unit unknown to systemd: disable fails
+	s.write(DefaultPaths().PHPUnit, "[Unit]")
+	php := &fakeUnit{loaded: true, enabled: true, active: true}
+	s.units["fngx-php-fpm@ea-php83.service"] = php
+	if _, err := r.installer(t).Uninstall(ctx); err == nil || !strings.Contains(err.Error(), "run uninstall again") {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if php.active || !s.has(DefaultPaths().PHPUnit) {
+		t.Fatalf("ea-php83 active=%v, unit present=%v", php.active, s.has(DefaultPaths().PHPUnit))
 	}
 }
 

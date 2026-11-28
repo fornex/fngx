@@ -297,6 +297,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Static.Regex` | Arg | Case-insensitive regex for them, for `location ~* {{.Static.Regex}}`. |
 | `.PHP` | object or nil | nginx mode. |
 | `.PHP.Pass` | Arg | `fastcgi_pass` target, `unix:/path/to/socket`. |
+| `.PHP.ReadTimeout` | Arg or nil | `fastcgi_read_timeout` value such as `60s`, from the setting `fcgi_read_timeout` (PHP-5). |
 | `.App` | Arg or nil | Include path of the selected application template (nginx mode). |
 | `.FirewallHTTP` | Arg or nil | Include path of the domain's http-level firewall file (its own address list); goes outside the server blocks. Use the `firewall_http` helper. |
 | `.CacheHTTP` | Arg or nil | Include path of the domain's http-level cache file (cache directory and keys zone, browser expiry map); goes outside the server blocks. Use the `cache_http` helper. |
