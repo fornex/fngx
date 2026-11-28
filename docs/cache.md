@@ -179,11 +179,8 @@ Custom templates must call the `cache_http` and `cache` helpers
 - The directory of a domain whose cache is turned off, or which is removed,
   stays on disk until it is purged. A later rebuild does not delete it.
 - The purge is CLI-only. WHM and cPanel (U-8) will call `internal/cache`.
-- Migration from Cpnginx: `PROXY_CACHE` and `FASTCGI_CACHE` in
-  `settings.json` map to `proxy` and `fastcgi`. The per-domain flag of the
-  domain's mode maps to `cache`. The `*_VALID`, `*_MIN_USES`, `*_LOCK`,
-  `*_REVALIDATE` and `*_USE_STALE` values map to the domain settings above
-  ([settings](discovery/cpnginx-settings.md)).
+- Migration from Cpnginx is done by `fngx migrate cpnginx`
+  ([migrate.md](migrate.md)).
 
 [proxy]: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
 [fcgi]: https://nginx.org/en/docs/http/ngx_http_fastcgi_module.html
