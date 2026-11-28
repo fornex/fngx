@@ -35,13 +35,15 @@ those of `rebuild` (see [rebuild.md](rebuild.md)): `-settings`, `-root`,
    such a domain would remove its configuration.
 3. Change only the `blocked` or `request_limited` key of the domain's
    settings file. `on` when the state is already on (or `off` when it is
-   already off) changes nothing and succeeds.
+   already off) changes nothing and succeeds, even if the rebuild in step 4
+   fails; the failure is then a warning.
 4. Rebuild the domain as `rebuild domain DOMAIN` does: `nginx -t`, an atomic
    switch, a reload, and a rollback on failure (A-5). The rebuild also runs
    when nothing changed, so a configuration that is out of date for any
    reason is brought in line.
-5. If the domain was not applied, undo the settings change. The stored
-   state then still matches the live configuration. The exception is the
+5. If the domain was not applied, undo the settings change: the file is
+   read again and only this key is set back, so a change written meanwhile
+   is kept. The stored state then still matches the live configuration. The exception is the
    `unknown` outcome (the reload and the rollback both failed, see
    rebuild.md): the new state is kept, and the command should be run again
    once nginx works.
@@ -73,6 +75,7 @@ errors:
 | `blocked`, `request_limited` | The stored states after the command: the new ones, or the old ones if the change was undone. They are missing when the command stopped before reading the settings (unknown domain, bad settings); then nothing was changed. |
 | `changed` | The settings file was changed. `false` for a repeated `on`/`off` and for `state`. |
 | `reverted` | The change was undone because it was not applied. |
+| `warnings` | Names of a blocked domain left open (see "Names of a blocked domain"), a failed rebuild of an unchanged state, and the warnings of the rebuild. Billing should show or log them. |
 | `rebuild` | The rebuild report, as printed by `rebuild -json` (`block`/`limit` only). |
 
 ### Exit codes
@@ -82,7 +85,7 @@ errors:
 | 0 | Done, including a repeated `on` or `off`. |
 | 1 | Not applied (the change was undone unless `rebuild.rollback_failed`), or another error. |
 | 2 | Usage error. Only a message on standard error, no JSON. |
-| 3 | Unknown domain: not in the cPanel data, or no settings file. Nothing was changed. |
+| 3 | Unknown domain: `block` and `limit` check that it is in the cPanel data and has a settings file, `state` only the settings file. Nothing was changed. |
 
 Every change is written to the journal (`-log`, N-9). It appears as a
 `domain state` record (domain, user, state, on, changed). Then come the
@@ -125,9 +128,14 @@ server, and its HTTPS server if it has a certificate, contain only `listen`,
 `server_name`, the certificate and `return 444;`
 ([return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return)).
 Nothing of the mode, the firewall or the admin and client rules is
-rendered. So:
+rendered. The server blocks listen on every address nginx listens on, not
+only on the domain's own: nginx picks the address first and then the name
+([request processing](https://nginx.org/en/docs/http/request_processing.html)),
+so on any other address the name would reach a default server, and the
+HTTP default servers pass unknown names to Apache. So:
 
-- no request for the domain's names reaches Apache or PHP-FPM through nginx;
+- no request for the domain's names reaches Apache or PHP-FPM through nginx,
+  on any address;
 - a custom template (T-3) cannot leave a way open;
 - blocking works even if the domain cannot be rendered in its mode, for
   example when the PHP-FPM socket of an nginx-mode domain is missing or
@@ -145,19 +153,23 @@ All of the following answer 444:
 - the domain itself and its aliases as cPanel reports them (`www.`, parked
   domains, aliases);
 - the cPanel **service name** of the domain (the `servername` of its cPanel
-  data). Without fngx, requests for it go through the default server to
-  Apache. An attack once bypassed a block this way.
+  data). Otherwise requests for it go through the default server to
+  Apache; U-16 and U-17 describe the customer's case.
 
 The service name is left out, and the domain is still blocked, when:
 
-- it is the **shared technical domain of the account**: exactly one label
-  under one of the suffixes in `account_tech_suffixes`. For example, with
-  the suffix `host01.example.net`, the name `alice.host01.example.net` is
-  left out, but `site.alice.host01.example.net` is blocked. The suffixes
-  are the hoster's own, so none are built in.
-- it is a name of another domain of the same account. That domain keeps its
-  own configuration. The rebuild report has a warning, and that domain has
-  to be blocked separately.
+- it is the **shared technical domain of the account**: `<user>.<suffix>`
+  for the owner's account name and one of the suffixes in
+  `account_tech_suffixes`. For example, with the suffix
+  `host01.example.net`, the account `alice` keeps
+  `alice.host01.example.net` open, but `site.alice.host01.example.net` and
+  `bob.host01.example.net` are blocked. The suffixes are the hoster's own,
+  so none are built in.
+- it is a name of another domain of the same account, or a domain of
+  another account: that domain keeps its own configuration, and has to be
+  blocked separately. The name is then **left open**, which the result
+  reports in `warnings`.
+- it is not a valid domain name (also a warning).
 
 Assumption, to be confirmed when the cPanel reader is written: the service
 name is `data.userdata.servername` in the output of
@@ -171,6 +183,11 @@ A blocked site can still be reached on Apache's own ports if they are open
 from outside. On the test server, port 9443 answered from outside. U-17
 (Apache listens only on an internal address, or its ports are closed from
 outside) is not implemented yet: the customer has not chosen a method.
+
+The same holds for the request limit, and for the firewall: a domain with a
+dedicated address is configured only on that address, so a request for it
+to another address of the server goes through a default server to Apache,
+unlimited. Blocking does not have this gap (see above).
 
 ## Request limit (decision 29)
 
@@ -189,27 +206,32 @@ limit_req zone=fngx_limit_host burst=10;
 limit_req_status 445;
 ```
 
-This file is one of the firewall includes of every server block (see
-[firewall.md](firewall.md) and [templates.md](templates.md)). A custom
-template that leaves out the `firewall` helper is therefore refused for a
-limited domain. The directives are at server level. Every location
-inherits them, because no built-in location and no client rule has a
-`limit_req` of its own (client rules cannot contain `limit_*` directives).
-Admin includes (T-6) are trusted. A `limit_req` there would replace these
-in its location.
+**Where it applies.** The customer's template on the test server includes
+its `limit.conf` only in `location /`, which passes requests to Apache;
+files nginx serves itself are not limited (read during development, the
+template is the customer's own). fngx does the same in every mode: the
+file is included in every location that passes requests to Apache or
+PHP-FPM (`location /` and `@backend` in proxy and hybrid mode, the PHP
+location in nginx mode), through the `limit` helper of the templates. A
+custom template (T-3) whose location passes requests without it is
+refused for a limited domain ([templates.md](templates.md)).
 
-**What counts.** In the customer's template the limit is in `location /`,
-which passes requests to Apache. Static files that nginx serves itself are
-not limited. fngx does the same in every mode: a request whose `$uri` ends
-in one of the static extensions (M-7, the hybrid list) has an empty key,
-and nginx does not count requests with an empty key. A missing static file
-that falls through to Apache does not count either, as in the customer's
-template. Everything else counts. In proxy mode, where Apache serves the
-static files too, requests for them are not counted either.
+- Files nginx serves itself (hybrid static files, nginx-mode files) do not
+  count.
+- Everything that reaches Apache or PHP-FPM counts, whatever its name: a
+  missing `/x.css` that falls through to Apache, `/index.php/x.css`, a
+  pretty URL that `try_files` sends to `index.php`.
 
-**Firewall limits.** While a domain is limited, `limit_req_status 445` also
-applies to the firewall's own request limits on that domain (S-6 row 15).
-They then answer 445 instead of 429.
+nginx applies `limit_req` only in the first location of a request that has
+any. With nginx 1.27, after `try_files` from a location with `limit_req` to
+another location, the `limit_req` of the second did not apply; the live
+test checks this case. So while a domain is limited, the firewall's own
+request limits of the domain (`fw_req_ip`, `fw_req_host`, S-6 row 15) move
+from its server-level firewall file into `limit.conf`. Static files that
+nginx serves are then not subject to them. `limit_req_status 445` also
+applies to them, so they answer 445 instead of 429. Client rules cannot
+contain `limit_*` directives. Admin includes (T-6) are trusted and not
+checked: a `limit_req` there would interfere in the same way.
 
 **Blocked and limited.** The block wins. The limit stays in the settings
 and is in effect again once the block is lifted.
@@ -222,14 +244,18 @@ and is in effect again once the block is lifted.
 - `internal/render`: golden files `proxy-blocked-tls`,
   `nginx-blocked-dedicated`, `hybrid-limited-firewall`,
   `nginx-limited-custom-profile` and `main-state-profile`, all checked with
-  `nginx -t`. Unit tests: blocking ignores invalid mode input, a limited
-  domain needs the firewall helper, service names.
-- `TestDomainStateLive` runs a real nginx (Linux, in CI). It checks 444 on
-  the domain, `www.`, and the service name over HTTP and HTTPS, with no
-  request reaching Apache. It checks 445 above the limit while static files
-  are still served and another address is not affected. After both states
-  are switched off, everything answers as before.
-- `internal/pipeline`: the lock, idempotence, unknown domains, undo on
-  failure, and the service name rules.
+  `nginx -t`. Unit tests: blocking ignores invalid mode input, a custom
+  template without the `limit` helper is refused, service names.
+- `TestDomainStateLive` runs a real nginx (Linux, in CI). Blocking: 444 on
+  the domain, `www.` and the service name over HTTP and HTTPS and through a
+  dedicated address, with no request reaching Apache. Limit: 445 above the
+  limit for `/`, a missing `.css` and `/index.php/x.css` in hybrid mode and
+  for a pretty URL sent to PHP by `try_files` in nginx mode with the
+  firewall's request limit on; static files nginx serves are still served,
+  and another address is not affected. After both states are switched off,
+  everything answers as before.
+- `internal/pipeline`: the lock, idempotence (also when the rebuild
+  fails), unknown domains, undo on failure that keeps other changes, a
+  broken user layer, and the service name rules.
 - `internal/cli`: the commands end to end, the JSON output and the exit
   codes.

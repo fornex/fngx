@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/fornex/fngx/internal/model"
@@ -202,6 +203,13 @@ func printDomain(stdout, stderr io.Writer, out *domainOutput, err error, changin
 		// reading the settings.
 		if r.Blocked == nil {
 			return
+		}
+	}
+	if r.Rebuild != nil {
+		for _, w := range r.Warnings {
+			if !slices.Contains(r.Rebuild.Warnings, w) {
+				fmt.Fprintf(stdout, "  warning: %s\n", oneLine(w))
+			}
 		}
 	}
 	what := ""

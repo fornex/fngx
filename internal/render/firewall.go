@@ -237,10 +237,16 @@ func buildFirewallDomain(d *Domain) (files []includeFile, httpInc *Arg, serverIn
 	if f.MaxRanges.Value > 0 {
 		data.Ranges = argPtr(rangesRegex(f.MaxRanges.Value))
 	}
-	if f.ReqIP.Value {
+	// A request-limited domain has its request limits in the locations
+	// that pass requests to a backend (domains/<d>/limit.conf, U-14),
+	// which repeat these: nginx applies limit_req only in the first
+	// location of a request that has any, so a server-level limit_req
+	// inherited by "location /" would switch off the limit of the PHP
+	// location after try_files.
+	if f.ReqIP.Value && !d.Settings.State.RequestLimited {
 		data.ReqIP = &f.ReqIPBurst.Value
 	}
-	if f.ReqHost.Value {
+	if f.ReqHost.Value && !d.Settings.State.RequestLimited {
 		data.ReqHost = &f.ReqHostBurst.Value
 	}
 	switch f.FrameOptions.Value {
@@ -293,11 +299,14 @@ func checkFirewall(e model.FirewallEffective) error {
 }
 
 // confStmt is a simple directive found by scanConf: its words, the index
-// of the top-level block it is in (-1 at top level), and its depth.
+// of the top-level block it is in (-1 at top level), its depth, and owner:
+// an ID of the innermost enclosing block that is not an "if" block (-1 at
+// top level), so that directives of one location share an owner.
 type confStmt struct {
 	words []string
 	block int
 	depth int
+	owner int
 }
 
 // scanConf splits generated configuration into simple directives and
@@ -309,6 +318,8 @@ func scanConf(text string) (stmts []confStmt, servers int, err error) {
 	var word strings.Builder
 	inWord := false
 	depth, block := 0, -1
+	owners := []int{-1}
+	nextOwner := 0
 	flush := func() {
 		if inWord {
 			words = append(words, word.String())
@@ -340,7 +351,7 @@ func scanConf(text string) (stmts []confStmt, servers int, err error) {
 			flush()
 		case c == ';':
 			flush()
-			stmts = append(stmts, confStmt{words, block, depth})
+			stmts = append(stmts, confStmt{words, block, depth, owners[len(owners)-1]})
 			words = nil
 		case c == '{':
 			flush()
@@ -352,6 +363,12 @@ func scanConf(text string) (stmts []confStmt, servers int, err error) {
 				}
 			}
 			depth++
+			if len(words) > 0 && words[0] == "if" {
+				owners = append(owners, owners[len(owners)-1])
+			} else {
+				owners = append(owners, nextOwner)
+				nextOwner++
+			}
 			words = nil
 		case c == '}':
 			flush()
@@ -359,6 +376,7 @@ func scanConf(text string) (stmts []confStmt, servers int, err error) {
 				return nil, 0, errors.New("unbalanced '}'")
 			}
 			depth--
+			owners = owners[:len(owners)-1]
 			if depth == 0 {
 				block = -1
 			}

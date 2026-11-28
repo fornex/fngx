@@ -134,10 +134,10 @@ type ServerDomainState struct {
 	// LimitZoneSizeMB is the size of each limit zone, in megabytes.
 	LimitZoneSizeMB *int `json:"limit_zone_size_mb,omitempty"`
 	// AccountTechSuffixes are the parent domains of the shared technical
-	// domains of accounts, for example "host01.example.net" for accounts'
-	// "<user>.host01.example.net". A cPanel service name that is one label
-	// under such a suffix is never blocked (U-16). Empty by default: the
-	// names are the hoster's own.
+	// domains of accounts, for example "host01.example.net" for the
+	// account alice's "alice.host01.example.net". A cPanel service name that
+	// is the account's own technical domain is never blocked (U-16). Empty
+	// by default: the names are the hoster's own.
 	AccountTechSuffixes []Domain `json:"account_tech_suffixes,omitempty"`
 }
 
@@ -196,14 +196,14 @@ func (s ServerDomainState) Values() StateValues {
 	return v
 }
 
-// IsAccountTechName reports whether n is the shared technical domain of an
-// account: exactly one label under one of the suffixes (U-16). Such a
-// name is not blocked together with a domain whose cPanel service name it
-// is.
-func (v StateValues) IsAccountTechName(n Domain) bool {
+// IsAccountTechName reports whether n is the shared technical domain of
+// account u: "<u>.<suffix>" for one of the suffixes (U-16). Such a name is
+// not blocked together with a domain whose cPanel service name it is. The
+// technical domain of another account is not exempt: leaving a name open
+// is the unsafe direction.
+func (v StateValues) IsAccountTechName(n Domain, u User) bool {
 	for _, sfx := range v.AccountTechSuffixes {
-		label, ok := strings.CutSuffix(string(n), "."+string(sfx))
-		if ok && label != "" && !strings.Contains(label, ".") {
+		if label, ok := strings.CutSuffix(string(n), "."+string(sfx)); ok && label == string(u) {
 			return true
 		}
 	}

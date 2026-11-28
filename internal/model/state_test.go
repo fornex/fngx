@@ -148,25 +148,26 @@ func TestServerDomainState(t *testing.T) {
 	}
 }
 
-// TestIsAccountTechName: one label under a configured suffix is the
-// account's shared technical domain (U-16); deeper names, such as the
-// service names of sites under it, are not.
+// TestIsAccountTechName: "<user>.<suffix>" is the account's shared
+// technical domain (U-16); deeper names, such as the service names of
+// sites under it, and the technical domains of other accounts are not.
 func TestIsAccountTechName(t *testing.T) {
 	v := ServerDomainState{AccountTechSuffixes: []Domain{"host01.example.net", "host01.example.org"}}.Values()
 	for n, want := range map[Domain]bool{
 		"alice.host01.example.net":      true,
-		"bob.host01.example.org":        true,
+		"alice.host01.example.org":      true,
+		"bob.host01.example.net":        false, // another account
 		"site.alice.host01.example.net": false,
 		"host01.example.net":            false,
 		"alice.host02.example.net":      false,
 		"alicehost01.example.net":       false,
 		"alice.example.net":             false,
 	} {
-		if got := v.IsAccountTechName(n); got != want {
-			t.Errorf("IsAccountTechName(%s) = %v, want %v", n, got, want)
+		if got := v.IsAccountTechName(n, "alice"); got != want {
+			t.Errorf("IsAccountTechName(%s, alice) = %v, want %v", n, got, want)
 		}
 	}
-	if (StateValues{}).IsAccountTechName("alice.host01.example.net") {
+	if (StateValues{}).IsAccountTechName("alice.host01.example.net", "alice") {
 		t.Error("no suffixes: name treated as technical")
 	}
 }

@@ -47,6 +47,7 @@ server {
         try_files $uri =404;
         fastcgi_pass {{$.PHP.Pass}};
         include snippets/fastcgi.conf;
+{{- template "limit" .}}
     }
 }
 {{- end}}

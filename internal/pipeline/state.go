@@ -42,6 +42,9 @@ type StateResult struct {
 	Changed bool `json:"changed"`
 	// Reverted: the change was undone because it was not applied.
 	Reverted bool `json:"reverted,omitempty"`
+	// Warnings: names of a blocked domain that were left open, problems of
+	// the rebuild of an unchanged state, and the warnings of the rebuild.
+	Warnings []string `json:"warnings,omitempty"`
 	// Rebuild is the report of the rebuild of the domain.
 	Rebuild *Report `json:"rebuild,omitempty"`
 }
@@ -51,10 +54,12 @@ type StateResult struct {
 // model.FieldRequestLimited. Only that key of the domain layer changes
 // (U-15). Switching on a state that is on succeeds without a change; the
 // domain is rebuilt all the same, so a configuration that is out of date
-// for any reason is brought in line.
+// for any reason is brought in line, and a failure of that rebuild is only
+// a warning: the state itself was already in effect.
 //
-// When the rebuild does not apply the domain, the settings change is
-// undone and the error wraps ErrNotApplied. A domain without settings or
+// When the rebuild does not apply a change, the settings change is undone
+// and the error wraps ErrNotApplied. The undo rereads the file and resets
+// only this state. A domain without settings or
 // not in the cPanel data wraps ErrUnknownDomain and nothing is changed: a
 // rebuild of such a domain would remove its configuration.
 func (p *Pipeline) SetState(ctx context.Context, d model.Domain, f model.Field, on bool) (*StateResult, error) {
@@ -111,14 +116,21 @@ func (p *Pipeline) SetState(ctx context.Context, d model.Domain, f model.Field, 
 			} else if err != nil {
 				err = fmt.Errorf("%w: %w", ErrNotApplied, err)
 			}
+			res.Warnings = append(res.Warnings, rep.Warnings...)
+			if err != nil && !res.Changed {
+				msg := "the state was already " + onOff(on) + "; the rebuild of the domain failed: " + err.Error()
+				res.Warnings = append(res.Warnings, msg)
+				log.Warn("warning", "warning", msg)
+				err = nil
+			}
 			if err != nil && res.Changed && !rep.RollbackFailed {
-				if rerr := p.cfg.Store.SaveDomain(d, cur); rerr != nil {
+				if undone, rerr := p.undoState(d, f, cur); rerr != nil {
 					log.Error("domain state not reverted", "domain", d, "error", rerr.Error())
 					err = errors.Join(err, fmt.Errorf("pipeline: undo the settings change of %s: %w", d, rerr))
 				} else {
 					log.Warn("domain state reverted", "domain", d, "state", string(f))
 					res.Reverted = true
-					stored = cur
+					stored = undone
 				}
 			}
 			eff := model.Resolve(model.Server{}, model.Settings{}, stored).State
@@ -130,29 +142,61 @@ func (p *Pipeline) SetState(ctx context.Context, d model.Domain, f model.Field, 
 	return res, err
 }
 
+// undoState rereads the domain layer and sets state f back to its value
+// in before, leaving anything else that changed meanwhile as it is.
+func (p *Pipeline) undoState(d model.Domain, f model.Field, before model.Settings) (model.Settings, error) {
+	latest, err := p.cfg.Store.LoadDomain(d)
+	if err != nil {
+		return latest, err
+	}
+	was := model.Resolve(model.Server{}, model.Settings{}, before).State
+	undone, err := latest.SetState(f, (f == model.FieldBlocked && was.Blocked) || (f == model.FieldRequestLimited && was.RequestLimited))
+	if err != nil {
+		return latest, err
+	}
+	return undone, p.cfg.Store.SaveDomain(d, undone)
+}
+
 // serviceNames returns the names that answer 444 together with a blocked
 // domain besides its own names (U-16): its cPanel service name, unless it
-// is the shared technical domain of the account or a name of another
-// domain of the account, which keeps its own configuration.
-func (o *op) serviceNames(ud *userData, sd *Domain) []model.Domain {
-	n := sd.ServiceName
-	if n == "" || n == sd.Name || slices.Contains(sd.Aliases, n) {
+// is the shared technical domain of the account, or a domain or alias that
+// keeps its own configuration: a name of another domain of the account,
+// or a domain of any account. A name left open is a warning, which
+// SetState reports.
+func (o *op) serviceNames(u model.User, ud *userData, sd *Domain) []model.Domain {
+	if sd.ServiceName == "" {
 		return nil
 	}
-	if err := n.Validate(); err != nil {
-		o.warn(fmt.Sprintf("domain %q: service name not blocked: %v", sd.Name, err))
+	n, err := model.ParseDomain(string(sd.ServiceName))
+	if err != nil {
+		o.warn(fmt.Sprintf("domain %q: service name left open: %v", sd.Name, err))
 		return nil
 	}
-	if o.srv.DomainState.Values().IsAccountTechName(n) {
+	if n == sd.Name || slices.Contains(sd.Aliases, n) || o.srv.DomainState.Values().IsAccountTechName(n, u) {
 		return nil
 	}
 	for _, other := range ud.acct.Domains {
 		if other.Name != sd.Name && (other.Name == n || slices.Contains(other.Aliases, n)) {
-			o.warn(fmt.Sprintf("domain %q: service name %q not blocked: it is a name of domain %q", sd.Name, n, other.Name))
+			o.warn(fmt.Sprintf("domain %q: service name %q left open: it is a name of domain %q, which has to be blocked on its own", sd.Name, n, other.Name))
 			return nil
 		}
 	}
+	switch owner, err := o.p.cfg.Source.Owner(o.ctx, n); {
+	case err == nil:
+		o.warn(fmt.Sprintf("domain %q: service name %q left open: it is a domain of account %q", sd.Name, n, owner))
+		return nil
+	case !errors.Is(err, ErrNotFound):
+		o.warn(fmt.Sprintf("domain %q: service name %q left open: %v", sd.Name, n, err))
+		return nil
+	}
 	return []model.Domain{n}
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
 }
 
 func (o *op) warn(msg string) {

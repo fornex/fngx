@@ -55,16 +55,21 @@ func TestBlockedIgnoresModeInput(t *testing.T) {
 	}
 }
 
-// TestLimitNeedsFirewallHelper: the request limit file is one of the
-// firewall includes, so a custom template that leaves out the "firewall"
-// helper is refused for a limited domain (U-14, T-3).
-func TestLimitNeedsFirewallHelper(t *testing.T) {
+// TestLimitNeedsLimitHelper: a custom template whose location passes
+// requests to a backend without the "limit" helper is refused for a
+// limited domain (U-14, T-3); a pass directive inside an "if" is covered
+// by the include of its location.
+func TestLimitNeedsLimitHelper(t *testing.T) {
 	e := goldenEnv()
 	custom := fstest.MapFS{"proxy.conf.tmpl": {Data: []byte(`server {
     listen 80;
     server_name {{.Domain}};
-    include firewall/server.conf;
-    location / { proxy_pass http://127.0.0.1:1; }
+{{- template "firewall" (index .Servers 0)}}
+    location / {
+        if ($arg_x) { proxy_pass http://127.0.0.1:2; }
+{{- template "limit" (index .Servers 0)}}
+    }
+    location /api/ { proxy_pass http://127.0.0.1:1; }
 }
 `)}}
 	r, err := New(Config{Custom: custom})
@@ -79,7 +84,15 @@ func TestLimitNeedsFirewallHelper(t *testing.T) {
 	d.Settings.State.RequestLimited = true
 	_, err = r.Domain(&s, &d)
 	if err == nil || !strings.Contains(err.Error(), "domains/example.com/limit.conf") {
-		t.Fatalf("limited domain with a template without the firewall helper: %v", err)
+		t.Fatalf("limited domain with a location without the limit helper: %v", err)
+	}
+	custom["proxy.conf.tmpl"].Data = []byte(strings.Replace(string(custom["proxy.conf.tmpl"].Data),
+		"location /api/ { proxy_pass http://127.0.0.1:1; }", "", 1))
+	if r, err = New(Config{Custom: custom}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Domain(&s, &d); err != nil {
+		t.Fatalf("every backend location limited: %v", err)
 	}
 }
 

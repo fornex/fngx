@@ -636,10 +636,6 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 	}
 	r := o.result(d)
 	r.User = u
-	if ud.setErr != nil {
-		o.fail(d, StageSettings, fmt.Errorf("user settings: %w", ud.setErr))
-		return
-	}
 	ds, err := o.p.cfg.Store.LoadDomain(d)
 	if errors.Is(err, fs.ErrNotExist) {
 		// An unregistered domain must not silently get the default mode
@@ -652,7 +648,17 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		o.fail(d, StageSettings, err)
 		return
 	}
-	eff := model.Resolve(o.srv, ud.settings, ds)
+	user := ud.settings
+	if ud.setErr != nil {
+		if ds.Blocked == nil || !*ds.Blocked {
+			o.fail(d, StageSettings, fmt.Errorf("user settings: %w", ud.setErr))
+			return
+		}
+		// A blocked domain uses nothing of the user layer (U-16).
+		o.warn(fmt.Sprintf("domain %q is blocked although its user settings are broken: %v", d, ud.setErr))
+		user = model.Settings{}
+	}
+	eff := model.Resolve(o.srv, user, ds)
 	r.Mode = eff.Mode.Value
 	in := &render.Domain{
 		Name:     d,
@@ -667,7 +673,7 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 	if eff.State.Blocked {
 		// A blocked domain needs neither PHP-FPM nor rules, so a broken
 		// extra input cannot keep it from being blocked (U-16).
-		in.ServiceNames = o.serviceNames(ud, sd)
+		in.ServiceNames = o.serviceNames(u, ud, sd)
 		o.inputs[d] = in
 		return
 	}

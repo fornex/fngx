@@ -26,7 +26,6 @@ server {
     index index.php index.html index.htm;
     disable_symlinks if_not_owner;
     include firewall/server.conf;
-    include domains/example.org/limit.conf;
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,
@@ -46,5 +45,6 @@ server {
         try_files $uri =404;
         fastcgi_pass unix:/run/php-fpm/example.org.sock;
         include snippets/fastcgi.conf;
+        include domains/example.org/limit.conf;
     }
 }

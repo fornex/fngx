@@ -3,6 +3,8 @@
 
 server {
     listen 80;
+    listen 192.0.2.10:80;
+    listen [2001:db8::10]:80;
     server_name example.net example.main.example parked.example www.example.net;
 
     return 444;
@@ -10,7 +12,11 @@ server {
 
 server {
     listen 443 ssl;
+    listen 192.0.2.10:443 ssl;
+    listen [2001:db8::10]:443 ssl;
     listen 443 quic;
+    listen 192.0.2.10:443 quic;
+    listen [2001:db8::10]:443 quic;
     server_name example.net example.main.example parked.example www.example.net;
     ssl_certificate /etc/ssl/test/example.net.crt;
     ssl_certificate_key /etc/ssl/test/example.net.key;

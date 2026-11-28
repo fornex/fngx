@@ -109,8 +109,10 @@ func TestSetStateLimit(t *testing.T) {
 	}
 	wantState(t, res, false, true, true)
 	got := e.liveFile("vhosts/c.test.conf")
-	if want := strings.ReplaceAll(vhost, "    include firewall/server.conf;\n", "    include firewall/server.conf;\n    include domains/c.test/limit.conf;\n"); got != want {
-		t.Errorf("limited vhost:\n%s\nwant\n%s", got, want)
+	// Hybrid: the limit is in "location /" and "@backend", both to Apache.
+	const inc = "        include domains/c.test/limit.conf;\n"
+	if strings.Count(got, inc) != 2 || strings.ReplaceAll(got, inc, "") != vhost {
+		t.Errorf("limited vhost:\n%s\nunlimited:\n%s", got, vhost)
 	}
 	if lim := e.liveFile("domains/c.test/limit.conf"); !strings.Contains(lim, "limit_req_status 445;") {
 		t.Errorf("limit file:\n%s", lim)
@@ -210,28 +212,109 @@ func TestBlockedServiceNames(t *testing.T) {
 	f.domain("a.test").PHPSocket = "" // nginx mode without a pool: blocking still works
 	e.mustRun(baseFixture(), pipeline.Target{All: true})
 
-	for svc, want := range map[string]string{
-		"alice.host01.example":      "server_name a.test www.a.test;",
-		"site.alice.host01.example": "server_name a.test site.alice.host01.example www.a.test;",
-		"b.test":                    "server_name a.test www.a.test;",
-		"www.a.test":                "server_name a.test www.a.test;",
+	for _, c := range []struct {
+		svc, names string
+		warn       string // part of the warning, "" for none
+	}{
+		{"alice.host01.example", "a.test www.a.test", ""},
+		{"site.alice.host01.example", "a.test site.alice.host01.example www.a.test", ""},
+		{"bob.host01.example", "a.test bob.host01.example www.a.test", ""}, // another account's technical name
+		{"Site.A.TEST", "a.test site.a.test www.a.test", ""},
+		{"www.a.test", "a.test www.a.test", ""},
+		{"b.test", "a.test www.a.test", `name of domain "b.test"`},
+		{"c.test", "a.test www.a.test", `domain of account "bob"`},
+		{"bad_name.test", "a.test www.a.test", "left open"},
 	} {
-		f.domain("a.test").ServiceName = svc
+		f.domain("a.test").ServiceName = c.svc
 		res, err := e.setState(f, "a.test", model.FieldBlocked, true)
 		if err != nil {
-			t.Fatalf("%s: %v", svc, err)
+			t.Fatalf("%s: %v", c.svc, err)
 		}
-		if got := e.liveFile("vhosts/a.test.conf"); !strings.Contains(got, want) {
-			t.Errorf("service name %s:\n%s", svc, got)
+		if got := e.liveFile("vhosts/a.test.conf"); !strings.Contains(got, "server_name "+c.names+";") {
+			t.Errorf("service name %s:\n%s", c.svc, got)
 		}
-		warned := len(res.Rebuild.Warnings) == 1 && strings.Contains(res.Rebuild.Warnings[0], `"b.test"`)
-		if warned != (svc == "b.test") {
-			t.Errorf("service name %s: warnings %q", svc, res.Rebuild.Warnings)
+		warned := strings.Join(res.Warnings, "\n")
+		if c.warn == "" && warned != "" || c.warn != "" && !strings.Contains(warned, c.warn) {
+			t.Errorf("service name %s: warnings %q, want %q", c.svc, res.Warnings, c.warn)
 		}
 	}
 	if _, err := e.setState(f, "a.test", model.FieldBlocked, false); err == nil {
 		t.Error("unblocked a.test although its PHP-FPM socket is missing")
 	} else if res, _ := e.store.LoadDomain("a.test"); res.Blocked == nil {
 		t.Error("block lifted in the settings although not applied")
+	}
+}
+
+// TestSetStateRepeatedOnWithFailingRebuild: a repeated "on" succeeds even
+// when the rebuild of the domain fails, because the state was already in
+// effect; the failure is a warning.
+func TestSetStateRepeatedOnWithFailingRebuild(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	e.mustRun(f, pipeline.Target{All: true})
+	if _, err := e.setState(f, "b.test", model.FieldRequestLimited, true); err != nil {
+		t.Fatal(err)
+	}
+	f.domain("b.test").Admin = map[string]string{"http_include": "BROKEN;"}
+	res, err := e.setState(f, "b.test", model.FieldRequestLimited, true)
+	if err != nil || res.Changed || res.Reverted || !*res.RequestLimited {
+		t.Fatalf("repeated on: %+v, %v", res, err)
+	}
+	if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[len(res.Warnings)-1], "already on") {
+		t.Errorf("warnings %q", res.Warnings)
+	}
+}
+
+// TestBlockWithBrokenUserLayer: a broken user layer fails the domains of
+// the account, but not a blocked one, which uses nothing of it (U-16).
+func TestBlockWithBrokenUserLayer(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	e.mustRun(f, pipeline.Target{All: true})
+	if err := os.WriteFile(filepath.Join(e.store.Root(), "users", "alice"), []byte(`{"version":1,"blocked":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.setState(f, "b.test", model.FieldBlocked, true)
+	if err != nil || !*res.Blocked || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "user settings") {
+		t.Fatalf("block: %+v, %v", res, err)
+	}
+	if !strings.Contains(e.liveFile("vhosts/b.test.conf"), "return 444;") {
+		t.Error("b.test not blocked")
+	}
+	if _, err := e.setState(f, "a.test", model.FieldRequestLimited, true); !errors.Is(err, pipeline.ErrNotApplied) {
+		t.Errorf("limit with a broken user layer: %v", err)
+	}
+}
+
+// TestUndoKeepsOtherChanges: undoing a state that was not applied rereads
+// the settings and resets only that state, so a change written meanwhile
+// is kept.
+func TestUndoKeepsOtherChanges(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	e.mustRun(f, pipeline.Target{All: true})
+	e.nginx.running = true
+	e.nginx.reloadErr = errors.New("master did not start new workers")
+	e.nginx.failReloads = 1
+	e.nginx.onReload = func() {
+		e.nginx.onReload = nil
+		m := model.ModeHybrid
+		st, err := e.store.LoadDomain("b.test")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		st.Mode = &m
+		if err := e.store.SaveDomain("b.test", st); err != nil {
+			t.Error(err)
+		}
+	}
+	res, err := e.setState(f, "b.test", model.FieldBlocked, true)
+	if !errors.Is(err, pipeline.ErrNotApplied) || !res.Reverted {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	st, err := e.store.LoadDomain("b.test")
+	if err != nil || st.Blocked != nil || st.Mode == nil || *st.Mode != model.ModeHybrid {
+		t.Errorf("settings after undo: %+v, %v", st, err)
 	}
 }

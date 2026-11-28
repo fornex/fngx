@@ -5,6 +5,7 @@ package render
 import (
 	"bytes"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,9 +18,10 @@ import (
 // Domain states (U-14, U-16, customer decisions 28 and 29):
 //
 //	state/http.conf          http level, common: the request limit zones
-//	domains/<d>/limit.conf   server level, per request-limited domain;
-//	                         included with the firewall files, so the
-//	                         checks of checkFirewallIncluded cover it
+//	domains/<d>/limit.conf   per request-limited domain; included in every
+//	                         location that passes requests to Apache or
+//	                         PHP-FPM (the "limit" helper), which
+//	                         checkLimitIncluded enforces
 //
 // A blocked domain is rendered with the built-in template
 // state/blocked.conf.tmpl instead of the template of its mode.
@@ -40,18 +42,15 @@ const blockedTemplate = "state/blocked.conf.tmpl"
 // maxServiceNames bounds Domain.ServiceNames.
 const maxServiceNames = 16
 
-// LimitNames are the zones and key variables of the request limit.
+// LimitNames are the zones of the request limit.
 type LimitNames struct {
 	IPZone, HostZone Arg
-	IPKey, HostKey   Arg // map variables, with the leading '$'
 }
 
 func limitNames() LimitNames {
 	return LimitNames{
 		IPZone:   mustArg("zone", fwPrefix+"_limit_ip"),
 		HostZone: mustArg("zone", fwPrefix+"_limit_host"),
-		IPKey:    rawArg("$" + fwPrefix + "_limit_ip_key"),
-		HostKey:  rawArg("$" + fwPrefix + "_limit_host_key"),
 	}
 }
 
@@ -61,9 +60,6 @@ type StateHTTPData struct {
 	LimitNames
 	IPRate, HostRate Arg
 	ZoneSize         Arg
-	// Static is the map key matching the static extensions (M-7), or nil
-	// when there are none.
-	Static *Arg
 }
 
 // LimitDomainData is the root of domains/<d>/limit.conf.
@@ -72,24 +68,21 @@ type LimitDomainData struct {
 	Domain  Arg
 	LimitNames
 	IPBurst, HostBurst, Status int
+	// Names are the firewall's zones; FwReqIP and FwReqHost are the bursts
+	// of the firewall's request limits of the domain that are on.
+	Names              FirewallNames
+	FwReqIP, FwReqHost *int
 }
 
 func buildStateHTTP(s *Server) *StateHTTPData {
 	v := s.DomainState.Values()
-	d := &StateHTTPData{
+	return &StateHTTPData{
 		Product:    mustArg("product", product.Name),
 		LimitNames: limitNames(),
 		IPRate:     mustArg("rate", string(v.LimitIPRate)),
 		HostRate:   mustArg("rate", string(v.LimitHostRate)),
 		ZoneSize:   mustArg("zone size", strconv.Itoa(v.LimitZoneSizeMB)+"m"),
 	}
-	if len(s.StaticExtensions) > 0 {
-		// "\z" (end of subject, PCRE) instead of "$": whether '$' in a map
-		// regex key starts a variable is not documented. Extensions are
-		// validated: lower-case letters and digits only.
-		d.Static = argPtr(rawArg(`"~*\.(?:` + strings.Join(normExtensions(s.StaticExtensions), "|") + `)\z"`))
-	}
-	return d
 }
 
 func execState(name string, data any) (string, error) {
@@ -102,20 +95,60 @@ func execState(name string, data any) (string, error) {
 
 // buildLimitDomain returns the request limit file of a request-limited
 // domain and its include path, or nothing.
-func buildLimitDomain(s *Server, d *Domain) ([]includeFile, []Arg, error) {
+func buildLimitDomain(s *Server, d *Domain) ([]includeFile, *Arg, error) {
 	if !d.Settings.State.RequestLimited {
 		return nil, nil, nil
 	}
 	v := s.DomainState.Values()
-	text, err := execState("limit.conf.tmpl", &LimitDomainData{
+	fw := d.Settings.Firewall
+	data := &LimitDomainData{
 		Product: mustArg("product", product.Name), Domain: mustArg("server name", string(d.Name)),
 		LimitNames: limitNames(), IPBurst: v.LimitIPBurst, HostBurst: v.LimitHostBurst, Status: v.LimitStatus,
-	})
+		Names: fwNames(),
+	}
+	if fw.ReqIP.Value {
+		data.FwReqIP = &fw.ReqIPBurst.Value
+	}
+	if fw.ReqHost.Value {
+		data.FwReqHost = &fw.ReqHostBurst.Value
+	}
+	text, err := execState("limit.conf.tmpl", data)
 	if err != nil {
 		return nil, nil, err
 	}
 	p := limitDomainPath(d.Name)
-	return []includeFile{{p, text}}, []Arg{mustArg("include", p)}, nil
+	return []includeFile{{p, text}}, argPtr(mustArg("include", p)), nil
+}
+
+// passDirectives send a request to a backend.
+var passDirectives = []string{"proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass"}
+
+// checkLimitIncluded refuses the vhost of a request-limited domain in
+// which a location passes requests to a backend without including the
+// limit file directly (U-14): a custom template (T-3) written without the
+// "limit" helper would otherwise leave the domain unlimited. Admin include
+// files are trusted and not checked (T-6).
+func checkLimitIncluded(out []byte, v *VhostData) error {
+	if len(v.Servers) == 0 || v.Servers[0].Limit == nil {
+		return nil
+	}
+	lim := v.Servers[0].Limit.String()
+	stmts, _, err := scanConf(string(out))
+	if err != nil {
+		return fmt.Errorf("cannot check the request limit include: %w", err)
+	}
+	limited := map[int]bool{}
+	for _, st := range stmts {
+		if len(st.words) == 2 && st.words[0] == "include" && st.words[1] == lim {
+			limited[st.owner] = true
+		}
+	}
+	for _, st := range stmts {
+		if len(st.words) > 0 && slices.Contains(passDirectives, st.words[0]) && !limited[st.owner] {
+			return fmt.Errorf("a block with %s does not include the request limit file %s (use the \"limit\" helper, docs/templates.md)", st.words[0], lim)
+		}
+	}
+	return nil
 }
 
 // blockedNames returns every name of a blocked domain: the primary name,
@@ -146,14 +179,16 @@ func buildBlocked(s *Server, d *Domain) *VhostData {
 		Mode:    mustArg("mode", string(d.Settings.Mode.Value)),
 		Root:    mustArg("document root", d.DocRoot),
 	}
-	addrs, ipv6 := s.Addresses, s.IPv6
-	if len(d.IPs) > 0 {
-		addrs, ipv6 = d.IPs, false
+	// Every address nginx listens on, not only the domain's: on any other
+	// address the name would reach a default server, which passes plain
+	// HTTP to Apache.
+	listen := func(port int) []Arg {
+		return append(listenSet(s.Addresses, s.IPv6, port), dedicatedListen(s, port)...)
 	}
-	v.Servers = append(v.Servers, ServerData{Scheme: mustArg("scheme", "http"), Listen: listenSet(addrs, ipv6, s.HTTPPort)})
+	v.Servers = append(v.Servers, ServerData{Scheme: mustArg("scheme", "http"), Listen: listen(s.HTTPPort)})
 	if d.TLS != nil {
 		srv := ServerData{
-			Scheme: mustArg("scheme", "https"), TLS: true, Listen: listenSet(addrs, ipv6, s.HTTPSPort),
+			Scheme: mustArg("scheme", "https"), TLS: true, Listen: listen(s.HTTPSPort),
 			HTTP2: s.HTTP2, Cert: argPtr(mustArg("certificate", d.TLS.Cert)), Key: argPtr(mustArg("certificate key", d.TLS.Key)),
 		}
 		if s.HTTP3 {
@@ -163,6 +198,21 @@ func buildBlocked(s *Server, d *Domain) *VhostData {
 		v.Servers = append(v.Servers, srv)
 	}
 	return v
+}
+
+// dedicatedListen returns the listen arguments of the dedicated addresses
+// that are not also shared addresses.
+func dedicatedListen(s *Server, port int) []Arg {
+	var out []netip.Addr
+	for _, a := range s.Dedicated {
+		if !slices.Contains(s.Addresses, a) {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return listenSet(out, false, port)
 }
 
 // renderBlocked renders a validated blocked domain into buf.
