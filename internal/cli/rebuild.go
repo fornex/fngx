@@ -211,6 +211,12 @@ func newPipeline(p *paths, source, templates string) (pl *pipeline.Pipeline, clo
 	if err != nil {
 		return nil, nil, fmt.Errorf("source: %w", err)
 	}
+	return newPipelineFrom(p, src, extras, closeSrc, templates)
+}
+
+// newPipelineFrom is newPipeline with the cPanel data and the extras
+// given; closeSrc is called by closeLog, or on error.
+func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, closeSrc func(), templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
 	defer func() {
 		if err != nil {
 			closeSrc()
