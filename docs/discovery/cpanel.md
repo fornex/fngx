@@ -2,8 +2,10 @@
 
 Stage 0 discovery for the cPanel side of the plugin. Each section answers one
 integration question from the official cPanel & WHM documentation and marks
-how far the documentation goes. No test server was used: everything here comes
-from reading pages, and anything that needs a server is listed at the end.
+how far the documentation goes. Sections 1–10 come from reading pages only.
+Observations from a test server (2026-11-28) are collected separately in
+[A-1 observed on the test server](#a-1-observed-on-the-test-server); items
+that still need a server are listed at the end.
 
 Requirements referenced: A-1, A-2, A-7 (architecture), M-2, M-6 (modes),
 PHP-1, PHP-2 (PHP-FPM), U-1 to U-10 (interfaces), N-8 (stats), I-1, I-4,
@@ -597,6 +599,207 @@ Also relevant: a support article about nginx failing to start because Apache
 still holds ports 80/443 ([support: ports already in use][sup-ports-in-use]).
 The installer should check that 80/443 are free before starting nginx.
 
+## A-1 observed on the test server
+
+**Status: Observed** on one server; formats below are what that server
+wrote, not a published schema.
+
+Server: CloudLinux 9.9, cPanel & WHM 11.134.0.78, Cpnginx 13.6 in front
+of Apache (Apache on ports 9080/9443). One account with one main domain, no
+addon, parked or sub domains, so those parts of the formats were seen
+empty. Names are replaced: account `user1`, domain `example.com`, server
+hostname `host.example.net`, address `192.0.2.10`. All commands ran as root
+and changed nothing.
+
+Labels used below: **Documented** (a cPanel page says it), **Support
+article** (only a support.cpanel.net article mentions it), **Observed only**.
+
+### Where each kind of data lives
+
+| Data | API (documented) | On disk (observed) | Disk path status |
+| --- | --- | --- | --- |
+| Account list, owner, plan, theme, main domain | `whmapi1 listaccts` | `/var/cpanel/users/<user>` (`key=value` lines) | Documented as the account settings file ([cPanel variables][guide-cpvars]); key list not documented |
+| Domains of an account | `whmapi1 get_domain_info`, UAPI `DomainInfo::domains_data` | `/var/cpanel/userdata/<user>/main` (YAML) | Directory documented ([rebuild userdata][kb-rebuild-userdata]); file format not |
+| Docroot, aliases, Apache IP and port, log targets | `whmapi1 domainuserdata`, `get_domain_info` | `/var/cpanel/userdata/<user>/<domain>` and `<domain>_SSL` (YAML) | Same |
+| Precomputed copies | — | `<file>.cache` (JSON copy of each YAML file), `/var/cpanel/userdata/<user>/cache` and `cache.json` | Observed only |
+| Server hostname's own "account" | — | `/var/cpanel/userdata/nobody/main` (`main_domain: host.example.net`) | Observed only |
+| Installed certificate, key and chain | `whmapi1 fetch_vhost_ssl_components`, `fetch_ssl_vhosts` | `/var/cpanel/ssl/apache_tls/<domain>/combined` and `certificates` | Support article ([support: apache_tls][sup-apache-tls]); format not documented |
+| AutoSSL exclusions | — | `/var/cpanel/ssl/autossl/excludes/<user>.json` | Observed only |
+| PHP version per vhost | `whmapi1 php_get_vhost_versions` | not looked for (no FPM pool on this server, see below) | — |
+| Installed PHP versions, server default | `whmapi1 php_get_installed_versions`, `php_get_system_default_version` | — | — |
+| Apache ports | Tweak Settings | `apache_port`, `apache_ssl_port` in `/var/cpanel/cpanel.config` | Documented (section 6) |
+
+### `/var/cpanel/users/<user>`
+
+Command: `cat /var/cpanel/users/user1`. A header comment, then
+`KEY=value` lines. Keys relevant to the plugin, with observed values:
+
+```text
+USER=user1
+DNS=example.com            # main domain
+IP=192.0.2.10
+OWNER=root
+PLAN=<package name>
+FEATURELIST=<feature list name>   # U-10
+RS=jupiter                 # cPanel theme, see section 4
+BWLIMIT=0
+HASCGI=0
+MAXADDON=25
+MAXPARK=25
+MAXSUB=unlimited
+_PACKAGE_EXTENSIONS=lve    # CloudLinux limits follow as lve_* keys
+```
+
+Per-domain keys appear as `KEY-<domain>` (observed `MXCHECK-example.com=0`).
+Not seen because the account is active and has one domain: suspension keys,
+`DNS1=`… for further domains.
+
+### `/var/cpanel/userdata/<user>/main`
+
+Command: `cat /var/cpanel/userdata/user1/main`.
+
+```yaml
+---
+addon_domains: {}
+main_domain: example.com
+parked_domains: []
+sub_domains: []
+```
+
+`main.cache` holds the same as one line of JSON. Assumption from the empty
+values: addon domains map an addon name to its subdomain, parked and sub
+domains are lists of names; to be confirmed on an account that has them.
+
+### `/var/cpanel/userdata/<user>/<domain>` and `<domain>_SSL`
+
+Command: `cat /var/cpanel/userdata/user1/example.com
+/var/cpanel/userdata/user1/example.com_SSL`.
+
+```yaml
+---
+customlog:
+  -
+    format: combined
+    target: /etc/apache2/logs/domlogs/example.com
+  -
+    format: "\"%{%s}t %I .\\n%{%s}t %O .\""
+    target: /etc/apache2/logs/domlogs/example.com-bytes_log
+documentroot: /home/user1/public_html
+group: user1
+hascgi: '0'
+homedir: /home/user1
+ip: 192.0.2.10
+owner: root
+phpopenbasedirprotect: '1'
+port: '9080'
+scriptalias:
+  -
+    path: /home/user1/public_html/cgi-bin
+    url: /cgi-bin/
+serveradmin: webmaster@example.com
+serveralias: mail.example.com www.example.com
+servername: example.com
+usecanonicalname: 'Off'
+user: user1
+```
+
+The `_SSL` file has the same identity fields and `port: '9443'`, `ssl: '1'`,
+`ipv6: ~`, `secruleengineoff: ~`, `userdirprotect: ''`, and no `customlog`
+or `scriptalias`. Observations:
+
+- `port` is Apache's port (9080/9443 here, because Cpnginx moved Apache),
+  not the public one. The plugin must not take the listening port from here.
+- `serveralias` is space-separated and includes `www.` and `mail.` names.
+- No certificate path is stored in userdata on this version.
+- The HTTP file names the domain's two log targets; Apache's `httpd.conf`
+  writes them through `splitlogs` (N-8, see
+  [cpnginx-behaviour.md](cpnginx-behaviour.md#logs-bandwidth-and-statistics-n-8)).
+
+### `/var/cpanel/userdata/<user>/cache.json`
+
+Command: `cat /var/cpanel/userdata/user1/cache.json`. One object, domain
+name to a ten-element array:
+
+```json
+{"example.com":["user1","root","main","example.com","/home/user1/public_html","192.0.2.10:9080","192.0.2.10:9443","","0",""]}
+```
+
+Assumption, by matching values with `get_domain_info` for the same domain:
+user, owner, domain type, parent domain, docroot, IPv4:port, IPv4:SSL port,
+IPv6, IPv6-dedicated flag, PHP version (empty means the system default).
+A single file with every domain of the account would be the fastest local
+read for N-1, but its layout is undocumented; measure `get_domain_info` first
+(open item 1).
+
+### Certificates: `/var/cpanel/ssl/apache_tls/<domain>/`
+
+Commands: `ls -la /var/cpanel/ssl/apache_tls/example.com/`;
+`grep BEGIN combined` (headers only, no key material was printed).
+
+| File | Owner, mode | Content (observed) |
+| --- | --- | --- |
+| `combined` | root:root, 0640 | PEM blocks in this order: `RSA PRIVATE KEY`, then three `CERTIFICATE` blocks (leaf and chain) |
+| `certificates` | root:root, 0644 | Certificates without the key (size only checked) |
+| `combined.cache`, `certificates.cache` | root:root, 0644 | Assumption: parsed copies |
+
+The directory also holds `.index.sqlite` and `.pending_delete/`. A support
+article confirms the path and the 0640 mode of the files
+([support: apache_tls][sup-apache-tls]). Cpnginx copies the key, certificate
+and chain into its own directories on each vhost rebuild
+([cpnginx-settings.md](cpnginx-settings.md#directory-layout)). Answer to open
+item 2: certificates are on disk in one PEM file per vhost, readable by root
+only; nginx's master process (root) can read them in place, or the plugin
+copies them with mode 0600.
+
+On this server the certificate installed for the domain was issued for
+another name (the server hostname), and
+`/var/cpanel/ssl/autossl/excludes/user1.json` lists all three names of the
+domain (`{"excluded_domains":["example.com","www.example.com","mail.example.com"]}`).
+So the plugin will meet vhosts whose certificate does not match the domain;
+it must serve them as Apache does rather than skip them.
+
+### API output on the same server
+
+`whmapi1 --output=json get_domain_info` (one domain shown):
+
+```json
+{"domain": "example.com", "domain_type": "main", "parent_domain": "example.com",
+ "user": "user1", "user_owner": "root", "docroot": "/home/user1/public_html",
+ "ipv4": "192.0.2.10", "ipv4_ssl": "192.0.2.10", "ipv6": null,
+ "ipv6_is_dedicated": 0, "port": "9080", "port_ssl": "9443",
+ "php_version": "", "modsecurity_enabled": 1}
+```
+
+`php_version` is empty although the vhost runs PHP 8.3: the domain uses the
+system default. `whmapi1 php_get_vhost_versions` gives the effective value:
+`"version": "ea-php83"`, `"phpversion_source": {"system_default": 1}`,
+`"php_fpm": 0`, `"php_fpm_pool_parms": {}`. The plugin needs
+`php_get_vhost_versions` (or the system default) to know the PHP version
+(PHP-1). With `php_fpm: 0` cPanel generated no FPM pool, so open item 17
+(names of per-domain FPM YAML and sockets) could not be checked here.
+
+`whmapi1 fetch_ssl_vhosts`: per vhost `servername`, `domains` (the vhost's
+names, including `www.` and `mail.`), `docroot`, `ip`, `iptype` (`shared`),
+`needs_sni`, `is_primary_on_ip`, and `crt` with `domains`, `not_after`,
+`issuer.organizationName`, `is_self_signed`, `validation_type`, `id`.
+
+UAPI as the user, `uapi --user=user1 --output=json DomainInfo domains_data`:
+the same fields as the userdata YAML plus `type` (`main_domain`),
+`status` (`not redirected`) and `is_temporary`. This matches the
+documentation that it reads `/var/cpanel/userdata/` ([domains_data][uapi-domains-data]).
+
+### What this changes
+
+- Open item 2 (certificates on disk) is answered above.
+- Open item 1 remains: speed of `get_domain_info` at 10 000 domains versus
+  `cache.json`.
+- Open item 17 remains: needs a domain with PHP-FPM enabled in MultiPHP.
+- New for A-1: the port in userdata and `get_domain_info` is Apache's
+  backend port when a proxy is in front; the public ports come from the
+  plugin's own settings.
+- New for A-1: the PHP version must come from `php_get_vhost_versions`, since
+  `get_domain_info` leaves it empty for system-default vhosts.
+
 ## Impact on the plan
 
 1. **Meridian likely hides the plugin's cPanel section.** cPanel support says
@@ -630,7 +833,7 @@ The installer should check that 80/443 are free before starting nginx.
 | # | Item | Requirement | Why |
 | --- | --- | --- | --- |
 | 1 | `get_domain_info` / `listaccts` speed with 10 000 domains vs reading `/var/cpanel/userdata/` | A-1, N-1, N-2 | Speed not documented; file format not specified |
-| 2 | Where installed certificates live on disk; read access for nginx | A-1, M-2 | Not documented |
+| 2 | ~~Where installed certificates live on disk; read access for nginx~~ Answered: `/var/cpanel/ssl/apache_tls/<domain>/combined`, root 0640 ([observed](#certificates-varcpanelsslapache_tlsdomain)) | A-1, M-2 | Not documented; support article only |
 | 3 | Which hooks fire for an addon domain (WHM and cPanel), for subdomains created in cPanel, for alias removal from cPanel | A-2, Q-2 | Not stated per event |
 | 4 | Event names actually emitted by the Jupiter UI (`UAPI::…` vs `Api2::…`) for addon, subdomain, park, docroot change, SSL install/delete, PHP version | A-2 | Depends on which API the UI calls |
 | 5 | Whether `post` hooks block the caller and any timeout | A-2, A-6 | Not documented |
@@ -644,7 +847,7 @@ The installer should check that 80/443 are free before starting nginx.
 | 13 | Custom chkservd service shows in Service Manager and `servicestatus` | I-6 | Not documented |
 | 14 | AutoSSL DCV in each mode, including nginx mode with redirects and `.htaccess` | M-2 | Only Apache case documented |
 | 15 | `cpanel.`, `webmail.`, `whm.` and other service subdomains in each mode | M-2 | Served by Apache config per docs |
-| 16 | Bandwidth and stats in proxy, hybrid and nginx modes; whether nginx must write domlogs | N-8 | Not documented |
+| 16 | Bandwidth and stats in proxy, hybrid and nginx modes; whether nginx must write domlogs | N-8 | Not documented. Proxy and hybrid behind Cpnginx observed in [cpnginx-behaviour.md](cpnginx-behaviour.md#logs-bandwidth-and-statistics-n-8); nginx mode not |
 | 17 | Real names of the per-domain PHP-FPM YAML and socket paths | PHP-1, PHP-2 | Pages disagree |
 | 18 | Effect of plugin-owned pools vs cPanel pools on MultiPHP Manager | PHP-4 | Design check |
 | 19 | Detection of ea-nginx, Engintron, LiteSpeed on a real server | I-4 | Partly documented |
@@ -754,6 +957,8 @@ contradicted.
 [req-cloudlinux]: https://docs.cpanel.net/installation-guide/system-requirements-cloudlinux/
 [req-ubuntu]: https://docs.cpanel.net/installation-guide/system-requirements-ubuntu/
 [kb-uninstall-lsws]: https://docs.cpanel.net/knowledge-base/third-party/how-to-uninstall-litespeed-web-server/
+[guide-cpvars]: https://api.docs.cpanel.net/guides/guide-to-cpanel-variables
+[sup-apache-tls]: https://support.cpanel.net/hc/en-us/articles/1500003813681
 [sup-meridian-plugins]: https://support.cpanel.net/hc/en-us/articles/43509218242583-Why-are-third-party-plugins-missing-after-updating-to-Meridian
 [sup-addon-whmapi]: https://support.cpanel.net/hc/en-us/articles/4533782268823-How-to-create-an-Addon-Domain-via-whmapi1
 [sup-apache-port]: https://support.cpanel.net/hc/en-us/articles/360051036913-How-to-change-the-Apache-port-in-WHM
