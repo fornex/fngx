@@ -70,6 +70,11 @@ type txn struct {
 	log   *slog.Logger
 	out   io.Writer
 	undos []namedUndo
+	// keepState stops the rollback from putting back an older installer
+	// state: set when an undo failed (the server is then in between, and
+	// the state must keep Apache's original ports) or when a step already
+	// wrote the state the server is left in.
+	keepState bool
 }
 
 type namedUndo struct {
@@ -111,6 +116,7 @@ func (t *txn) rollback(ctx context.Context) error {
 		u := t.undos[i]
 		fmt.Fprintf(t.out, "<== undo: %s\n", u.name)
 		if err := u.fn(ctx); err != nil {
+			t.keepState = true
 			t.log.Error("undo failed", "op", t.op, "step", u.name, "error", err.Error())
 			fmt.Fprintf(t.out, "    undo failed: %v\n", err)
 			errs = append(errs, fmt.Errorf("undo %s: %w", u.name, err))

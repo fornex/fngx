@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
@@ -33,6 +34,8 @@ type Config struct {
 	// Out receives progress for the administrator.
 	Out io.Writer
 	Now func() time.Time
+	// Sleep waits; tests replace it.
+	Sleep func(ctx context.Context, d time.Duration) error
 
 	// Source is the cPanel data: the sites to register (M-5) and the input
 	// of the first rebuild.
@@ -76,6 +79,18 @@ func New(cfg Config) (*Installer, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.Sleep == nil {
+		cfg.Sleep = func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		}
 	}
 	if err := checkInternalPorts(cfg.HTTPPort, cfg.HTTPSPort); err != nil {
 		return nil, fmt.Errorf("install: %w", err)
@@ -185,7 +200,10 @@ func (in *Installer) preflight(ctx context.Context, st State) Findings {
 	if err != nil {
 		f.add(LevelError, "port", "", "cannot list listening ports: %v", err)
 	} else {
-		checkPorts(&f, l, func(name string) bool { return isApache(name) || (st.Enabled && name == "nginx") }, ih, is)
+		// The plugin's nginx may hold 80 and 443 also when the state does
+		// not say enabled: a run that stopped after starting it.
+		ours := st.Enabled || unitActive(ctx, in.sys, UnitName)
+		checkPorts(&f, l, func(name string) bool { return isApache(name) || (ours && name == "nginx") }, ih, is)
 	}
 
 	cur, err := getApachePorts(ctx, in.sys, in.p)
@@ -408,19 +426,43 @@ func (in *Installer) moveApache(ctx context.Context, from, to ApachePorts, resta
 }
 
 // restartApache restarts Apache with cPanel's script and checks that it
-// listens where the Tweak Settings say.
+// listens where the Tweak Settings say. Assumption: the script may return
+// before Apache has bound its ports, so the check is retried for a while.
 func (in *Installer) restartApache(ctx context.Context, want ApachePorts, notOn ...uint16) error {
 	if _, err := in.sys.Run(ctx, in.p.RestartHTTPD); err != nil {
 		return err
 	}
-	ok, err := in.apacheListens(ctx, want, notOn...)
-	if err != nil {
+	for i := 0; ; i++ {
+		ok, err := in.apacheListens(ctx, want, notOn...)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return nil
+		}
+		if i == apacheWaitTries {
+			return fmt.Errorf("apache was restarted but does not listen on %s and %s", want.HTTP, want.HTTPS)
+		}
+		if err := in.cfg.Sleep(ctx, time.Second); err != nil {
+			return err
+		}
+	}
+}
+
+// apacheWaitTries is how many seconds restartApache waits for the ports.
+const apacheWaitTries = 15
+
+// restoreApache sets Apache back to orig and restarts it. It is the way
+// back to "sites on Apache" when nginx cannot serve them.
+func (in *Installer) restoreApache(ctx context.Context, orig ApachePorts) error {
+	if err := setApachePorts(ctx, in.sys, in.p, orig); err != nil {
 		return err
 	}
-	if !ok {
-		return fmt.Errorf("apache was restarted but does not listen on %s and %s", want.HTTP, want.HTTPS)
+	if _, err := in.sys.Run(ctx, in.p.RebuildHTTPDConf); err != nil {
+		return err
 	}
-	return nil
+	_, err := in.sys.Run(ctx, in.p.RestartHTTPD)
+	return err
 }
 
 func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitChanged bool) error {
@@ -437,9 +479,15 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	if err != nil {
 		return err
 	}
+	// Changing the ports while nginx serves the sites would point nginx at
+	// ports Apache does not listen on yet; it goes through disable.
+	if prev.Enabled && prev.ApacheInternal != nil && *prev.ApacheInternal != internal {
+		return fmt.Errorf("apache's ports cannot change while %s is enabled: run \"%s disable\" first", product.Name, product.Name)
+	}
 	st.ApacheInternal = &internal
 	// Record the original ports before touching them, so a crash in the
-	// middle still leaves disable and uninstall able to restore them.
+	// middle still leaves disable and uninstall able to restore them. The
+	// undo of this record is skipped once another undo failed (txn).
 	if err := in.saveStateStep(ctx, t, st, prev); err != nil {
 		return err
 	}
@@ -447,10 +495,25 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	if err != nil {
 		return err
 	}
+	// The configuration is built first, before Apache is touched: on a
+	// large server it takes long, and Apache serves the sites meanwhile
+	// even if a Tweak Settings change restarted it (not verified).
+	if err := t.step(ctx, "rebuild the nginx configuration of all sites", func(ctx context.Context) (undoFunc, error) {
+		return noUndo, in.firstRebuild(ctx, internal)
+	}); err != nil {
+		return err
+	}
 	restarted := false
 	if err := t.step(ctx, fmt.Sprintf("set Apache to %s and %s in Tweak Settings", internal.HTTP, internal.HTTPS), func(ctx context.Context) (undoFunc, error) {
-		if cur == internal && moved {
+		switch {
+		case cur == internal && moved && prev.Enabled:
 			return nil, nil
+		case cur == internal && moved:
+			// An earlier run moved Apache but did not finish: nothing to
+			// change now, but a failure later must still move it back.
+			restarted = true
+			orig := *st.ApacheOriginal
+			return func(ctx context.Context) error { return in.restoreApache(ctx, orig) }, nil
 		}
 		// A run that stopped after the Tweak Settings change left the
 		// internal ports in cur; undo must still go back to the original.
@@ -459,11 +522,6 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 			from = *st.ApacheOriginal
 		}
 		return in.moveApache(ctx, from, internal, &restarted)
-	}); err != nil {
-		return err
-	}
-	if err := t.step(ctx, "rebuild the nginx configuration of all sites", func(ctx context.Context) (undoFunc, error) {
-		return noUndo, in.firstRebuild(ctx, internal)
 	}); err != nil {
 		return err
 	}
@@ -477,7 +535,7 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 		return err
 	}
 	if err := t.step(ctx, "start "+UnitName+" on ports 80 and 443", func(ctx context.Context) (undoFunc, error) {
-		return in.startNginx(ctx, st, unitChanged)
+		return in.startNginx(ctx, t, st, unitChanged)
 	}); err != nil {
 		return err
 	}
@@ -509,7 +567,7 @@ func (in *Installer) monitorStep(ctx context.Context, want monitorState) (undoFu
 
 // startNginx enables and starts the unit. A running nginx is restarted when
 // its binary or unit changed (upgrade, I-1).
-func (in *Installer) startNginx(ctx context.Context, st *State, unitChanged bool) (undoFunc, error) {
+func (in *Installer) startNginx(ctx context.Context, t *txn, st *State, unitChanged bool) (undoFunc, error) {
 	sum, err := in.nginxSum()
 	if err != nil {
 		return nil, err
@@ -534,12 +592,7 @@ func (in *Installer) startNginx(ctx context.Context, st *State, unitChanged bool
 			}
 			return nil, nil
 		}
-		// The old binary keeps running until a restart (docs/build.md).
-		if _, err := in.sys.Run(ctx, "systemctl", "restart", "--", UnitName); err != nil {
-			return nil, err
-		}
-		st.NginxSHA256 = sum
-		return noUndo, nil
+		return in.restartNginx(ctx, t, st, sum)
 	}
 	l, err := checker{sys: in.sys, p: in.p}.listeners(ctx)
 	if err != nil {
@@ -558,6 +611,38 @@ func (in *Installer) startNginx(ctx context.Context, st *State, unitChanged bool
 	}
 	st.NginxSHA256 = sum
 	return stop, nil
+}
+
+// restartNginx restarts a running nginx after an upgrade: the old binary
+// keeps running until then (docs/build.md). The new binary tests the live
+// configuration first. The old binary is already replaced, so a failed
+// restart cannot be undone; the sites are then given back to Apache, as
+// disable does, and enable can be run again once the cause is fixed.
+func (in *Installer) restartNginx(ctx context.Context, t *txn, st *State, sum string) (undoFunc, error) {
+	conf := path.Join(in.p.Config, "live", apply.DefaultMainFile)
+	if _, err := in.sys.Run(ctx, in.p.Nginx, "-t", "-q", "-c", conf); err != nil {
+		return nil, fmt.Errorf("the new nginx rejects the configuration; nginx keeps running the old binary: %w", err)
+	}
+	_, rerr := in.sys.Run(ctx, "systemctl", "restart", "--", UnitName)
+	if rerr == nil && unitActive(ctx, in.sys, UnitName) {
+		st.NginxSHA256 = sum
+		return noUndo, nil
+	}
+	if rerr == nil {
+		rerr = fmt.Errorf("%s is not active after the restart", UnitName)
+	}
+	orig := *st.ApacheOriginal
+	fallback := func(ctx context.Context) error {
+		_, serr := in.sys.Run(ctx, "systemctl", "disable", "--now", "--", UnitName)
+		if err := errors.Join(serr, in.restoreApache(ctx, orig)); err != nil {
+			return err
+		}
+		next := *st
+		next.Enabled = false
+		t.keepState = true
+		return saveState(in.sys, in.p, next, in.cfg.Now())
+	}
+	return fallback, fmt.Errorf("%s did not restart with the new binary (%w); the sites go back to Apache; see \"journalctl -u %s\", then run \"%s enable\"", UnitName, rerr, UnitName, product.Name)
 }
 
 func (in *Installer) nginxSum() (string, error) {
@@ -698,6 +783,10 @@ func (in *Installer) saveStateStep(ctx context.Context, t *txn, st *State, prev 
 			return nil, err
 		}
 		return func(context.Context) error {
+			if t.keepState {
+				t.log.Info("state kept", "op", t.op)
+				return nil
+			}
 			if !prev.Installed && !prev.SitesRegistered && prev.ApacheOriginal == nil {
 				return in.sys.Remove(in.p.stateFile())
 			}

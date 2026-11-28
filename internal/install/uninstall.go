@@ -38,6 +38,21 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 		if err := in.disable(ctx); err != nil {
 			return "", fmt.Errorf("disable: %w; nothing was removed", err)
 		}
+		if st, _, err = loadState(in.sys, in.p); err != nil {
+			return "", err
+		}
+	}
+	if err := in.checkApacheBack(ctx, st); err != nil {
+		return "", fmt.Errorf("%w; nothing was removed", err)
+	}
+	// rebuild takes the settings lock; holding it keeps a rebuild from
+	// writing into the directories while they are saved and removed.
+	if in.p.Settings != "" {
+		unlockSettings, err := in.sys.Lock(ctx, path.Join(in.p.Settings, ".lock"))
+		if err != nil {
+			return "", fmt.Errorf("settings lock: %w", err)
+		}
+		defer func() { _ = unlockSettings() }()
 	}
 	t := in.newTxn("uninstall")
 	t.log.Info("operation start", "op", t.op)
@@ -87,7 +102,7 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 		}
 		return false, nil
 	})
-	for _, p := range []string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt, in.p.Etc, in.p.State} {
+	for _, p := range append([]string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt}, in.ownDirs()...) {
 		remove("remove "+p, func(context.Context) (bool, error) {
 			if !exists(in.sys, p) {
 				return false, nil
@@ -111,7 +126,7 @@ func (in *Installer) backup() (string, error) {
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	n := 0
-	for _, dir := range []string{in.p.Etc, in.p.State} {
+	for _, dir := range in.ownDirs() {
 		if !exists(in.sys, dir) {
 			continue
 		}
@@ -175,4 +190,55 @@ func (in *Installer) backup() (string, error) {
 		return "", err
 	}
 	return name, nil
+}
+
+// ownDirs are the directories with the plugin's settings, configuration
+// and state: /etc/fngx and /var/lib/fngx, plus the settings and
+// configuration directories when they were moved elsewhere with -settings
+// or -root.
+func (in *Installer) ownDirs() []string {
+	dirs := []string{in.p.Etc}
+	for _, d := range []string{in.p.Settings, in.p.Config} {
+		if d != "" && !within(d, dirs...) {
+			dirs = append(dirs, d)
+		}
+	}
+	return append(dirs, in.p.State)
+}
+
+// within reports whether p is one of dirs or inside one of them.
+func within(p string, dirs ...string) bool {
+	p = path.Clean(p)
+	for _, d := range dirs {
+		d = path.Clean(d)
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// checkApacheBack refuses to remove the plugin while Apache is not where
+// it was before: removing nginx would leave the sites on no port at all.
+// Without a recorded original, the cPanel defaults 80 and 443 are
+// expected.
+func (in *Installer) checkApacheBack(ctx context.Context, st State) error {
+	cur, err := getApachePorts(ctx, in.sys, in.p)
+	if err != nil {
+		return err
+	}
+	if st.ApacheOriginal != nil {
+		if cur != *st.ApacheOriginal {
+			return fmt.Errorf("apache is set to %s and %s, not to its original %s and %s; run \"%s disable\" first", cur.HTTP, cur.HTTPS, st.ApacheOriginal.HTTP, st.ApacheOriginal.HTTPS, product.Name)
+		}
+		return nil
+	}
+	h, s, err := cur.ports()
+	if err != nil {
+		return err
+	}
+	if h != 80 || s != 443 {
+		return fmt.Errorf("apache is set to %s and %s and the original ports are not known (no installer state); set them back to 80 and 443 in WHM > Tweak Settings first", cur.HTTP, cur.HTTPS)
+	}
+	return nil
 }

@@ -54,7 +54,7 @@ func TestCheckFirewall(t *testing.T) {
 		s := newFakeServer(t)
 		s.iptables = "-P INPUT DROP\n-N ALLOWIN\n-A ALLOWIN -j ACCEPT\n-A ALLOWIN -s 192.0.2.1/32 ! -i lo -p tcp -j ACCEPT\n"
 		w := firewallMsgs(checkFirewall(ctx, s, p, 9080, 9443), LevelWarning)
-		if !strings.Contains(w, `"-A ALLOWIN -j ACCEPT" accepts all incoming connections`) {
+		if !strings.Contains(w, `iptables rule "-A ALLOWIN -j ACCEPT" accepts connections`) || strings.Contains(w, "192.0.2.1") {
 			t.Errorf("warnings:\n%s", w)
 		}
 	})
@@ -78,4 +78,40 @@ func TestCheckFirewall(t *testing.T) {
 			t.Errorf("findings: %+v", f)
 		}
 	})
+}
+
+func TestOpenRules(t *testing.T) {
+	rules := `-P INPUT DROP
+-A INPUT -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+-A INPUT -i eth0 -j ACCEPT
+-A INPUT ! -i lo -p tcp -m tcp --dport 9080 -j ACCEPT
+-A INPUT ! -i lo -p tcp -m multiport --dports 20,21,9000:9500 -j ACCEPT
+-A INPUT -s 192.0.2.1/32 -p tcp -m tcp --dport 9080 -j ACCEPT
+-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT
+-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -p udp -j ACCEPT
+-A OTHER -j ACCEPT
+-A ALLOWIN -p tcp -j DROP
+`
+	got := openRules([]byte(rules), []uint16{9080, 9443})
+	want := []string{
+		"-A INPUT -j ACCEPT",
+		"-A INPUT -i eth0 -j ACCEPT",
+		"-A INPUT ! -i lo -p tcp -m tcp --dport 9080 -j ACCEPT",
+		"-A INPUT ! -i lo -p tcp -m multiport --dports 20,21,9000:9500 -j ACCEPT",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestUFWRanges(t *testing.T) {
+	s := newFakeServer(t)
+	s.units["csf.service"].active = false
+	s.ufw = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n22/tcp                     ALLOW       Anywhere\n9000:9100/tcp              ALLOW       Anywhere\n9443/udp                   ALLOW       Anywhere\n"
+	w := firewallMsgs(checkFirewall(ctx, s, DefaultPaths(), 9080, 9443), LevelWarning)
+	if !strings.Contains(w, "9080 is open in ufw") || strings.Contains(w, "9443") {
+		t.Errorf("warnings:\n%s", w)
+	}
 }

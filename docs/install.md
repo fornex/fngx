@@ -44,8 +44,10 @@ fngx uninstall        # removes the plugin, keeps a backup
 
 `install.sh` (in the release archive) does three things:
 
-1. runs `fngx install -check -skip-nginx-check`: the checks below, without
-   changing anything. If a check fails, the script stops here;
+1. runs `fngx install -check -skip-nginx-check` with the options given
+   after `--`: the checks below, without changing anything. If a check
+   fails, or `-source` is missing, the script stops here. With `-- -check`
+   it only runs the checks;
 2. builds nginx with ModSecurity from source with `build/nginx/build.sh`
    (several minutes; [build.md](build.md)). `--skip-build` leaves this out,
    for example when only the program is upgraded;
@@ -117,11 +119,13 @@ unit if it changed and restarts nginx if its program changed.
 
 `fngx enable`:
 
-1. sets Apache's ports in WHM's Tweak Settings to the internal ports
+1. builds and applies the nginx configuration of every site (nginx is not
+   running yet, so nothing changes for visitors; on a large server this
+   is the longest step);
+2. sets Apache's ports in WHM's Tweak Settings to the internal ports
    (`apache_port`, `apache_ssl_port`) with `whmapi1 set_tweaksetting` and
    rebuilds `httpd.conf` with `/usr/local/cpanel/scripts/rebuildhttpdconf`.
    Apache keeps running on 80 and 443: that script does not restart it;
-2. builds and applies the nginx configuration of every site;
 3. restarts Apache with `/usr/local/cpanel/scripts/restartsrv_httpd`; it now
    listens on the internal ports;
 4. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
@@ -135,7 +139,12 @@ disables `fngx-nginx.service`, sets Apache's original ports back and
 restarts Apache. The sites are then served by Apache alone, as without the
 plugin. Settings and generated configuration stay, so `enable` brings
 everything back. `enable` uses the internal ports of the last enable unless
-`-apache-http-port` or `-apache-https-port` is given.
+`-apache-http-port` or `-apache-https-port` is given. To change them,
+`disable` first: while nginx runs, they cannot change.
+
+The operations ignore a lost SSH connection (SIGHUP) and go on to the end.
+Ctrl+C stops them and undoes what was done. For long operations on large
+servers, `screen` or `tmux` is still a good idea, to see the output.
 
 ## Ports and the firewall
 
@@ -150,13 +159,17 @@ The plugin does not change firewall rules. It checks them after `enable` and
 on `install -check` and warns:
 
 - **CSF**: the ports must not be in `TCP_IN` and `TCP6_IN` of
-  `/etc/csf/csf.conf`. A rule that accepts everything
-  (`-A INPUT -j ACCEPT` or `-A ALLOWIN -j ACCEPT` in `iptables -S`) is
-  reported as well, since it opens every port whatever `TCP_IN` says. CSF in
-  testing mode (`TESTING = "1"`) is reported.
+  `/etc/csf/csf.conf`. Rules in the `INPUT` and `ALLOWIN` chains of
+  `iptables -S` and `ip6tables -S` that accept the ports from any source
+  are reported as well, since they open them whatever `TCP_IN` says: a rule
+  that accepts everything (the test server has `-A ALLOWIN -j ACCEPT`), a
+  rule for a whole interface, or a `--dport`/`--dports` rule covering the
+  ports. Rules limited to a source address (`-s`) and other chains are not
+  reported. CSF in testing mode (`TESTING = "1"`) is reported.
 - **firewalld**: `firewall-cmd --query-port=9080/tcp` must say `no`. Services
   and rich rules are not checked.
-- **ufw**: no `ALLOW` rule for the ports in `ufw status`.
+- **ufw**: no `ALLOW` rule for the ports or a range containing them in
+  `ufw status`.
 - No active firewall: a warning that the ports are probably open.
 
 To close them in CSF, remove the ports from `TCP_IN` and `TCP6_IN` and run
@@ -193,8 +206,14 @@ the compiler and libraries that `build.sh` installed. Cpnginx leftovers
 moved by `-clean-cpnginx` are not put back (they are in the archive) and
 `nginx.service` stays disabled.
 
-If step 1 fails, nothing is removed. If a removal in step 3 fails, run
-`uninstall` again: each removal is repeatable.
+If step 1 fails, nothing is removed. `uninstall` also refuses while Apache
+is not on its original ports (or, when the installer state is lost, not on
+80 and 443): removing nginx would then leave the sites on no port. If a
+removal in step 3 fails, run `uninstall` again: each removal is repeatable.
+While it runs, `rebuild` waits (it takes the same lock).
+
+Settings or configuration moved with `-settings` or `-root` are saved and
+removed as well.
 
 ## When something fails
 
@@ -206,7 +225,15 @@ says so; fix the cause and run the same command again.
 
 Two things are not undone, because they do not affect the sites: the
 settings of the existing sites (step 4 of install) and the generated nginx
-configuration. A later run reuses them.
+configuration. A later run reuses them. Apache's original ports stay
+recorded in `/var/lib/fngx/install.json` when an undo fails, so `disable`
+can still restore them.
+
+Upgrade: the new nginx tests the configuration before it is restarted; if
+it rejects it, the old nginx keeps running. If the restart itself fails, the
+old binary is already gone, so the sites go back to Apache (as with
+`disable`) and the plugin is marked disabled; fix the cause and run
+`fngx enable`.
 
 Every step, its result and every undo are written to the journal
 `/var/log/fngx/apply.log` (one JSON object per line, `"component":"install"`),
@@ -259,9 +286,12 @@ cPanel 134):
 
 Assumptions, not yet verified:
 
-- whether `set_tweaksetting` alone restarts Apache. The order of steps is
-  safe either way: Apache moves before nginx starts, and nginx stops before
-  Apache moves back;
+- whether `set_tweaksetting` alone restarts Apache. The steps are ordered
+  so that either way Apache moves before nginx starts, nginx stops before
+  Apache moves back, and the long configuration build happens before
+  Apache is touched; the tests cover both behaviours;
+- that `restartsrv_httpd` may return before Apache listens: the installer
+  waits up to 15 seconds for the new ports;
 - that chkservd needs `restartsrv_chkservd` to read a changed
   `chkservd.conf`, and that it finds the nginx master process by the name
   `nginx`;

@@ -62,16 +62,70 @@ func csfListHas(list string, port uint16) bool {
 	return false
 }
 
-// acceptAll finds rules that accept every incoming packet in the chains
-// that decide on incoming traffic under CSF (INPUT and CSF's ALLOWIN), in
-// "iptables -S" output. Such a rule makes TCP_IN meaningless; the test
-// server has one ("-A ALLOWIN -j ACCEPT", HANDOFF U-17).
-func acceptAll(data []byte) []string {
+// openRules finds rules in "iptables -S" output that accept the ports from
+// any source in the chains that decide on incoming traffic under CSF
+// (INPUT and CSF's ALLOWIN): a rule without matches (the test server has
+// "-A ALLOWIN -j ACCEPT", HANDOFF U-17), a rule for a whole interface
+// other than lo, or a TCP rule whose --dport/--dports covers a port. Rules
+// limited to a source address (-s) are left out: they open the port to
+// that source only. Other chains and matches are not followed.
+func openRules(data []byte, ports []uint16) []string {
 	var out []string
 	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "-A INPUT -j ACCEPT" || line == "-A ALLOWIN -j ACCEPT" {
-			out = append(out, line)
+		f := strings.Fields(line)
+		if len(f) < 4 || f[0] != "-A" || (f[1] != "INPUT" && f[1] != "ALLOWIN") || f[len(f)-2] != "-j" || f[len(f)-1] != "ACCEPT" {
+			continue
+		}
+		opts := map[string]string{}
+		negated := false
+		for i := 2; i < len(f)-2; i++ {
+			if f[i] == "!" {
+				negated = true
+				continue
+			}
+			if strings.HasPrefix(f[i], "-") && i+1 < len(f)-2 && !strings.HasPrefix(f[i+1], "-") {
+				opts[f[i]] = f[i+1]
+				if negated {
+					opts[f[i]] = "!" + f[i+1]
+				}
+				negated = false
+				i++
+				continue
+			}
+			opts[f[i]] = ""
+			negated = false
+		}
+		if _, ok := opts["-s"]; ok {
+			continue
+		}
+		dport, hasDport := opts["--dport"]
+		dports, hasDports := opts["--dports"]
+		if !hasDport && !hasDports {
+			// Reported when nothing but the protocol (TCP or any) or an
+			// interface other than lo restricts it.
+			all := true
+			for k, v := range opts {
+				switch k {
+				case "-i":
+					all = all && v != "lo"
+				case "-p":
+					all = all && (v == "tcp" || v == "all")
+				case "-m":
+				default:
+					all = false
+				}
+			}
+			if all {
+				out = append(out, strings.TrimSpace(line))
+			}
+			continue
+		}
+		list := strings.ReplaceAll(dport+","+dports, ",,", ",")
+		for _, port := range ports {
+			if csfListHas(list, port) {
+				out = append(out, strings.TrimSpace(line))
+				break
+			}
 		}
 	}
 	return out
@@ -113,10 +167,10 @@ func checkFirewall(ctx context.Context, sys System, p Paths, ports ...uint16) Fi
 				f.add(LevelWarning, "firewall", "", "cannot list %s rules: %v", cmd, err)
 				continue
 			}
-			for _, r := range acceptAll(out) {
+			for _, r := range openRules(out, ports) {
 				open = true
-				f.add(LevelWarning, "firewall", "remove the rule, or know that every port, Apache's included, is open",
-					"%s rule %q accepts all incoming connections, so Apache's ports are open whatever CSF's TCP_IN says", cmd, r)
+				f.add(LevelWarning, "firewall", "remove the rule or limit it to other ports",
+					"%s rule %q accepts connections to Apache's ports from anywhere, whatever CSF's TCP_IN says", cmd, r)
 			}
 		}
 		if !open {
@@ -145,9 +199,12 @@ func checkFirewall(ctx context.Context, sys System, p Paths, ports ...uint16) Fi
 			if len(fields) < 2 || !strings.Contains(line, "ALLOW") {
 				continue
 			}
+			spec := strings.TrimSuffix(fields[0], "/tcp")
+			if strings.Contains(spec, "/") || strings.Contains(fields[0], " (v6)") {
+				continue // another protocol, or an application profile
+			}
 			for _, port := range ports {
-				ps := strconv.Itoa(int(port))
-				if fields[0] == ps || fields[0] == ps+"/tcp" {
+				if csfListHas(spec, port) {
 					open = true
 					f.add(LevelWarning, "firewall", fix, "Apache port %d is open in ufw (%s)", port, strings.TrimSpace(line))
 				}

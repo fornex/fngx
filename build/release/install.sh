@@ -68,10 +68,25 @@ fi
 
 [ -f "$SCRIPT_DIR/$PRODUCT" ] || die "$SCRIPT_DIR/$PRODUCT not found: run this script from the unpacked release archive"
 
-# Read-only checks first, so a server that cannot take the plugin is not
-# given a compiler and an nginx build.
+# "install" needs the cPanel data; find out before a build of several
+# minutes, not after it.
+CHECK_ONLY=0
+HAVE_SOURCE=0
+for a in "$@"; do
+	case "$a" in
+	-check | --check) CHECK_ONLY=1 ;;
+	-source | --source | -source=* | --source=*) HAVE_SOURCE=1 ;;
+	esac
+done
+if [ "$CHECK_ONLY" -eq 1 ]; then
+	exec "$SCRIPT_DIR/$PRODUCT" install -skip-nginx-check "$@"
+fi
+[ "$HAVE_SOURCE" -eq 1 ] || die "give the cPanel data after --: -- -source FILE (reading cPanel directly is not implemented yet)"
+
+# Read-only checks first, with the same options as the installation, so a
+# server that cannot take the plugin is not given a compiler and a build.
 log "checking the server"
-"$SCRIPT_DIR/$PRODUCT" install -check -skip-nginx-check || die "the checks failed; nothing was changed"
+"$SCRIPT_DIR/$PRODUCT" install -check -skip-nginx-check "$@" || die "the checks failed; nothing was changed"
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
 	log "building nginx (several minutes)"

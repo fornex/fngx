@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"path"
 	"strings"
 
@@ -156,7 +157,11 @@ func setMonitor(ctx context.Context, sys System, p Paths, s monitorState) (chang
 	}
 	next, confChanged := setChkservLine(conf, MonitorName, s.value())
 	if confChanged {
-		if err := sys.WriteFile(confPath, next, 0o644); err != nil {
+		mode := fs.FileMode(0o644)
+		if fi, err := sys.Lstat(confPath); err == nil {
+			mode = fi.Mode().Perm()
+		}
+		if err := sys.WriteFile(confPath, next, mode); err != nil {
 			return changed, err
 		}
 		changed = true

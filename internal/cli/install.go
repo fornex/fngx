@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/fornex/fngx/internal/apply"
@@ -115,8 +116,19 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 		return fail(ExitUsage, fmt.Errorf("-source is required: reading cPanel data directly is not implemented yet"))
 	}
 
+	if f.check && f.source != "" {
+		// install.sh runs the checks with the installation's options; a
+		// wrong data file is found before nginx is built.
+		if _, err := fixture.Load(f.source); err != nil {
+			return fail(ExitError, fmt.Errorf("source: %w", err))
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// A lost SSH session must not stop an operation halfway: the work goes
+	// on (stop with SIGINT or SIGTERM, which undo what was done).
+	signal.Ignore(syscall.SIGHUP)
 
 	cfg := install.Config{
 		Sys:            install.Host{},
@@ -211,6 +223,7 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 func installPaths(p *paths) install.Paths {
 	ip := install.DefaultPaths()
 	ip.Settings, ip.Config, ip.Nginx, ip.PIDFile, ip.Journal = p.settings, p.root, p.nginx, p.pid, p.log
+	ip.RunDir = filepath.Dir(p.pid)
 	return ip
 }
 

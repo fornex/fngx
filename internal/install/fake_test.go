@@ -42,10 +42,19 @@ type fakeServer struct {
 	// other listeners: port -> process name
 	others   map[uint16]string
 	iptables string
+	ufw      string // "ufw status" output; empty: ufw is not installed
 	// fail makes a command fail: key is the command line, value how many
 	// more calls fail (-1: always).
-	fail  map[string]int
+	fail map[string]int
+	// skip lets that many matching calls succeed before fail applies.
+	skip  map[string]int
 	calls []string
+	// tweakRestarts: set_tweaksetting rebuilds httpd.conf and restarts
+	// Apache by itself (not verified on cPanel; the installer must work
+	// either way).
+	tweakRestarts bool
+	// rebuildAt records the call count at each rebuild, for order checks.
+	rebuildAt []int
 }
 
 type fakeUnit struct {
@@ -67,6 +76,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		units:        map[string]*fakeUnit{},
 		others:       map[uint16]string{8080: "crowdsec"},
 		fail:         map[string]int{},
+		skip:         map[string]int{},
 	}
 	p := DefaultPaths()
 	s.write(p.OSRelease, "NAME=\"CloudLinux\"\nID=\"cloudlinux\"\nVERSION_ID=\"9.9\"\nPRETTY_NAME=\"CloudLinux 9.9\"\n")
@@ -134,6 +144,10 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 	s.calls = append(s.calls, line)
 	for k, n := range s.fail {
 		if strings.HasPrefix(line, k) && n != 0 {
+			if s.skip[k] > 0 {
+				s.skip[k]--
+				continue
+			}
 			s.fail[k] = n - 1
 			return nil, fmt.Errorf("%s: simulated failure", line)
 		}
@@ -146,22 +160,13 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		s.httpdConf = ApachePorts{HTTP: s.tweaks[keyApachePort], HTTPS: s.tweaks[keyApacheSSLPort]}
 		return nil, nil
 	case filepath.Base(p.RestartHTTPD):
-		h, hs, err := s.httpdConf.ports()
-		if err != nil {
-			return nil, err
-		}
-		for _, port := range []uint16{h, hs} {
-			if s.portUsedByOther(port) {
-				s.apacheUp, s.apacheListen = false, nil
-				return nil, fmt.Errorf("httpd: port %d in use", port)
-			}
-		}
-		s.apacheUp, s.apacheListen = true, []uint16{h, hs}
-		return nil, nil
-	case filepath.Base(p.RestartChkservd), "systemd-tmpfiles", "ufw":
-		if filepath.Base(name) == "ufw" {
+		return nil, s.restartHTTPD()
+	case "ufw":
+		if s.ufw == "" {
 			return nil, fmt.Errorf("ufw: not found")
 		}
+		return []byte(s.ufw), nil
+	case filepath.Base(p.RestartChkservd), "systemd-tmpfiles":
 		return nil, nil
 	case filepath.Base(p.Nginx):
 		return []byte("nginx version: nginx/1.30.8\n"), nil
@@ -175,6 +180,21 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		return s.systemctl(args)
 	}
 	return nil, fmt.Errorf("unexpected command %q", line)
+}
+
+func (s *fakeServer) restartHTTPD() error {
+	h, hs, err := s.httpdConf.ports()
+	if err != nil {
+		return err
+	}
+	for _, port := range []uint16{h, hs} {
+		if s.portUsedByOther(port) {
+			s.apacheUp, s.apacheListen = false, nil
+			return fmt.Errorf("httpd: port %d in use", port)
+		}
+	}
+	s.apacheUp, s.apacheListen = true, []uint16{h, hs}
+	return nil
 }
 
 func (s *fakeServer) portUsedByOther(port uint16) bool {
@@ -202,6 +222,12 @@ func (s *fakeServer) whmapi(args []string) ([]byte, error) {
 		return ok(map[string]any{"tweaksetting": map[string]any{"key": kv["key"], "value": s.tweaks[kv["key"]]}})
 	case "set_tweaksetting":
 		s.tweaks[kv["key"]] = kv["value"]
+		if s.tweakRestarts {
+			s.httpdConf = ApachePorts{HTTP: s.tweaks[keyApachePort], HTTPS: s.tweaks[keyApacheSSLPort]}
+			if err := s.restartHTTPD(); err != nil {
+				return nil, err
+			}
+		}
 		return ok(nil)
 	}
 	return nil, fmt.Errorf("unexpected whmapi1 %s", fn)
@@ -211,6 +237,7 @@ func (s *fakeServer) ss() string {
 	var b strings.Builder
 	line := func(port uint16, proc string) {
 		fmt.Fprintf(&b, "LISTEN 0      511          0.0.0.0:%d       0.0.0.0:*    users:((\"%s\",pid=1,fd=5),(\"%s\",pid=2,fd=5))\n", port, proc, proc)
+		fmt.Fprintf(&b, "LISTEN 0      511             [::]:%d          [::]:*    users:((\"%s\",pid=1,fd=6))\n", port, proc)
 	}
 	if s.apacheUp {
 		for _, port := range s.apacheListen {
@@ -351,14 +378,16 @@ func newRig(t *testing.T) *rig {
 	now := time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)
 	r.cfg = Config{
 		Sys: r.srv, Paths: DefaultPaths(), Out: r.out, Source: r.src, Store: st,
-		Log: slog.New(slog.NewJSONHandler(r.journal, nil)),
-		Now: func() time.Time { now = now.Add(time.Second); return now },
+		Log:   slog.New(slog.NewJSONHandler(r.journal, nil)),
+		Now:   func() time.Time { now = now.Add(time.Second); return now },
+		Sleep: func(context.Context, time.Duration) error { return nil },
 		Rebuild: func(ctx context.Context, src pipeline.Source) (*pipeline.Report, error) {
 			sd, err := src.Server(ctx)
 			if err != nil {
 				return nil, err
 			}
 			r.rebuilds = append(r.rebuilds, *sd.Apache)
+			r.srv.rebuildAt = append(r.srv.rebuildAt, len(r.srv.calls))
 			if r.rebuildFail != nil {
 				return nil, r.rebuildFail
 			}

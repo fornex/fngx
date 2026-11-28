@@ -452,3 +452,202 @@ func TestEnableAfterInterruptedRun(t *testing.T) {
 	}
 	assertApache(t, r.srv, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
 }
+
+// The configuration is built before Apache is touched (review: a long
+// rebuild must not run while the sites have no web server).
+func TestEnableRebuildsFirst(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	set := slices.IndexFunc(r.srv.calls, func(c string) bool { return strings.Contains(c, "set_tweaksetting") })
+	if len(r.srv.rebuildAt) != 1 || set < 0 || r.srv.rebuildAt[0] > set {
+		t.Errorf("rebuild at %v, set_tweaksetting at %d", r.srv.rebuildAt, set)
+	}
+}
+
+// If cPanel restarted Apache on the Tweak Settings change itself (not
+// verified), enable, disable and their rollback still work.
+func TestTweakSettingRestartsApache(t *testing.T) {
+	r := newRig(t)
+	r.srv.tweakRestarts = true
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatalf("install: %v\n%s", err, r.out)
+	}
+	assertApache(t, r.srv, "0.0.0.0:9080", "0.0.0.0:9443", 9080, 9443)
+	if err := r.installer(t).Disable(ctx); err != nil {
+		t.Fatalf("disable: %v\n%s", err, r.out)
+	}
+	assertApache(t, r.srv, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
+
+	r = newRig(t)
+	r.srv.tweakRestarts = true
+	r.srv.units[UnitName] = &fakeUnit{startFails: true}
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded")
+	}
+	assertApache(t, r.srv, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
+}
+
+// Review B1: when an undo fails, the state keeps Apache's original ports,
+// so disable can still restore them.
+func TestFailedUndoKeepsOriginalPorts(t *testing.T) {
+	r := newRig(t)
+	r.srv.units[UnitName] = &fakeUnit{startFails: true}
+	// The two set_tweaksetting calls of the move succeed; the undo's fail.
+	r.srv.skip["whmapi1 --output=json set_tweaksetting"] = 2
+	r.srv.fail["whmapi1 --output=json set_tweaksetting"] = 1
+	if _, err := r.installer(t).Install(ctx); err == nil || !strings.Contains(err.Error(), "rollback incomplete") {
+		t.Fatalf("err = %v", err)
+	}
+	st := r.state(t)
+	if st.ApacheOriginal == nil || st.ApacheOriginal.HTTP != "0.0.0.0:80" {
+		t.Fatalf("state = %+v", st)
+	}
+	r.srv.units[UnitName].startFails = false
+	if err := r.installer(t).Disable(ctx); err != nil {
+		t.Fatalf("disable: %v\n%s", err, r.out)
+	}
+	assertApache(t, r.srv, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
+}
+
+// Review B2: an upgrade whose new nginx does not start gives the sites
+// back to Apache instead of leaving them on no server.
+func TestUpgradeRestartFailure(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.write(DefaultPaths().Nginx, "nginx binary v2")
+	r.srv.units[UnitName].startFails = true
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("upgrade succeeded")
+	}
+	assertApache(t, r.srv, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
+	if u := r.srv.units[UnitName]; u.active || u.enabled {
+		t.Errorf("unit = %+v", u)
+	}
+	if st := r.state(t); st.Enabled || !st.Installed {
+		t.Errorf("state = %+v", st)
+	}
+	// Once fixed, enable brings nginx back.
+	r.srv.units[UnitName].startFails = false
+	if _, err := r.installer(t).Enable(ctx); err != nil {
+		t.Fatalf("enable: %v\n%s", err, r.out)
+	}
+	assertApache(t, r.srv, "0.0.0.0:9080", "0.0.0.0:9443", 9080, 9443)
+}
+
+// Review B2: a new binary that rejects the configuration is not started.
+func TestUpgradeNginxTestFailure(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.write(DefaultPaths().Nginx, "nginx binary v2")
+	r.srv.fail["nginx -t -q"] = 1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("upgrade succeeded")
+	}
+	if r.srv.called("systemctl restart") != 0 || !r.srv.units[UnitName].active {
+		t.Error("nginx was restarted or stopped")
+	}
+	assertApache(t, r.srv, "0.0.0.0:9080", "0.0.0.0:9443", 9080, 9443)
+}
+
+// Review B3: uninstall without a state refuses while Apache is not on
+// 80/443.
+func TestUninstallWithoutState(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.srv.Remove(DefaultPaths().stateFile()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.installer(t).Uninstall(ctx); err == nil {
+		t.Fatal("uninstall succeeded")
+	}
+	if !r.srv.has(DefaultPaths().Unit) || !r.srv.units[UnitName].active {
+		t.Error("uninstall removed something")
+	}
+}
+
+// Review S1: a run that stopped after Apache was restarted on the internal
+// ports, followed by an enable whose nginx fails, ends with Apache back on
+// 80/443.
+func TestEnableAfterApacheRestarted(t *testing.T) {
+	r := newRig(t)
+	r.cfg.NoEnable = true
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := r.state(t)
+	st.ApacheOriginal = &ApachePorts{HTTP: "0.0.0.0:80", HTTPS: "0.0.0.0:443"}
+	if err := saveState(r.srv, DefaultPaths(), st, r.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s := r.srv
+	s.tweaks[keyApachePort], s.tweaks[keyApacheSSLPort] = "0.0.0.0:9080", "0.0.0.0:9443"
+	s.httpdConf = ApachePorts{HTTP: "0.0.0.0:9080", HTTPS: "0.0.0.0:9443"}
+	s.apacheListen = []uint16{9080, 9443}
+	s.units[UnitName].startFails = true
+	if _, err := r.installer(t).Enable(ctx); err == nil {
+		t.Fatal("enable succeeded")
+	}
+	assertApache(t, s, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
+}
+
+// A run that stopped after nginx started (state not saved as enabled)
+// can be finished by enable.
+func TestEnableAfterNginxStarted(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := r.state(t)
+	st.Enabled = false
+	if err := saveState(r.srv, DefaultPaths(), st, r.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.installer(t).Enable(ctx); err != nil {
+		t.Fatalf("enable: %v\n%s", err, r.out)
+	}
+	if !r.state(t).Enabled {
+		t.Error("not enabled")
+	}
+}
+
+// Review S2: Apache's ports do not change while nginx serves the sites.
+func TestEnablePortChangeRefused(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.HTTPPort = 9180
+	if _, err := r.installer(t).Enable(ctx); err == nil || !strings.Contains(err.Error(), "disable") {
+		t.Fatalf("err = %v", err)
+	}
+	assertApache(t, r.srv, "0.0.0.0:9080", "0.0.0.0:9443", 9080, 9443)
+}
+
+// The backup and removal follow settings and configuration moved with
+// -settings and -root.
+func TestUninstallCustomDirs(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Paths.Settings = "/srv/fngx-settings"
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.write("/srv/fngx-settings/server.json", "{}")
+	archive, err := r.installer(t).Uninstall(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(tarNames(t, r.srv.read(archive)), "srv/fngx-settings/server.json") || r.srv.has("/srv/fngx-settings") {
+		t.Error("custom settings directory not saved and removed")
+	}
+	if !r.srv.has("/srv") {
+		t.Error("parent removed")
+	}
+}
