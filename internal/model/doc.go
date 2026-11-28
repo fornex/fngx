@@ -25,6 +25,14 @@
 //
 // TestFieldRegistry fails if step 2 is forgotten.
 //
+// # Firewall
+//
+// The nginx firewall (S-5, S-6) adds the "fw_*" settings through the
+// embedded [FirewallSettings]; firewall.go has their parts of Validate,
+// Diff and Resolve. Settings nginx only accepts in the http context and
+// the admin's lists are in [ServerFirewall], the "firewall" object of the
+// server file. docs/firewall.md describes them.
+//
 // # Safety
 //
 // Values are checked against narrow character sets so they are safe to

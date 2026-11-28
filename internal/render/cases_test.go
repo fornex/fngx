@@ -187,6 +187,64 @@ var cases = []renderCase{
 		d.TLS = e.tls("xn--80ak6aa92e.example")
 		return s, d
 	}},
+	// Firewall (S-5, S-6): every domain feature on, in each mode.
+	{"proxy-firewall-full", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.com", model.ModeProxy)
+		d.Settings.Firewall = firewallFull()
+		return e.baseServer(), d
+	}},
+	{"hybrid-firewall-tls", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.net", model.ModeHybrid)
+		d.TLS = e.tls("example.net")
+		d.Settings.Firewall = firewallFull()
+		return e.baseServer(), d
+	}},
+	{"nginx-firewall-some", func(t testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.org", model.ModeNginx)
+		d.TLS = e.tls("example.org")
+		d.Client = clientRules(t)
+		d.Settings.Firewall = resolveFirewall(model.FirewallSettings{
+			ReqIP: ptr(true), Scanners: ptr(true), FrameOptions: ptr(model.FrameDeny),
+		})
+		return e.baseServer(), d
+	}},
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// resolveFirewall resolves a domain layer against built-in values.
+func resolveFirewall(f model.FirewallSettings) model.FirewallEffective {
+	return model.Resolve(model.Server{}, model.Settings{}, model.Settings{FirewallSettings: f}).Firewall
+}
+
+// firewallFull turns on every domain feature of the firewall.
+func firewallFull() model.FirewallEffective {
+	return resolveFirewall(model.FirewallSettings{
+		ReqIP: ptr(true), ReqIPBurst: ptr(5), ReqHost: ptr(true),
+		ConnIP: ptr(4), ConnHost: ptr(100), Rate: ptr(256), MaxRanges: ptr(3),
+		Methods: ptr([]model.Method{"GET", "HEAD", "POST"}),
+		BadUA:   ptr(true), Scanners: ptr(true), XSS: ptr(true), SQLi: ptr(true), FileInj: ptr(true),
+		RefererSpam: ptr(true), FrameOptions: ptr(model.FrameSameOrigin),
+		Deny: ptr([]model.IPBlock{"192.0.2.0/24", "198.51.100.7", "2001:db8:bad::/48"}),
+	})
+}
+
+// serverFirewallFull sets every server firewall value.
+func serverFirewallFull() model.ServerFirewall {
+	return model.ServerFirewall{
+		ReqIPRate: ptr(model.Rate("5r/s")), ReqHostRate: ptr(model.Rate("1200r/m")), ZoneSizeMB: ptr(16),
+		ClientHeaderTimeout: ptr(10), ClientBodyTimeout: ptr(20), SendTimeout: ptr(30),
+		KeepaliveTimeout: ptr(15), KeepaliveRequests: ptr(500),
+		// The last pattern tries to close the map and open a server block;
+		// it must stay one token (N-6), which nginx -t confirms in
+		// TestIntegrationGoldenCases.
+		BadUA:       ptr([]model.Pattern{`BadBot`, `"quoted"\s+agent`, `x" 1; } server { listen 9; # \\"`}),
+		Scanners:    ptr([]model.Pattern{`sqlmap/`, `nikto`}),
+		XSS:         ptr([]model.Pattern{`<script`}),
+		SQLi:        ptr([]model.Pattern{}),
+		RefererSpam: ptr([]model.Domain{"spam.example", "xn--80ak6aa92e.example"}),
+		Deny:        ptr([]model.IPBlock{"203.0.113.0/24", "2001:db8:dead::1"}),
+	}
 }
 
 // mainCase is a golden case for the common files.
@@ -213,6 +271,11 @@ var mainCases = []mainCase{
 		s := e.baseServer()
 		s.IPv6 = true
 		s.Dedicated = nil
+		return s
+	}},
+	{"main-firewall", func(e *env) Server { // S-5, S-6, U-3
+		s := e.baseServer()
+		s.Firewall = serverFirewallFull()
 		return s
 	}},
 }

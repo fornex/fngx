@@ -306,6 +306,11 @@ func manyDomains(e *env, n int) []Domain {
 		name := "site" + strconv.Itoa(i) + ".example"
 		d := e.domain(name, ms[i%len(ms)])
 		d.Aliases = []model.Domain{model.Domain("www." + name), model.Domain(strconv.Itoa(i) + "." + long + ".example")}
+		if i%5 == 0 {
+			// Every fifth domain with the whole firewall, its own
+			// address list included (S-6, N-1).
+			d.Settings.Firewall = firewallFull()
+		}
 		out[i] = d
 	}
 	return out

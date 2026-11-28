@@ -124,7 +124,7 @@ func (s *Store) domainPath(d model.Domain) (string, error) {
 // (model.Server{}) are acceptable.
 func (s *Store) LoadServer() (model.Server, error) {
 	p := s.serverPath()
-	data, err := readFile(p)
+	data, err := readFile(p, model.MaxServerFileSize)
 	if err != nil {
 		return model.Server{}, err
 	}
@@ -145,7 +145,7 @@ func (s *Store) SaveServer(srv model.Server) error {
 }
 
 func loadSettings(p string) (model.Settings, error) {
-	data, err := readFile(p)
+	data, err := readFile(p, model.MaxFileSize)
 	if err != nil {
 		return model.Settings{}, err
 	}
@@ -379,10 +379,10 @@ func listDir(dir string) ([]string, error) {
 }
 
 // readFile reads a settings file that must be a regular file no larger
-// than model.MaxFileSize. Symlinks are refused (O_NOFOLLOW); the type is
+// than limit. Symlinks are refused (O_NOFOLLOW); the type is
 // checked before opening for a clear error and again on the open file,
 // and O_NONBLOCK keeps a FIFO swapped in between from blocking the open.
-func readFile(path string) ([]byte, error) {
+func readFile(path string, limit int) ([]byte, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -400,12 +400,12 @@ func readFile(path string) ([]byte, error) {
 	} else if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: %w: not a regular file", path, model.ErrInvalid)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, model.MaxFileSize+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > model.MaxFileSize {
-		return nil, fmt.Errorf("%s: %w: larger than %d bytes", path, model.ErrInvalid, model.MaxFileSize)
+	if len(data) > limit {
+		return nil, fmt.Errorf("%s: %w: larger than %d bytes", path, model.ErrInvalid, limit)
 	}
 	return data, nil
 }

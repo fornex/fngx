@@ -492,3 +492,30 @@ func TestListErrorsEscapeNames(t *testing.T) {
 		t.Fatalf("name not escaped: %q", err)
 	}
 }
+
+// TestLargeServerFile_S6: the server file holds the firewall lists and may
+// exceed the limit of a layer file.
+func TestLargeServerFile_S6(t *testing.T) {
+	s := newStore(t)
+	list := make([]model.IPBlock, 4000)
+	for i := range list {
+		list[i] = model.IPBlock(fmt.Sprintf("10.%d.%d.0/24", i/256, i%256))
+	}
+	if err := s.SaveServer(model.Server{Firewall: model.ServerFirewall{Deny: &list}}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(filepath.Join(s.Root(), serverFileName)); err != nil || fi.Size() <= model.MaxFileSize {
+		t.Fatalf("server file size: %v %v", fi, err)
+	}
+	got, err := s.LoadServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*got.Firewall.Deny) != len(list) {
+		t.Fatalf("got %d entries", len(*got.Firewall.Deny))
+	}
+	writeRaw(t, filepath.Join(s.Root(), serverFileName), `{"version":1,"x":"`+strings.Repeat("a", model.MaxServerFileSize)+`"}`)
+	if _, err := s.LoadServer(); !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("oversized server file: %v", err)
+	}
+}

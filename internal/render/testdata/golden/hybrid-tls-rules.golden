@@ -11,6 +11,7 @@ server {
     server_name example.net www.example.net;
     root /home/alice/example.net;
     disable_symlinks if_not_owner;
+    include firewall/server.conf;
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,
@@ -47,6 +48,7 @@ server {
     add_header Alt-Svc 'h3=":443"; ma=86400' always;
     root /home/alice/example.net;
     disable_symlinks if_not_owner;
+    include firewall/server.conf;
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,

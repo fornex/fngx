@@ -69,6 +69,7 @@ http {
 {{- else}}
     server {
         listen {{.Listen}} default_server;
+        include firewall/server.conf;
 {{- with $.Apache}}
         location / {
             proxy_pass {{.}};
@@ -80,6 +81,9 @@ http {
     }
 {{- end}}
 {{- end}}
+
+    # Firewall, http level (S-5, S-6).
+    include firewall/http.conf;
 
     include vhosts/*.conf;
 }

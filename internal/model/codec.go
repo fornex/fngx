@@ -25,17 +25,20 @@ import (
 //	{
 //	  "version": 1,
 //	  "defaults": {"mode": "nginx"},
-//	  "access": {"cache": "client"}
+//	  "access": {"cache": "client"},
+//	  "firewall": {"req_ip_rate": "10r/s", "deny": ["192.0.2.0/24"]}
 //	}
 //
 // Parsing is strict (N-6): unknown keys, keys that differ from the field
 // name only in case, duplicate keys, null values, trailing data, invalid
-// values and files over MaxFileSize are rejected.
+// values and files over MaxFileSize (MaxServerFileSize for the server
+// file, which holds the firewall lists) are rejected.
 const (
-	FormatVersion = 1
-	MaxFileSize   = 64 << 10
-	maxDepth      = 16
-	maxKeyLen     = 64
+	FormatVersion     = 1
+	MaxFileSize       = 64 << 10
+	MaxServerFileSize = 4 << 20
+	maxDepth          = 16
+	maxKeyLen         = 64
 )
 
 type settingsFile struct {
@@ -51,7 +54,7 @@ type serverFile struct {
 // ParseSettings parses a user or domain layer file.
 func ParseSettings(data []byte) (Settings, error) {
 	var f settingsFile
-	if err := decodeStrict(data, &f); err != nil {
+	if err := decodeStrict(data, &f, MaxFileSize); err != nil {
 		return Settings{}, err
 	}
 	if err := checkVersion(f.Version); err != nil {
@@ -74,7 +77,7 @@ func MarshalSettings(s Settings) ([]byte, error) {
 // ParseServer parses the server layer file.
 func ParseServer(data []byte) (Server, error) {
 	var f serverFile
-	if err := decodeStrict(data, &f); err != nil {
+	if err := decodeStrict(data, &f, MaxServerFileSize); err != nil {
 		return Server{}, err
 	}
 	if err := checkVersion(f.Version); err != nil {
@@ -113,9 +116,9 @@ func encode(v any) ([]byte, error) {
 // DisallowUnknownFields it rejects what encoding/json silently accepts:
 // duplicate keys (last one wins), case-insensitive key matching, null
 // (leaves a pointer unset) and trailing data.
-func decodeStrict(data []byte, v any) error {
-	if len(data) > MaxFileSize {
-		return fmt.Errorf("%w: file larger than %d bytes", ErrInvalid, MaxFileSize)
+func decodeStrict(data []byte, v any, limit int) error {
+	if len(data) > limit {
+		return fmt.Errorf("%w: file larger than %d bytes", ErrInvalid, limit)
 	}
 	if err := checkStructure(data); err != nil {
 		return err

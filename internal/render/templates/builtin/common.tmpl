@@ -36,6 +36,26 @@ Directive references:
 {{- end}}
 
 {{- /*
+Firewall (S-5, S-6, docs/firewall.md). "firewall" goes into every server
+block, before any other rewrite module directive and before the admin and
+client includes, so that its checks run first; it is called with a ServerData
+value. "firewall_http" goes outside the server blocks (http level) and is
+called with the VhostData value. A template that leaves either out is
+refused.
+*/ -}}
+{{- define "firewall"}}
+{{- range .Firewall}}
+    include {{.}};
+{{- end}}
+{{- end}}
+
+{{- define "firewall_http"}}
+{{- with .FirewallHTTP}}
+include {{.}};
+{{- end}}
+{{- end}}
+
+{{- /*
 Admin and client include files (T-6, T-7), in this order:
   1. admin rewrite rules: server-level rewrite directives run in the order
      they appear, so the admin's run before the client's;

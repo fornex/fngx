@@ -277,6 +277,7 @@ server {
 {{- template "listen" .}}
     server_name {{join $.Names " "}};
     root {{$.Root}};
+{{- template "firewall" .}}
     location / {
 {{- template "proxy" .}}
     }

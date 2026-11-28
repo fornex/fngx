@@ -104,7 +104,7 @@ const (
 
 // Fields returns every setting in a stable order.
 func Fields() []Field {
-	return []Field{FieldMode, FieldPHPVersion, FieldAppTemplate, FieldCache}
+	return append([]Field{FieldMode, FieldPHPVersion, FieldAppTemplate, FieldCache}, firewallFields()...)
 }
 
 // Validate reports whether f is a known field.
@@ -132,7 +132,9 @@ const (
 
 // builtinAccess is the access level when the server file does not set
 // one. Cache is locked off until the admin enables it on the server
-// (C-2, C-3); the rest is open to the client as in U-8.
+// (C-2, C-3); the rest, the firewall included, is open to the client as in
+// U-8: the client changes the firewall of own domains unless the admin
+// forbids it (S-5).
 func builtinAccess(f Field) Access {
 	if f == FieldCache {
 		return AccessLocked
@@ -147,6 +149,9 @@ type Settings struct {
 	PHPVersion  *PHPVersion   `json:"php_version,omitempty"`
 	AppTemplate *TemplateName `json:"app_template,omitempty"`
 	Cache       *bool         `json:"cache,omitempty"`
+	// FirewallSettings is embedded, so its "fw_*" keys sit next to the
+	// others in the file.
+	FirewallSettings
 }
 
 // Validate checks every value that is set.
@@ -161,6 +166,7 @@ func (s Settings) Validate() error {
 	if s.AppTemplate != nil {
 		errs = append(errs, s.AppTemplate.Validate())
 	}
+	errs = append(errs, s.validate())
 	return errors.Join(errs...)
 }
 
@@ -190,7 +196,7 @@ func (s Settings) Diff(o Settings) []Field {
 	if !eqPtr(s.Cache, o.Cache) {
 		out = append(out, FieldCache)
 	}
-	return out
+	return append(out, s.diff(o.FirewallSettings)...)
 }
 
 // Server is the server layer: defaults for every domain and the access
@@ -199,11 +205,14 @@ type Server struct {
 	Defaults Settings `json:"defaults,omitzero"`
 	// Access overrides the built-in access level per field.
 	Access map[Field]Access `json:"access,omitempty"`
+	// Firewall holds the firewall settings that exist only on the server
+	// (S-5, S-6).
+	Firewall ServerFirewall `json:"firewall,omitzero"`
 }
 
 // Validate checks the defaults and the access table.
 func (s Server) Validate() error {
-	errs := []error{s.Defaults.Validate()}
+	errs := []error{s.Defaults.Validate(), s.Firewall.Validate()}
 	for f, a := range s.Access {
 		errs = append(errs, f.Validate(), a.Validate())
 	}
@@ -230,6 +239,7 @@ type Effective struct {
 	PHPVersion  Resolved[PHPVersion] // empty Value: account default PHP
 	AppTemplate Resolved[TemplateName]
 	Cache       Resolved[bool]
+	Firewall    FirewallEffective
 }
 
 // pick fails closed: only a known unlocking access level lets the user
@@ -260,6 +270,7 @@ func Resolve(srv Server, user, domain Settings) Effective {
 		PHPVersion:  pick(srv.AccessFor(FieldPHPVersion), BuiltinPHPVersion, d.PHPVersion, user.PHPVersion, domain.PHPVersion),
 		AppTemplate: pick(srv.AccessFor(FieldAppTemplate), BuiltinAppTemplate, d.AppTemplate, user.AppTemplate, domain.AppTemplate),
 		Cache:       pick(srv.AccessFor(FieldCache), BuiltinCache, d.Cache, user.Cache, domain.Cache),
+		Firewall:    resolveFirewall(srv, user.FirewallSettings, domain.FirewallSettings),
 	}
 }
 

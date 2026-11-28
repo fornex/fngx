@@ -13,7 +13,9 @@
 //	snippets/fastcgi.conf       FastCGI parameters for PHP-FPM (M-9)
 //	apps/<template>.conf        application templates (T-2), if any
 //	vhosts/<domain>.conf        one unit per domain (N-4) ...
-//	domains/<domain>/*.conf     ... with its admin and client include files
+//	domains/<domain>/*.conf     ... with its admin, client and firewall files
+//	firewall/http.conf          firewall, http level (S-5, S-6, firewall.go)
+//	firewall/server.conf        firewall, server level, in every server block
 //
 // Every include uses a path relative to the main file, so the set tests and
 // runs the same in any directory (see internal/apply).
