@@ -90,7 +90,10 @@ func (s *Source) apacheIPv6() (bool, error) {
 // listenFamilies reads the Listen directives of an Apache configuration
 // (https://httpd.apache.org/docs/2.4/mod/mpm_common.html#listen):
 // "Listen [IP-address:]portnumber [protocol]". ipv6 is set by a bracketed
-// IPv6 address, bare by a Listen without an address.
+// IPv6 address, bare by a Listen without an address. Quotes around the
+// argument are removed. Conditional sections (<IfModule>, <IfDefine>) are
+// not evaluated: cPanel puts the Listen lines for HTTPS inside
+// <IfModule ssl_module>, which is loaded on the test server.
 func listenFamilies(conf []byte) (ipv6, bare, found bool) {
 	for line := range bytes.Lines(conf) {
 		f := strings.Fields(string(line))
@@ -98,7 +101,7 @@ func listenFamilies(conf []byte) (ipv6, bare, found bool) {
 			continue
 		}
 		found = true
-		arg := f[1]
+		arg := strings.Trim(f[1], `"'`)
 		switch {
 		case strings.HasPrefix(arg, "["):
 			ipv6 = true

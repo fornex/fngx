@@ -233,3 +233,81 @@ func TestCheckRemoteIP(t *testing.T) {
 		}
 	}
 }
+
+// A run killed after the file changed but before Apache restarted (state
+// flag still set) restarts Apache when run again (M-6).
+func TestRestartPendingAfterInterruptedRun(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.state(t).ApacheRestartPending {
+		t.Fatal("flag left after a successful enable")
+	}
+	p := DefaultPaths()
+	// Enable: file already written, Apache not restarted.
+	st := r.state(t)
+	st.ApacheRestartPending = true
+	if err := saveState(r.srv, p, st, r.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	n := len(r.srv.calls)
+	if _, err := r.installer(t).Enable(ctx); err != nil {
+		t.Fatalf("enable: %v\n%s", err, r.out)
+	}
+	if indexOf(r.srv.calls[n:], "restartsrv_httpd") < 0 {
+		t.Error("enable did not restart Apache")
+	}
+	if r.state(t).ApacheRestartPending {
+		t.Error("flag not cleared by enable")
+	}
+	// Disable: file removed and Apache back on its ports, not restarted.
+	if err := r.installer(t).Disable(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st = r.state(t)
+	st.ApacheRestartPending = true
+	if err := saveState(r.srv, p, st, r.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	n = len(r.srv.calls)
+	if err := r.installer(t).Disable(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if indexOf(r.srv.calls[n:], "restartsrv_httpd") < 0 {
+		t.Error("disable did not restart Apache")
+	}
+	if r.state(t).ApacheRestartPending {
+		t.Error("flag not cleared by disable")
+	}
+}
+
+// A rolled-back enable leaves neither the file nor the flag.
+func TestRestartPendingRolledBack(t *testing.T) {
+	r := newRig(t)
+	r.srv.fail["httpd -t"] = 1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded")
+	}
+	// The rollback put the file and the state back.
+	if r.srv.has(DefaultPaths().RemoteIP) || r.state(t).ApacheRestartPending {
+		t.Errorf("file %t, flag %t after rollback", r.srv.has(DefaultPaths().RemoteIP), r.state(t).ApacheRestartPending)
+	}
+}
+
+// Uninstall without a state file still removes the mod_remoteip file and
+// restarts Apache, which runs on 80 and 443.
+func TestUninstallLostStateRemovesRemoteIP(t *testing.T) {
+	r := newRig(t)
+	p := DefaultPaths()
+	r.srv.write(p.RemoteIP, wantRemoteIP)
+	if _, err := r.installer(t).Uninstall(ctx); err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, r.out)
+	}
+	if r.srv.has(p.RemoteIP) {
+		t.Error("file left")
+	}
+	if a := r.srv.remoteIPAtRestart; len(a) == 0 || a[len(a)-1] {
+		t.Errorf("file at each Apache restart: %v", a)
+	}
+}

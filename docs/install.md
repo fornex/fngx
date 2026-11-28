@@ -178,7 +178,8 @@ bandwidth and statistics), `REMOTE_ADDR` in scripts and `Require ip` or
   nginx connects to. A connection to a local address leaves from that same
   address: on the test server, a request sent to nginx from 127.0.0.1 was
   logged by Apache with the main address before this file existed. No
-  other host can hand Apache an address.
+  other host can hand Apache an address, but programs of the accounts on
+  the same server can (see "Limits" below).
 - The header is `X-Forwarded-For`. nginx appends the address it sees to
   the one the visitor sent ([templates.md](templates.md), "Requests to
   Apache"), and mod_remoteip reads the list from the right and stops at
@@ -192,7 +193,9 @@ bandwidth and statistics), `REMOTE_ADDR` in scripts and `Require ip` or
 - The file is the plugin's own, in the directory EasyApache 4 documents
   for custom configuration (owned by root, mode 0600, `.conf`; same page
   as above). Nothing of the administrator's is edited, and `disable` and
-  `uninstall` delete it and restart Apache.
+  `uninstall` delete it and restart Apache. The installer state records
+  when the file changed and Apache has not been restarted yet, so a run
+  killed in between restarts Apache when it is run again.
 
 Checked on the test server (proxy mode, requests to nginx from the server
 itself): the domlog and `REMOTE_ADDR` showed `127.0.0.1` and `::1`
@@ -200,6 +203,26 @@ instead of the main address; a `.htaccess` with `Require not ip
 127.0.0.1` refused the request from 127.0.0.1 and let the one from `::1`
 through; `X-Real-IP` and `CF-Connecting-IP` sent by the client were
 ignored (so the plugin's header replaces the one in `cloudflare.conf`).
+
+Limits:
+
+- **Accounts on the same server can set any address.** Their scripts,
+  cron jobs and CGI programs connect from the server's own addresses too,
+  including the trusted one, either straight to Apache's internal port or
+  through nginx (whose own address is then trusted as well, so mod_remoteip
+  takes the address before it in `X-Forwarded-For`). Such a request can
+  pass `Require ip` in another account's `.htaccess`, an application's IP
+  allow-list, and write a chosen address into that site's domlog. Before
+  `enable` such requests showed the server's address. This cannot be
+  closed by choosing another header: any program on the server can open a
+  connection from any local address. Cpnginx has the same exposure (its
+  leftover file on the test server trusts the main address and 127.0.0.1).
+  A firewall rule that lets only nginx's user connect to Apache's internal
+  ports (`iptables -m owner`) would close it; the plugin does not add one.
+- The address is written by `enable`. If the server's main address (or
+  Apache's address in Tweak Settings) changes, run `fngx enable` again:
+  `rebuild` updates nginx but not this file, and until then Apache logs
+  the server's address instead of the visitor's.
 
 Other ways cPanel's documentation describes, and why they were not taken:
 a support article for a custom proxy touches `/var/cpanel/no_apache_cloudflare`

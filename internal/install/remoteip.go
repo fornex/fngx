@@ -58,7 +58,8 @@ func remoteIPText(proxies []netip.Addr) string {
 // sent to nginx from 127.0.0.1 was logged in Apache's domlog with the
 // main address, Apache's address in the cPanel data). So the proxies to
 // trust are Apache's addresses, and no other host can send a trusted
-// header.
+// header. Programs of the accounts on this server can, since they may
+// connect from any local address; docs/install.md describes that limit.
 func (in *Installer) remoteIPProxies(ctx context.Context) ([]netip.Addr, error) {
 	if in.cfg.Source == nil {
 		return nil, errors.New("no cPanel data source")
@@ -87,13 +88,19 @@ func (in *Installer) remoteIPProxies(ctx context.Context) ([]netip.Addr, error) 
 // configuration with it. Apache reads it at its next restart, which the
 // caller does. The undo restores the previous file and, once Apache was
 // restarted with the new one (*restarted), restarts Apache again.
-func (in *Installer) writeRemoteIP(ctx context.Context, restarted *bool) (undoFunc, error) {
+func (in *Installer) writeRemoteIP(ctx context.Context, st *State, restarted *bool) (undoFunc, error) {
 	proxies, err := in.remoteIPProxies(ctx)
 	if err != nil {
 		return nil, err
 	}
+	text := []byte(remoteIPText(proxies))
+	if old, err := in.sys.ReadFile(in.p.RemoteIP); err != nil || !bytes.Equal(old, text) {
+		if err := in.markRestartPending(st); err != nil {
+			return nil, err
+		}
+	}
 	// root:root 0600, as EasyApache 4 asks for files in conf.d.
-	undo, err := in.writeFile(ctx, in.p.RemoteIP, []byte(remoteIPText(proxies)), 0o600, func(ctx context.Context) error {
+	undo, err := in.writeFile(ctx, in.p.RemoteIP, text, 0o600, func(ctx context.Context) error {
 		if !*restarted {
 			return nil
 		}
@@ -109,15 +116,30 @@ func (in *Installer) writeRemoteIP(ctx context.Context, restarted *bool) (undoFu
 	return undo, nil
 }
 
+// markRestartPending records in the state file that Apache must be
+// restarted, before the mod_remoteip file changes. A rollback that puts
+// back the earlier state also puts back the file, so the flag goes with
+// it.
+func (in *Installer) markRestartPending(st *State) error {
+	if st.ApacheRestartPending {
+		return nil
+	}
+	st.ApacheRestartPending = true
+	return saveState(in.sys, in.p, *st, in.cfg.Now())
+}
+
 // removeRemoteIP removes the mod_remoteip file; the caller restarts
 // Apache. The undo puts the file back and restarts Apache if it was
 // restarted without it.
-func (in *Installer) removeRemoteIP(restarted *bool) (undoFunc, error) {
+func (in *Installer) removeRemoteIP(st *State, restarted *bool) (undoFunc, error) {
 	old, err := in.sys.ReadFile(in.p.RemoteIP)
 	if isNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := in.markRestartPending(st); err != nil {
 		return nil, err
 	}
 	undo := func(ctx context.Context) error {

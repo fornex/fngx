@@ -250,6 +250,7 @@ func TestServerIPv6FromApache(t *testing.T) {
 		"bare port, kernel v6":       {"Listen 80\n", v6, true, false},
 		"bare port, no kernel v6":    {"Listen 80\n", "-", false, false},
 		"bare port, empty if_inet6":  {"Listen 80\n", "", false, false},
+		"quoted v6":                  {"Listen 0.0.0.0:80\nListen \"[::]:80\"\n", "-", true, false},
 		"comment only":               {"# Listen [::]:80\nListen 0.0.0.0:80\n", v6, false, false},
 		"no Listen":                  {"ServerName x\n", v6, false, true},
 	} {

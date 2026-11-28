@@ -528,8 +528,8 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	restarted := false
 	remoteIPChanged := false
 	if err := t.step(ctx, "let Apache take the visitor address from nginx (mod_remoteip)", func(ctx context.Context) (undoFunc, error) {
-		undo, err := in.writeRemoteIP(ctx, &restarted)
-		remoteIPChanged = undo != nil
+		undo, err := in.writeRemoteIP(ctx, st, &restarted)
+		remoteIPChanged = undo != nil || st.ApacheRestartPending
 		return undo, err
 	}); err != nil {
 		return err
@@ -577,6 +577,7 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	before := *st
 	before.Enabled = prev.Enabled
 	st.Enabled = true
+	st.ApacheRestartPending = false
 	return in.saveStateStep(ctx, t, st, before)
 }
 
@@ -959,8 +960,8 @@ func (in *Installer) disable(ctx context.Context) error {
 		restarted := false
 		remoteIPRemoved := false
 		if err := t.step(ctx, "remove "+in.p.RemoteIP, func(context.Context) (undoFunc, error) {
-			undo, err := in.removeRemoteIP(&restarted)
-			remoteIPRemoved = undo != nil
+			undo, err := in.removeRemoteIP(&st, &restarted)
+			remoteIPRemoved = undo != nil || st.ApacheRestartPending
 			return undo, err
 		}); err != nil {
 			return err
@@ -987,6 +988,7 @@ func (in *Installer) disable(ctx context.Context) error {
 			return err
 		}
 		st.Enabled = false
+		st.ApacheRestartPending = false
 		return in.saveStateStep(ctx, t, &st, prev)
 	}
 	if err := run(); err != nil {
