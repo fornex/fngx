@@ -125,23 +125,26 @@ unit if it changed and restarts nginx if its program changed.
 1. builds and applies the nginx configuration of every site (nginx is not
    running yet, so nothing changes for visitors; on a large server this
    is the longest step);
-2. sets Apache's ports in WHM's Tweak Settings to the internal ports
+2. writes `/etc/apache2/conf.d/fngx-remoteip.conf`, so that Apache takes
+   the visitor's address from nginx (see "Visitor address in Apache"
+   below), and checks Apache's configuration with `httpd -t`;
+3. sets Apache's ports in WHM's Tweak Settings to the internal ports
    (`apache_port`, `apache_ssl_port`) with `whmapi1 set_tweaksetting` and
    rebuilds `httpd.conf` with `/usr/local/cpanel/scripts/rebuildhttpdconf`.
    Apache keeps running on 80 and 443: that script does not restart it;
-3. restarts Apache with `/usr/local/cpanel/scripts/restartsrv_httpd`; it now
+4. restarts Apache with `/usr/local/cpanel/scripts/restartsrv_httpd`; it now
    listens on the internal ports;
-4. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
-5. adds nginx to cPanel's service monitor (chkservd).
+5. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
+6. adds nginx to cPanel's service monitor (chkservd).
 
-Between steps 3 and 4 the sites do not answer for a moment: Apache's
+Between steps 4 and 5 the sites do not answer for a moment: Apache's
 restart stops it before it starts on the new ports, then nginx starts. On
 the test server (one site, CloudLinux 9) this took 7.6 seconds, measured
 with a request every 0.2 s; `disable` took 10 s in all.
 
 `fngx disable` does the reverse: removes nginx from the monitor, stops and
-disables `fngx-nginx.service`, sets Apache's original ports back and
-restarts Apache. The sites are then served by Apache alone, as without the
+disables `fngx-nginx.service`, removes `fngx-remoteip.conf`, sets Apache's
+original ports back and restarts Apache. The sites are then served by Apache alone, as without the
 plugin. Settings and generated configuration stay, so `enable` brings
 everything back. `enable` uses the internal ports of the last enable unless
 `-apache-http-port` or `-apache-https-port` is given. To change them,
@@ -150,6 +153,100 @@ everything back. `enable` uses the internal ports of the last enable unless
 The operations ignore a lost SSH connection (SIGHUP) and go on to the end.
 Ctrl+C stops them and undoes what was done. For long operations on large
 servers, `screen` or `tmux` is still a good idea, to see the output.
+
+## Visitor address in Apache (M-6)
+
+Behind nginx every connection to Apache comes from nginx. Without more
+configuration Apache's logs (the domlogs, from which cPanel counts
+bandwidth and statistics), `REMOTE_ADDR` in scripts and `Require ip` or
+`Allow from` in `.htaccess` would all see the server's own address.
+`enable` therefore writes `/etc/apache2/conf.d/fngx-remoteip.conf`:
+
+```apache
+<IfModule remoteip_module>
+    RemoteIPHeader X-Forwarded-For
+    RemoteIPInternalProxy 192.0.2.10
+</IfModule>
+```
+
+- [mod_remoteip](https://httpd.apache.org/docs/2.4/mod/mod_remoteip.html)
+  replaces the connection's address with the one in the header, but only
+  for connections from a trusted proxy. EasyApache 4 installs it with
+  Apache, and it cannot be removed
+  ([Advanced Apache configuration](https://docs.cpanel.net/ea4/apache/advanced-apache-configuration/)).
+- The trusted proxy is Apache's address from the cPanel data, the address
+  nginx connects to. A connection to a local address leaves from that same
+  address: on the test server, a request sent to nginx from 127.0.0.1 was
+  logged by Apache with the main address before this file existed. No
+  other host can hand Apache an address, but programs of the accounts on
+  the same server can (see "Limits" below).
+- The header is `X-Forwarded-For`. nginx appends the address it sees to
+  the one the visitor sent ([templates.md](templates.md), "Requests to
+  Apache"), and mod_remoteip reads the list from the right and stops at
+  the first address that is not a trusted proxy, so a visitor cannot pass
+  off another address. A visitor behind Cloudflare is still found: the
+  Cloudflare ranges cPanel trusts in `includes/cloudflare.conf` stay
+  trusted, and the address before Cloudflare's is taken.
+- cPanel's log formats already use `%a` (the visitor address after
+  mod_remoteip) in the `httpd.conf` it writes (test server), so the
+  domlogs need no change.
+- The file is the plugin's own, in the directory EasyApache 4 documents
+  for custom configuration (owned by root, mode 0600, `.conf`; same page
+  as above). Nothing of the administrator's is edited, and `disable` and
+  `uninstall` delete it and restart Apache. The installer state records
+  when the file changed and Apache has not been restarted yet, so a run
+  killed in between restarts Apache when it is run again.
+
+Checked on the test server (proxy mode, requests to nginx from the server
+itself): the domlog and `REMOTE_ADDR` showed `127.0.0.1` and `::1`
+instead of the main address; a `.htaccess` with `Require not ip
+127.0.0.1` refused the request from 127.0.0.1 and let the one from `::1`
+through; `X-Real-IP` and `CF-Connecting-IP` sent by the client were
+ignored (so the plugin's header replaces the one in `cloudflare.conf`).
+
+Limits:
+
+- **Accounts on the same server can set any address.** Their scripts,
+  cron jobs and CGI programs connect from the server's own addresses too,
+  including the trusted one, either straight to Apache's internal port or
+  through nginx (whose own address is then trusted as well, so mod_remoteip
+  takes the address before it in `X-Forwarded-For`). Such a request can
+  pass `Require ip` in another account's `.htaccess`, an application's IP
+  allow-list, and write a chosen address into that site's domlog. Before
+  `enable` such requests showed the server's address. Cpnginx has the same
+  exposure (its leftover file on the test server trusts the main address
+  and 127.0.0.1 for `X-Real-IP`). Closing it needs two measures, neither
+  of which the plugin takes yet: a firewall rule that lets only nginx's
+  user connect to Apache's internal ports (`iptables -m owner`), for the
+  direct path; and, for the path through nginx, either a single-value
+  header for Apache (`X-Real-IP`, which loses the Cloudflare visitor
+  address) or nginx dropping the incoming `X-Forwarded-For` when the
+  connection comes from a local address.
+- The address is written by `enable`. If the server's main address (or
+  Apache's address in Tweak Settings) changes, run `fngx enable` again:
+  `rebuild` updates nginx but not this file, and until then Apache logs
+  the server's address instead of the visitor's.
+
+Other ways cPanel's documentation describes, and why they were not taken:
+a support article for a custom proxy touches `/var/cpanel/no_apache_cloudflare`
+and puts the directives in the global Pre VirtualHost include
+([support: mod_remoteip](https://support.cpanel.net/hc/en-us/articles/360051107513-How-to-restore-visitors-IP-with-mod-remoteip),
+summarised in [discovery/cpanel.md](discovery/cpanel.md), section 6). That
+edits a file the administrator owns (WHM > Include Editor) and turns off
+cPanel's Cloudflare support; ea-nginx changes cPanel's Apache templates,
+which only cPanel's own package can do.
+
+mod_remoteip adds up the trusted proxies of every file, and the last
+`RemoteIPHeader` read wins. `install -check`, `install` and `enable`
+therefore warn about mod_remoteip directives in the other files of
+`/etc/apache2/conf.modules.d/`, `/etc/apache2/conf.d/` and its
+`includes/`: trusted proxies (each can give Apache any address) and a
+`RemoteIPHeader` that Apache reads after the plugin's file. The test server
+has two such files left from before (`380_mod_remoteip.conf` and
+`900_mod_cpgninx.conf` in `conf.modules.d`, owned by no package; the second
+was created during the Cpnginx installation). They trust 127.0.0.1, `::1`
+and the main address, so requests from the server itself could set any
+address there; visitors from outside could not.
 
 ## Ports and the firewall
 
@@ -221,6 +318,7 @@ its master process is missing and notifies the administrator.
    `/var/lib/fngx` (installer state and moved Cpnginx leftovers) in
    `/root/fngx-backup-TIME.tar.gz`, readable by root only;
 3. removes the chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
+   `/etc/apache2/conf.d/fngx-remoteip.conf` (if disable left it),
    `/run/fngx`, `/var/cache/fngx`, `/opt/fngx`, `/etc/fngx` and
    `/var/lib/fngx`.
 
@@ -285,6 +383,7 @@ next to the records of `rebuild`.
 | `/etc/systemd/system/fngx-nginx.service` | the service |
 | `/etc/tmpfiles.d/fngx.conf` | creates `/run/fngx` at boot |
 | `/etc/chkserv.d/fngx-nginx` | chkservd service definition |
+| `/etc/apache2/conf.d/fngx-remoteip.conf` | mod_remoteip: Apache takes the visitor address from nginx (while enabled) |
 | `/var/lib/fngx/install.json` | installer state: installed, enabled, Apache's original and internal ports |
 | `/var/log/fngx/` | operation journal and nginx logs |
 | `/var/cache/fngx/` | nginx cache |

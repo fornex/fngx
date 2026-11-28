@@ -855,3 +855,19 @@ func TestBlockedDomainWithPartialData(t *testing.T) {
 		t.Errorf("b.test not blocked:\n%s", e.liveFile("vhosts/b.test.conf"))
 	}
 }
+
+// M-1: the IPv6 flag of the cPanel data reaches the generator, so nginx
+// listens on the IPv6 wildcard address when Apache did.
+func TestServerIPv6FromSource(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	if got := e.liveFile("vhosts/b.test.conf"); strings.Contains(got, "[::]") {
+		t.Fatalf("IPv6 listen without the flag:\n%s", got)
+	}
+	f := baseFixture()
+	f.Server["ipv6"] = true
+	e.mustRun(f, pipeline.Target{All: true})
+	if got := e.liveFile("vhosts/b.test.conf"); !strings.Contains(got, "listen [::]:80;") {
+		t.Errorf("no IPv6 listen with the flag:\n%s", got)
+	}
+}
