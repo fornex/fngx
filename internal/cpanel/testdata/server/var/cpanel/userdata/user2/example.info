@@ -1,0 +1,7 @@
+---
+documentroot: /home/user2/public_html
+ip: 192.0.2.20
+port: '80'
+serveralias: mail.example.info www.example.info
+servername: example.info
+user: user2

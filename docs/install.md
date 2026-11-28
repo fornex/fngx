@@ -4,11 +4,9 @@ This page is for the administrator of a cPanel & WHM server. It explains how
 to install the plugin, how to switch nginx on and off, and how to remove it
 (requirements I-1 and I-4 to I-7).
 
-> **Not ready for production.** Reading the real cPanel data is not
-> implemented yet, so `install` and `enable` need `-source FILE`, the same
-> fixture file as `rebuild` ([rebuild.md](rebuild.md)). Servers with
-> Cpnginx cannot be switched yet: moving its settings (U-12) is not
-> implemented, and `install` refuses to run while Cpnginx is installed.
+> **Early development.** Servers with Cpnginx cannot be switched yet:
+> moving its settings (U-12) is not implemented, and `install` refuses to
+> run while Cpnginx is installed.
 
 ## In short
 
@@ -16,14 +14,14 @@ to install the plugin, how to switch nginx on and off, and how to remove it
 tar xzf fngx-VERSION-linux-amd64.tar.gz
 cd fngx-VERSION-linux-amd64
 ./install.sh -- -check             # only checks the server, changes nothing
-./install.sh -- -source FILE       # checks, builds nginx, installs, enables
+./install.sh                       # checks, builds nginx, installs, enables
 ```
 
 Afterwards, as root:
 
 ```sh
 fngx disable          # sites served by Apache alone; nginx stopped
-fngx enable -source FILE
+fngx enable
 fngx install -check   # checks again, for example the firewall
 fngx uninstall        # removes the plugin, keeps a backup
 ```
@@ -46,8 +44,7 @@ fngx uninstall        # removes the plugin, keeps a backup
 
 1. runs `fngx install -check -skip-nginx-check` with the options given
    after `--`: the checks below, without changing anything. If a check
-   fails, or `-source` is missing, the script stops here. With `-- -check`
-   it only runs the checks;
+   fails, the script stops here. With `-- -check` it only runs the checks;
 2. builds nginx with ModSecurity from source with `build/nginx/build.sh`
    (several minutes; [build.md](build.md)). `--skip-build` leaves this out,
    for example when only the program is upgraded;
@@ -60,9 +57,11 @@ and log. Keeping it apart lets `fngx install` be repeated (for example after
 a failed step) without building again, and keeps the program testable.
 `fngx install` only checks that nginx is built and runs.
 
-Until the cPanel reader exists, the `-source` file must name Apache's
-internal ports (`"apache": {"http": "IP:9080", "https": "IP:9443"}`) for
-`fngx rebuild`; `install` and `enable` replace the ports themselves.
+The cPanel data (accounts, domains, Apache's address) is read from cPanel's
+files, as `fngx rebuild` does ([rebuild.md](rebuild.md)). `-source FILE`
+replaces it with a fixture file, for tests; such a file must name Apache's
+internal ports for `fngx rebuild`, while `install` and `enable` replace the
+ports themselves.
 
 ### The checks (I-4)
 
@@ -272,7 +271,7 @@ next to the records of `rebuild`.
 | --- | --- |
 | `port 80 is used by ...` | Another web server or proxy runs. Remove it or move it. |
 | `Apache is set to ... instead of ports 80 and 443` | Something else moved Apache (another proxy). Remove it, or set the ports back in WHM > Tweak Settings. |
-| `fngx-nginx.service did not start` | `journalctl -u fngx-nginx.service`; then `fngx rebuild -source FILE all`. |
+| `fngx-nginx.service did not start` | `journalctl -u fngx-nginx.service`; then `fngx rebuild all`. |
 | Firewall warning | Close Apache's ports in the firewall. The plugin works, but blocked domains can be reached through Apache. |
 
 ## Files

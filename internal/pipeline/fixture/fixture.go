@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package fixture is a pipeline.Source and pipeline.Extras backed by one
-// JSON file. It exists for tests and for trying the rebuild command before
-// the reader of the real cPanel data is written. The file format is this
+// JSON file. It exists for tests and for trying the rebuild command without
+// cPanel (the real reader is internal/cpanel). The file format is this
 // project's own; it is not a cPanel format.
 //
 //	{

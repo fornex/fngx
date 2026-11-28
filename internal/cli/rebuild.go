@@ -19,6 +19,7 @@ import (
 	"syscall"
 
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/cpanel"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
@@ -87,7 +88,7 @@ func runRebuild(args []string, stdout, stderr io.Writer) int {
 	var p paths
 	fs := newCmdFlags("rebuild", stderr, rebuildUsage)
 	p.register(fs)
-	source := fs.String("source", "", "cPanel data as a fixture JSON file (required until the cPanel reader exists)")
+	source := fs.String("source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
 	templates := fs.String("templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	force := fs.Bool("force", false, "let \"all\" remove more than half of the configured domains")
@@ -109,10 +110,6 @@ func runRebuild(args []string, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 	target.Force = *force
-	if *source == "" {
-		fmt.Fprintf(stderr, "%s rebuild: -source is required: reading cPanel data directly is not implemented yet\n", product.Name)
-		return ExitUsage
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -185,18 +182,46 @@ func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline
 	return pl.Rebuild(ctx, t)
 }
 
+// openCPanel opens the reader of the cPanel data; tests replace it.
+var openCPanel = func() (*cpanel.Source, error) { return cpanel.New(cpanel.Config{}) }
+
+// openSource opens the cPanel data (A-1), or the fixture file when one is
+// given. The cPanel reader provides no Extras yet: PHP-FPM sockets, rules
+// and application templates come from their own parts of the plugin,
+// which do not exist yet.
+func openSource(fixtureFile string) (pipeline.Source, pipeline.Extras, func(), error) {
+	if fixtureFile != "" {
+		src, err := fixture.Load(fixtureFile)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return src, src, func() {}, nil
+	}
+	src, err := openCPanel()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return src, nil, func() { _ = src.Close() }, nil
+}
+
 // newPipeline builds the pipeline of rebuild and domain. closeLog closes
-// the journal.
+// the journal and the source.
 func newPipeline(p *paths, source, templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
-	src, err := fixture.Load(source)
+	src, extras, closeSrc, err := openSource(source)
 	if err != nil {
 		return nil, nil, fmt.Errorf("source: %w", err)
 	}
-	return newPipelineFrom(p, src, src, templates)
+	return newPipelineFrom(p, src, extras, closeSrc, templates)
 }
 
-// newPipelineFrom is newPipeline with the cPanel data and the extras given.
-func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
+// newPipelineFrom is newPipeline with the cPanel data and the extras
+// given; closeSrc is called by closeLog, or on error.
+func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, closeSrc func(), templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
+	defer func() {
+		if err != nil {
+			closeSrc()
+		}
+	}()
 	st, err := store.Open(p.settings)
 	if err != nil {
 		return nil, nil, fmt.Errorf("settings: %w", err)
@@ -213,7 +238,7 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, temp
 	if err != nil {
 		return nil, nil, fmt.Errorf("journal: %w", err)
 	}
-	closeLog = func() { _ = logFile.Close() }
+	closeLog = func() { _ = logFile.Close(); closeSrc() }
 	defer func() {
 		if err != nil {
 			closeLog()

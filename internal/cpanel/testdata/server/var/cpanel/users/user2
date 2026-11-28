@@ -1,0 +1,6 @@
+USER=user2
+DNS=example.info
+IP=192.0.2.20
+OWNER=root
+RS=jupiter
+SUSPENDTIME=1700000000

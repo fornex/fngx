@@ -60,7 +60,7 @@ func (f *lifecycleFlags) register(fs *flag.FlagSet, name string) {
 	f.p.register(fs)
 	switch name {
 	case "install", "enable":
-		fs.StringVar(&f.source, "source", "", "cPanel data as a fixture JSON file (required until the cPanel reader exists)")
+		fs.StringVar(&f.source, "source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
 		fs.StringVar(&f.templates, "templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
 		fs.UintVar(&f.httpPort, "apache-http-port", 0, fmt.Sprintf("Apache's HTTP port while nginx is enabled (default: the last one used, else %d)", install.DefaultApacheHTTPPort))
 		fs.UintVar(&f.httpsPort, "apache-https-port", 0, fmt.Sprintf("Apache's HTTPS port while nginx is enabled (default: the last one used, else %d)", install.DefaultApacheHTTPSPort))
@@ -111,9 +111,6 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 		return fail(ExitUsage, fmt.Errorf("port out of range"))
 	}
 	needSource := (name == "install" && !f.check) || name == "enable"
-	if needSource && f.source == "" {
-		return fail(ExitUsage, fmt.Errorf("-source is required: reading cPanel data directly is not implemented yet"))
-	}
 
 	if f.check && f.source != "" {
 		// install.sh runs the checks with the installation's options; a
@@ -154,10 +151,11 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 		cfg.Log = slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	}
 	if needSource {
-		src, err := fixture.Load(f.source)
+		src, extras, closeSrc, err := openSource(f.source)
 		if err != nil {
 			return fail(ExitError, fmt.Errorf("source: %w", err))
 		}
+		defer closeSrc()
 		st, err := store.Open(f.p.settings)
 		if err != nil {
 			return fail(ExitError, fmt.Errorf("settings: %w", err))
@@ -165,7 +163,8 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 		p, templates := f.p, f.templates
 		cfg.Source, cfg.Store = src, st
 		cfg.Rebuild = func(ctx context.Context, s pipeline.Source) (*pipeline.Report, error) {
-			pl, closeLog, err := newPipelineFrom(&p, s, src, templates)
+			// The source stays open for the rest of the operation.
+			pl, closeLog, err := newPipelineFrom(&p, s, extras, func() {}, templates)
 			if err != nil {
 				return nil, err
 			}

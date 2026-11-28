@@ -801,6 +801,60 @@ documentation that it reads `/var/cpanel/userdata/` ([domains_data][uapi-domains
 - New for A-1: the PHP version must come from `php_get_vhost_versions`, since
   `get_domain_info` leaves it empty for system-default vhosts.
 
+### Subdomain, addon, parked domain and suspension (2026-11-28)
+
+With the customer's permission a subdomain, an addon domain and a parked
+domain were created on the test account, and a second account was
+created, suspended, unsuspended and removed; everything was removed
+afterwards and the state compared with a snapshot. Names are replaced as
+above (`shop.example.com`, addon `example.org` behind
+`addon.example.com`, parked `example.net`).
+
+Commands: `uapi SubDomain addsubdomain`; `cpapi2 AddonDomain
+addaddondomain` and `cpapi2 Park park` (UAPI has no `AddonDomain` or `Park`
+module on cPanel 134: "Failed to load module"); `whmapi1 createacct`,
+`suspendacct`, `unsuspendacct`, `removeacct`; `cpapi2 AddonDomain
+deladdondomain`, `Park unpark`, `SubDomain delsubdomain`.
+
+`userdata/<user>/main` after the three were added:
+
+```yaml
+---
+addon_domains:
+  example.org: addon.example.com
+main_domain: example.com
+parked_domains:
+  - example.net
+sub_domains:
+  - shop.example.com
+  - addon.example.com
+```
+
+- Each subdomain, including the one behind the addon domain, gets its own
+  `<vhost>` and `<vhost>_SSL` files and an `apache_tls/<vhost>/` directory
+  with a self-signed certificate for the subdomain name.
+- The addon domain has no file of its own. Its subdomain's file has
+  `servername: addon.example.com` and
+  `serveralias: example.org mail.example.org www.example.org www.addon.example.com`.
+- The parked domain has no file either. The main domain's `serveralias`
+  became `example.net mail.example.net mail.example.com www.example.net www.example.com`.
+- New subdomain files have no `port` key; the main domain's file kept the
+  old `port: '9080'` although Apache listens on 80, so `port` is not
+  reliable.
+- `/etc/userdomains` lists every name (addon, its subdomain, parked,
+  subdomain) with the account.
+- `/var/cpanel/users/<user>` gained `DNS1=`…`DNS4=` lines; after removal
+  they became `XDNS2=`…`XDNS5=` (cPanel keeps the removed names there, like
+  the `XDNS1=` line the account already had).
+- Suspending added `SUSPENDED=1`, `SUSPENDTIME=` and
+  `OUTGOING_MAIL_SUSPENDED=` to the account file and created
+  `/var/cpanel/suspended/<user>` (root, 0600, the reason as text) and
+  `/var/cpanel/suspendinfo/<user>`; `httpd.conf` did not change; Apache
+  answered the domain with a 302 redirect to `/cgi-sys/suspendedpage.cgi`.
+  Unsuspending removed all of these except `SUSPENDTIME`.
+- After removal the `apache_tls/<vhost>/` directories stayed, with an empty
+  marker file of the same name in `apache_tls/.pending_delete/`.
+
 ## Impact on the plan
 
 1. **Meridian likely hides the plugin's cPanel section.** cPanel support says
@@ -833,7 +887,7 @@ documentation that it reads `/var/cpanel/userdata/` ([domains_data][uapi-domains
 
 | # | Item | Requirement | Why |
 | --- | --- | --- | --- |
-| 1 | `get_domain_info` / `listaccts` speed with 10 000 domains vs reading `/var/cpanel/userdata/` | A-1, N-1, N-2 | Speed not documented; file format not specified |
+| 1 | ~~`get_domain_info` / `listaccts` speed with 10 000 domains vs reading `/var/cpanel/userdata/`~~ Decided: the reader uses the files ([cpanel-source.md](../cpanel-source.md)) | A-1, N-1, N-2 | Speed not documented; file format not specified |
 | 2 | ~~Where installed certificates live on disk; read access for nginx~~ Answered: `/var/cpanel/ssl/apache_tls/<domain>/combined`, root 0640 ([observed](#certificates-varcpanelsslapache_tlsdomain)) | A-1, M-2 | Not documented; support article only |
 | 3 | Which hooks fire for an addon domain (WHM and cPanel), for subdomains created in cPanel, for alias removal from cPanel | A-2, Q-2 | Not stated per event |
 | 4 | Event names actually emitted by the Jupiter UI (`UAPI::…` vs `Api2::…`) for addon, subdomain, park, docroot change, SSL install/delete, PHP version | A-2 | Depends on which API the UI calls |

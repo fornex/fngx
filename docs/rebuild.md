@@ -12,11 +12,14 @@ The result goes through the apply engine: `nginx -t`, an atomic switch and
 a reload, with rollback on failure (A-5). See `internal/pipeline` for the
 code.
 
-> **Not ready for production.** Reading the real cPanel data is not
-> implemented yet. Until it is, `rebuild` needs `-source FILE`: a JSON file
-> in this project's own fixture format, described in
-> `internal/pipeline/fixture`. PHP-FPM sockets, admin and client rules and
-> application templates come from the same file for now.
+The cPanel data is read from cPanel's own files; see
+[cpanel-source.md](cpanel-source.md). `-source FILE` replaces it with a
+JSON file in this project's own fixture format, described in
+`internal/pipeline/fixture`, for tests.
+
+> **Not ready for production.** PHP-FPM sockets, admin and client rules
+> and application templates have no source yet outside the fixture file,
+> so domains in nginx mode fail for lack of a PHP-FPM socket.
 
 ## Commands
 
@@ -37,7 +40,7 @@ Options go before the target. The path options and their defaults:
 | `-pid` | `/run/fngx/nginx.pid` | nginx PID file |
 | `-log` | `/var/log/fngx/apply.log` | operation journal |
 
-`rebuild` also takes `-source FILE`, `-templates DIR` (custom
+`rebuild` also takes `-source FILE` (fixture instead of cPanel), `-templates DIR` (custom
 `<mode>.conf.tmpl` templates), `-json` and `-force` (see below); `status`
 takes `-json`. `-settings` and `-root` must differ: each holds a `.lock`.
 

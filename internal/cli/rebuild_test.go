@@ -4,12 +4,14 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/fornex/fngx/internal/cpanel"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
@@ -169,11 +171,6 @@ func TestRebuildUsage(t *testing.T) {
 		t.Errorf("relative path: code %d", code)
 	}
 	errOut.Reset()
-	if code := Run(append(append([]string{"rebuild"}, e.args...), "all"), &out, &errOut); code != ExitUsage ||
-		!strings.Contains(errOut.String(), "-source is required") {
-		t.Errorf("missing -source: code %d, %s", code, errOut.String())
-	}
-	errOut.Reset()
 	same := filepath.Join(e.dir, "same")
 	if code := Run([]string{"rebuild", "-settings", same, "-root", same, "-source", "x", "all"}, &out, &errOut); code != ExitUsage ||
 		!strings.Contains(errOut.String(), "must be different") {
@@ -211,5 +208,41 @@ func TestStatusBrokenLive(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(empty); len(entries) != 0 {
 		t.Errorf("status created %v", entries)
+	}
+}
+
+// Without -source, rebuild reads the cPanel data (A-1).
+func TestRebuildReadsCPanelA1(t *testing.T) {
+	e := newCLIEnv(t, "{}")
+	st, err := store.Open(filepath.Join(e.dir, "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := model.ModeProxy
+	if err := st.SaveDomain("example.com", model.Settings{Mode: &proxy}); err != nil {
+		t.Fatal(err)
+	}
+	old := openCPanel
+	t.Cleanup(func() { openCPanel = old })
+	openCPanel = func() (*cpanel.Source, error) {
+		return cpanel.New(cpanel.Config{Root: "../cpanel/testdata/server", Run: func(context.Context, string, ...string) ([]byte, error) {
+			return os.ReadFile("../cpanel/testdata/listips.json")
+		}})
+	}
+	var out, errOut bytes.Buffer
+	code := Run(append(append([]string{"rebuild"}, e.args...), "all"), &out, &errOut)
+	// The other domains of the tree have no settings file, so the
+	// operation reports failures.
+	if code != ExitError {
+		t.Fatalf("code %d\n%s%s", code, out.String(), errOut.String())
+	}
+	for _, want := range []string{
+		"applied     example.com (user1, proxy)",
+		"FAILED      shop.example.com (user1): settings: domain has no settings file",
+		"FAILED      example.info (user2): settings",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
 	}
 }

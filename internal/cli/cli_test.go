@@ -82,8 +82,6 @@ func TestLifecycleUsage(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"install"}, "-source is required"},
-		{[]string{"enable"}, "-source is required"},
 		{[]string{"disable", "x"}, "unexpected arguments"},
 		{[]string{"uninstall", "-check"}, "flag provided but not defined"},
 		{[]string{"install", "-check", "-apache-http-port", "80"}, "nginx needs it"},
