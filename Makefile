@@ -33,7 +33,7 @@ dist: build-linux
 	cp build/release/install.sh LICENSE README.md $(DIST)/
 	cp -R build/nginx $(DIST)/build/
 	cp docs/install.md docs/build.md $(DIST)/docs/
-	COPYFILE_DISABLE=1 tar -C dist -czf $(DIST).tar.gz $(notdir $(DIST))
+	COPYFILE_DISABLE=1 tar --no-xattrs -C dist -czf $(DIST).tar.gz $(notdir $(DIST))
 	rm -rf $(DIST)
 
 test:

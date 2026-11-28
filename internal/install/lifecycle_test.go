@@ -362,12 +362,16 @@ func TestCleanCpnginxLeftovers(t *testing.T) {
 	}
 	r := newRig(t)
 	setup(r)
+	pre, _, err := r.installer(t).Check(ctx)
+	if err != nil || !slices.ContainsFunc(pre, func(x Finding) bool { return x.Code == "cpnginx-leftover" && strings.Contains(x.Msg, "nginx.service") }) {
+		t.Errorf("stale nginx.service not reported: %v %+v", err, pre)
+	}
 	f, err := r.installer(t).Install(ctx)
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, r.out)
 	}
-	if !slices.ContainsFunc(f, func(x Finding) bool { return x.Code == "cpnginx-leftover" && strings.Contains(x.Msg, "nginx.service") }) {
-		t.Errorf("stale nginx.service not reported: %+v", f)
+	if slices.ContainsFunc(f, func(x Finding) bool { return strings.Contains(x.Msg, "cpnginx-cron") }) {
+		t.Errorf("moved leftover still reported: %+v", f)
 	}
 	if r.srv.has("/etc/cron.d/cpnginx-cron") || !r.srv.has("/var/lib/fngx/cpnginx-leftovers/etc_cron.d_cpnginx-cron") {
 		t.Error("cron file not moved")

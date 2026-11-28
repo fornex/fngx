@@ -60,6 +60,10 @@ and log. Keeping it apart lets `fngx install` be repeated (for example after
 a failed step) without building again, and keeps the program testable.
 `fngx install` only checks that nginx is built and runs.
 
+Until the cPanel reader exists, the `-source` file must name Apache's
+internal ports (`"apache": {"http": "IP:9080", "https": "IP:9443"}`) for
+`fngx rebuild`; `install` and `enable` replace the ports themselves.
+
 ### The checks (I-4)
 
 | Check | Result if it fails |
@@ -131,8 +135,10 @@ unit if it changed and restarts nginx if its program changed.
 4. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
 5. adds nginx to cPanel's service monitor (chkservd).
 
-Between steps 3 and 4 no program listens on ports 80 and 443 for a moment
-(the time systemd takes to start nginx).
+Between steps 3 and 4 the sites do not answer for a moment: Apache's
+restart stops it before it starts on the new ports, then nginx starts. On
+the test server (one site, CloudLinux 9) this took 7.6 seconds, measured
+with a request every 0.2 s; `disable` took 10 s in all.
 
 `fngx disable` does the reverse: removes nginx from the monitor, stops and
 disables `fngx-nginx.service`, sets Apache's original ports back and
@@ -174,6 +180,24 @@ on `install -check` and warns:
 
 To close them in CSF, remove the ports from `TCP_IN` and `TCP6_IN` and run
 `csf -r`.
+
+### Error pages that proxy to the server itself
+
+An Apache include such as
+
+```apache
+ErrorDocument 404 /404-custom
+ProxyPass /404-custom http://<this server's hostname>/404/
+```
+
+sends every 404 back into the same server. It can only work while
+something in front of Apache answers that URL itself. With Apache alone on
+port 80 (after `disable` or `uninstall`, or after removing another nginx)
+each 404 becomes a request to Apache, which answers 404 again, and so on
+until every Apache worker waits for itself and no site answers. On the
+test server this also happened with this plugin's nginx in front, since
+nginx passes the hostname to Apache. Serve such error pages from a local
+file (`ErrorDocument 404 /404.html`) or from another host.
 
 ## Service and monitoring
 
@@ -289,17 +313,23 @@ cPanel 134):
 - The systemd unit follows the
   [nginx wiki example](https://www.nginx.com/resources/wiki/start/topics/examples/systemd/).
 
+Observed on the test server (install, disable, enable, uninstall and
+install again, 28 November 2026):
+
+- `set_tweaksetting` and `rebuildhttpdconf` do not restart Apache: the
+  systemd journal shows only the restart by `restartsrv_httpd`;
+- after `restartsrv_chkservd`, chkservd lists `fngx-nginx` and its process
+  check passes (`fngx-nginx [[check command:+]...]` in
+  `/var/log/chkservd.log`);
+- each `rebuildhttpdconf` may order the DCV rules in `httpd.conf`
+  differently, so its checksum changes without a change in meaning.
+
 Assumptions, not yet verified:
 
-- whether `set_tweaksetting` alone restarts Apache. The steps are ordered
-  so that either way Apache moves before nginx starts, nginx stops before
-  Apache moves back, and the long configuration build happens before
-  Apache is touched; the tests cover both behaviours;
 - that `restartsrv_httpd` may return before Apache listens: the installer
   waits up to 15 seconds for the new ports;
-- that chkservd needs `restartsrv_chkservd` to read a changed
-  `chkservd.conf`, and that it finds the nginx master process by the name
-  `nginx`;
+- that chkservd does not reread `chkservd.conf` without
+  `restartsrv_chkservd`;
 - that Apache's process is called `apache2` on Ubuntu (it is `httpd` on
   CloudLinux);
 - Ubuntu as a whole: the installer was only run against the CloudLinux test

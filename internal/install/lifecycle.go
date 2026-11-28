@@ -195,10 +195,12 @@ func (in *Installer) preflight(ctx context.Context, st State) Findings {
 	case !exists(in.sys, in.p.Nginx):
 		f.add(LevelError, "nginx-build", "run build/nginx/build.sh from the release archive (install.sh does it)", "nginx is not built: %s does not exist", in.p.Nginx)
 	default:
-		if out, err := in.sys.Run(ctx, in.p.Nginx, "-v"); err != nil {
+		// "nginx -v" prints the version on standard error, which Run
+		// returns only on failure.
+		if _, err := in.sys.Run(ctx, in.p.Nginx, "-v"); err != nil {
 			f.add(LevelError, "nginx-build", "rebuild nginx with build/nginx/build.sh", "%s does not run: %v", in.p.Nginx, err)
 		} else {
-			f.add(LevelInfo, "nginx-build", "", "%s", strings.TrimSpace(string(out)))
+			f.add(LevelInfo, "nginx-build", "", "nginx is built: %s", in.p.Nginx)
 		}
 	}
 
@@ -325,6 +327,11 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 		return f, err
 	}
 	t.log.Info("operation done", "op", t.op)
+	if in.cfg.CleanCpnginx {
+		// The leftovers found before were moved: report what is left now.
+		f = slices.DeleteFunc(f, func(x Finding) bool { return x.Code == "cpnginx-leftover" })
+		checker{sys: in.sys, p: in.p}.checkLeftovers(ctx, &f)
+	}
 	if st.Enabled {
 		f = append(f, in.firewall(ctx, st)...)
 	}
