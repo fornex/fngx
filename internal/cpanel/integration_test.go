@@ -77,7 +77,9 @@ func TestCombinedFileLoadsInNginx(t *testing.T) {
 	}
 	conf := filepath.Join(dir, "nginx.conf")
 	text := "pid " + filepath.Join(dir, "nginx.pid") + ";\nerror_log stderr;\nevents {}\nhttp {\n" +
-		"  access_log off;\n  client_body_temp_path " + dir + "/tmp;\n" +
+		"  access_log off;\n" +
+		"  client_body_temp_path " + dir + "/body;\n  proxy_temp_path " + dir + "/proxy;\n" +
+		"  fastcgi_temp_path " + dir + "/fastcgi;\n  uwsgi_temp_path " + dir + "/uwsgi;\n  scgi_temp_path " + dir + "/scgi;\n" +
 		"  server {\n    listen 127.0.0.1:18443 ssl;\n    server_name example.com;\n" +
 		"    ssl_certificate " + cert + ";\n    ssl_certificate_key " + cert + ";\n  }\n}\n"
 	if err := os.WriteFile(conf, []byte(text), 0o600); err != nil {
