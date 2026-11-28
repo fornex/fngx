@@ -387,7 +387,8 @@ func TestHostRefusesLinksAndFIFOs(t *testing.T) {
 		}
 	}
 	must(os.Remove(filepath.Join(root, "home/user1/.cpnginx/example.com.json")))
-	must(os.Symlink(secret, filepath.Join(root, "home/user1/.cpnginx/example.com.json")))
+	// A relative link stays inside the root: os.Root alone would follow it.
+	must(os.Symlink("../../../secret.json", filepath.Join(root, "home/user1/.cpnginx/example.com.json")))
 	must(os.Remove(filepath.Join(root, "home/user1/.cpnginx/shop.example.com.json")))
 	must(syscall.Mkfifo(filepath.Join(root, "home/user1/.cpnginx/shop.example.com.json"), 0o600))
 	must(os.RemoveAll(filepath.Join(root, "home/user2/.cpnginx")))
@@ -400,6 +401,14 @@ func TestHostRefusesLinksAndFIFOs(t *testing.T) {
 	defer func() { _ = host.Close() }()
 	d, err := Read(host, accounts().Owners())
 	must(err)
+	if _, ok := d.Files["secret.json"]; ok {
+		t.Error("link target kept for the backup")
+	}
+	for p := range d.Files {
+		if strings.Contains(p, "home/user1/.cpnginx/example.com") {
+			t.Errorf("linked file kept: %s", p)
+		}
+	}
 	for _, dom := range []string{"example.com", "shop.example.com", "odd.example.org"} {
 		if _, ok := d.Client[dom]; ok {
 			t.Errorf("%s: client file read", dom)

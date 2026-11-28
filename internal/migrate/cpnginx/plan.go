@@ -89,6 +89,9 @@ func Map(d *Data, accounts Accounts, srv model.Server, existing map[model.Domain
 	for _, pr := range d.Problems {
 		p.note(LevelError, "", "", "not read: %s", pr)
 	}
+	if d.PHPIni > 0 {
+		p.note(LevelWarning, "", "fpmini.json", "%d server php.ini values of Cpnginx are not moved: php.ini levels (PHP-3) are not implemented yet; they are in the backup", d.PHPIni)
+	}
 	if d.Skipped > 0 {
 		p.note(LevelInfo, "", "", "%d client files skipped: not named after a domain of the account whose home they are in", d.Skipped)
 	}
@@ -495,6 +498,7 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 	php, ownPHP := client.get("PHP_FPM")
 	if !ownPHP {
 		php, ownPHP = d.Settings.get("PHP_FPM")
+		p.client = false // a bad server value is root's error
 	}
 	if ownPHP && mode == model.ModeNginx {
 		v := normalizePHP(php)
@@ -507,6 +511,8 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 			}
 		}
 	}
+
+	p.client = true
 
 	// Cache of the domain's mode (C-2).
 	cacheKey, allowed := "PROXY_CACHE", p.Server.Cache.Proxy

@@ -145,8 +145,23 @@ func OpenHost(dir string) (*Host, error) {
 // Close releases the root.
 func (h *Host) Close() error { return h.root.Close() }
 
+// openNoFollow opens name as long as it is not a symbolic link. os.Root
+// itself follows links that stay inside the root, also with O_NOFOLLOW, so
+// the open file is compared with what the name is without following it:
+// a link, or a name swapped for another file between the two calls, is
+// refused.
 func (h *Host) openNoFollow(name string) (fs.File, error) {
-	return h.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := h.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	li, lerr := h.root.Lstat(name)
+	fi, ferr := f.Stat()
+	if lerr != nil || ferr != nil || li.Mode()&fs.ModeSymlink != 0 || !os.SameFile(li, fi) {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s: a symbolic link or replaced while opened", name)
+	}
+	return f, nil
 }
 
 // Installed reports whether fsys looks like a server with Cpnginx data.
