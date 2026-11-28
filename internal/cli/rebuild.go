@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/pipeline"
+	"github.com/fornex/fngx/internal/pipeline/fixture"
+	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/render"
+)
+
+// paths are the locations shared by rebuild and status. The defaults are
+// the constants of the packages that own them.
+type paths struct {
+	settings, root, nginx, pid, log string
+}
+
+func (p *paths) register(fs *flag.FlagSet) {
+	fs.StringVar(&p.settings, "settings", pipeline.DefaultSettingsRoot, "settings directory")
+	fs.StringVar(&p.root, "root", apply.DefaultRoot, "generated configuration directory; nginx runs with -c ROOT/live/"+apply.DefaultMainFile)
+	fs.StringVar(&p.nginx, "nginx", apply.DefaultNginxBinary, "nginx binary")
+	fs.StringVar(&p.pid, "pid", apply.DefaultPIDFile, "nginx PID file")
+	fs.StringVar(&p.log, "log", apply.DefaultLogFile, "operation journal")
+}
+
+func (p *paths) check() error {
+	for _, v := range []struct{ flag, path string }{
+		{"-settings", p.settings}, {"-root", p.root}, {"-nginx", p.nginx}, {"-pid", p.pid}, {"-log", p.log},
+	} {
+		if !filepath.IsAbs(v.path) {
+			return fmt.Errorf("%s: %q is not an absolute path", v.flag, v.path)
+		}
+	}
+	// Both directories hold a ".lock"; the same file for the pipeline and
+	// the engine would make an operation wait for itself.
+	if filepath.Clean(p.settings) == filepath.Clean(p.root) {
+		return errors.New("-settings and -root must be different directories")
+	}
+	return nil
+}
+
+func rebuildUsage(w io.Writer) {
+	fmt.Fprintf(w, `Usage:
+  %[1]s rebuild [options] all
+  %[1]s rebuild [options] user USER...
+  %[1]s rebuild [options] domain DOMAIN...
+
+Regenerates the nginx configuration of every domain, of the domains of the
+given accounts, or of the given domains, tests it with nginx -t and reloads
+nginx once. A domain that fails keeps its current configuration; the
+others are applied. A domain that is configured but no longer in the
+cPanel data is removed by "all" and by naming it with "domain".
+
+Options go before the target:
+`, product.Name)
+}
+
+func newCmdFlags(name string, stderr io.Writer, usage func(io.Writer)) *flag.FlagSet {
+	fs := flag.NewFlagSet(product.Name+" "+name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		usage(stderr)
+		fs.PrintDefaults()
+	}
+	return fs
+}
+
+func runRebuild(args []string, stdout, stderr io.Writer) int {
+	var p paths
+	fs := newCmdFlags("rebuild", stderr, rebuildUsage)
+	p.register(fs)
+	source := fs.String("source", "", "cPanel data as a fixture JSON file (required until the cPanel reader exists)")
+	templates := fs.String("templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	force := fs.Bool("force", false, "let \"all\" remove more than half of the configured domains")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	target, err := parseTarget(fs.Args())
+	if err != nil {
+		fmt.Fprintf(stderr, "%s rebuild: %v\n", product.Name, err)
+		fs.Usage()
+		return ExitUsage
+	}
+	if err := p.check(); err != nil {
+		fmt.Fprintf(stderr, "%s rebuild: %v\n", product.Name, err)
+		return ExitUsage
+	}
+	if *force && !target.All {
+		fmt.Fprintf(stderr, "%s rebuild: -force applies only to \"all\"\n", product.Name)
+		return ExitUsage
+	}
+	target.Force = *force
+	if *source == "" {
+		fmt.Fprintf(stderr, "%s rebuild: -source is required: reading cPanel data directly is not implemented yet\n", product.Name)
+		return ExitUsage
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	rep, err := rebuild(ctx, &p, *source, *templates, target)
+	if rep != nil {
+		if *asJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+		} else {
+			printReport(stdout, rep)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "%s rebuild: %v\n", product.Name, err)
+		return ExitError
+	}
+	if !rep.OK() {
+		return ExitError
+	}
+	return ExitOK
+}
+
+func parseTarget(args []string) (pipeline.Target, error) {
+	var t pipeline.Target
+	if len(args) == 0 {
+		return t, errors.New("missing target: all, user or domain")
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "all":
+		if len(rest) > 0 {
+			return t, errors.New("\"all\" takes no arguments")
+		}
+		t.All = true
+	case "user":
+		if len(rest) == 0 {
+			return t, errors.New("\"user\" needs at least one account name")
+		}
+		for _, a := range rest {
+			u, err := model.ParseUser(a)
+			if err != nil {
+				return t, err
+			}
+			t.Users = append(t.Users, u)
+		}
+	case "domain":
+		if len(rest) == 0 {
+			return t, errors.New("\"domain\" needs at least one domain name")
+		}
+		for _, a := range rest {
+			d, err := model.ParseDomain(a)
+			if err != nil {
+				return t, err
+			}
+			t.Domains = append(t.Domains, d)
+		}
+	default:
+		return t, fmt.Errorf("unknown target %q: want all, user or domain", args[0])
+	}
+	return t, nil
+}
+
+func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline.Target) (*pipeline.Report, error) {
+	src, err := fixture.Load(source)
+	if err != nil {
+		return nil, fmt.Errorf("source: %w", err)
+	}
+	st, err := store.Open(p.settings)
+	if err != nil {
+		return nil, fmt.Errorf("settings: %w", err)
+	}
+	rcfg := render.Config{}
+	if templates != "" {
+		rcfg.Custom = os.DirFS(templates)
+	}
+	r, err := render.New(rcfg)
+	if err != nil {
+		return nil, err
+	}
+	applyLog, logFile, err := apply.OpenLog(p.log)
+	if err != nil {
+		return nil, fmt.Errorf("journal: %w", err)
+	}
+	defer func() { _ = logFile.Close() }()
+	w, ok := logFile.(io.Writer)
+	if !ok {
+		return nil, errors.New("journal: not writable")
+	}
+	cfg := apply.DefaultConfig()
+	cfg.Root = p.root
+	cfg.Logger = applyLog
+	if n, ok := cfg.Nginx.(*apply.ExecNginx); ok {
+		n.Binary, n.PIDFile = p.nginx, p.pid
+	}
+	eng, err := apply.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	srv := render.DefaultServer()
+	srv.PIDFile = p.pid // must match what the engine signals
+	pl, err := pipeline.New(pipeline.Config{
+		Store: st, Source: src, Extras: src, Renderer: r, Server: srv, Engine: eng,
+		Logger: slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pl.Rebuild(ctx, t)
+}
+
+func printReport(w io.Writer, rep *pipeline.Report) {
+	switch {
+	case rep.RollbackFailed:
+		fmt.Fprintf(w, "operation %s: RELOAD AND ROLLBACK FAILED: %s is live on disk, but nginx may run another configuration; check nginx, then rebuild again\n", rep.ID, rep.Generation)
+	case rep.Nothing:
+		fmt.Fprintf(w, "operation %s: nothing to apply\n", rep.ID)
+	case !rep.Applied:
+		fmt.Fprintf(w, "operation %s: nothing applied\n", rep.ID)
+	case rep.Unchanged:
+		fmt.Fprintf(w, "operation %s: configuration unchanged (%s)\n", rep.ID, rep.Generation)
+	case rep.Reloaded:
+		fmt.Fprintf(w, "operation %s: applied %s, nginx reloaded\n", rep.ID, rep.Generation)
+	default:
+		fmt.Fprintf(w, "operation %s: applied %s; nginx is not running and will use it when started\n", rep.ID, rep.Generation)
+	}
+	for _, u := range rep.UserErrors {
+		fmt.Fprintf(w, "  %-11s user %s: %s\n", "FAILED", u.User, u.Error)
+	}
+	for _, d := range rep.Domains {
+		who := ""
+		if d.User != "" {
+			who = " (" + string(d.User)
+			if d.Mode != "" {
+				who += ", " + string(d.Mode)
+			}
+			who += ")"
+		}
+		switch d.Outcome {
+		case pipeline.OutcomeApplied, pipeline.OutcomeRemoved:
+			fmt.Fprintf(w, "  %-11s %s%s\n", d.Outcome, d.Domain, who)
+		default:
+			fmt.Fprintf(w, "  %-11s %s%s: %s: %s\n", strings.ToUpper(string(d.Outcome)), d.Domain, who, d.Stage, oneLine(d.Error))
+		}
+	}
+	for _, msg := range rep.Warnings {
+		fmt.Fprintf(w, "  warning: %s\n", msg)
+	}
+	fmt.Fprintf(w, "%d applied, %d failed, %d removed, %d not applied, %d unknown, %d accounts failed\n",
+		rep.Count(pipeline.OutcomeApplied), rep.Count(pipeline.OutcomeFailed), rep.Count(pipeline.OutcomeRemoved),
+		rep.Count(pipeline.OutcomeNotApplied), rep.Count(pipeline.OutcomeUnknown), len(rep.UserErrors))
+}
+
+// oneLine keeps multi-line nginx output readable in a list.
+func oneLine(s string) string {
+	s = strings.TrimSpace(s)
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " | ")), " ")
+}
+
+func statusUsage(w io.Writer) {
+	fmt.Fprintf(w, `Usage:
+  %[1]s status [options]
+
+Shows the live configuration generation, whether a reload is pending,
+whether nginx is running and how many domains have settings. Changes
+nothing.
+
+Options:
+`, product.Name)
+}
+
+// statusReport is the output of "status".
+type statusReport struct {
+	Settings      string `json:"settings"`
+	SettingsError string `json:"settings_error,omitempty"`
+	// SettingsMissing: the settings directory does not exist yet.
+	SettingsMissing bool `json:"settings_missing,omitempty"`
+	// SettingsEmpty: no account or domain was registered yet.
+	SettingsEmpty bool   `json:"settings_empty,omitempty"`
+	Users         int    `json:"users"`
+	Domains       int    `json:"domains"`
+	Root          string `json:"root"`
+	// RootMissing: nothing was ever applied.
+	RootMissing bool     `json:"root_missing,omitempty"`
+	LiveConf    string   `json:"live_conf"`
+	Live        string   `json:"live,omitempty"`
+	Units       int      `json:"units"`
+	Generations []string `json:"generations,omitempty"`
+	Pending     bool     `json:"pending"`
+	ApplyError  string   `json:"apply_error,omitempty"`
+	Nginx       string   `json:"nginx"`
+	PID         int      `json:"pid,omitempty"`
+}
+
+func runStatus(args []string, stdout, stderr io.Writer) int {
+	var p paths
+	fs := newCmdFlags("status", stderr, statusUsage)
+	p.register(fs)
+	asJSON := fs.Bool("json", false, "print the status as JSON")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "%s status: unexpected arguments\n", product.Name)
+		return ExitUsage
+	}
+	if err := p.check(); err != nil {
+		fmt.Fprintf(stderr, "%s status: %v\n", product.Name, err)
+		return ExitUsage
+	}
+	s := collectStatus(&p)
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(s)
+	} else {
+		printStatus(stdout, s)
+	}
+	if s.SettingsError != "" || s.ApplyError != "" || s.Pending {
+		return ExitError
+	}
+	return ExitOK
+}
+
+func collectStatus(p *paths) *statusReport {
+	s := &statusReport{
+		Settings: p.settings, Root: p.root,
+		LiveConf: filepath.Join(p.root, "live", apply.DefaultMainFile),
+	}
+	// store.Open creates missing directories; status must not change
+	// anything, so it only opens a directory that exists.
+	if _, err := os.Stat(p.settings); errors.Is(err, fs.ErrNotExist) {
+		s.SettingsMissing = true
+	} else if err != nil {
+		s.SettingsError = err.Error()
+	} else if !isDir(filepath.Join(p.settings, "users")) || !isDir(filepath.Join(p.settings, "domains")) {
+		s.SettingsEmpty = true // store.Open would create them; nothing is registered yet
+	} else if st, err := store.Open(p.settings); err != nil {
+		s.SettingsError = err.Error()
+	} else {
+		users, uerr := st.ListUsers()
+		domains, derr := st.ListDomains()
+		s.Users, s.Domains = len(users), len(domains)
+		if err := errors.Join(uerr, derr); err != nil {
+			s.SettingsError = err.Error()
+		}
+	}
+	// Only a missing root means nothing was ever applied; any other
+	// error, such as a live link to a missing generation, is reported.
+	if _, err := os.Stat(p.root); errors.Is(err, fs.ErrNotExist) {
+		s.RootMissing = true
+	} else if as, err := apply.ReadStatus(p.root); err != nil {
+		s.ApplyError = err.Error()
+	} else {
+		s.Live, s.Units, s.Generations, s.Pending = as.Live, len(as.Units), as.Generations, as.Pending
+	}
+	s.Nginx, s.PID = nginxState(p.pid)
+	return s
+}
+
+// nginxState reads the PID file and checks that the process exists. It
+// does not prove the process is nginx; the engine's reload does that.
+func nginxState(pidFile string) (string, int) {
+	data, err := os.ReadFile(pidFile) //nolint:gosec // path comes from the command line
+	if errors.Is(err, fs.ErrNotExist) {
+		return "not running", 0
+	}
+	if err != nil {
+		return "unknown: " + err.Error(), 0
+	}
+	text := strings.TrimSpace(string(data))
+	if text == "" {
+		// nginx -t creates an empty PID file when it is missing.
+		return "not running", 0
+	}
+	pid, err := strconv.Atoi(text)
+	if err != nil || pid <= 0 {
+		return fmt.Sprintf("unknown: bad PID file content %q", text), 0
+	}
+	switch err := syscall.Kill(pid, 0); {
+	case err == nil, errors.Is(err, syscall.EPERM):
+		return "running", pid
+	case errors.Is(err, syscall.ESRCH):
+		return "not running (stale PID file)", pid
+	default:
+		return "unknown: " + err.Error(), pid
+	}
+}
+
+func printStatus(w io.Writer, s *statusReport) {
+	fmt.Fprintf(w, "settings:  %s", s.Settings)
+	switch {
+	case s.SettingsError != "":
+		fmt.Fprintf(w, " (error: %s)\n", oneLine(s.SettingsError))
+	case s.SettingsMissing:
+		fmt.Fprintf(w, " (does not exist yet)\n")
+	default:
+		fmt.Fprintf(w, " (%d users, %d domains with settings)\n", s.Users, s.Domains)
+	}
+	fmt.Fprintf(w, "config:    %s\n", s.Root)
+	switch {
+	case s.ApplyError != "":
+		fmt.Fprintf(w, "live:      error: %s\n", oneLine(s.ApplyError))
+	case s.Live == "":
+		fmt.Fprintf(w, "live:      none (nothing applied yet)\n")
+	default:
+		fmt.Fprintf(w, "live:      %s, %d domains, %d generations kept (%s)\n", s.Live, s.Units, len(s.Generations), s.LiveConf)
+	}
+	if s.Pending {
+		fmt.Fprintf(w, "pending:   yes: a reload was not confirmed; the next rebuild finishes it\n")
+	} else {
+		fmt.Fprintf(w, "pending:   no\n")
+	}
+	if s.PID != 0 {
+		fmt.Fprintf(w, "nginx:     %s (pid %d)\n", s.Nginx, s.PID)
+	} else {
+		fmt.Fprintf(w, "nginx:     %s\n", s.Nginx)
+	}
+}
+
+func isDir(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.IsDir()
+}
