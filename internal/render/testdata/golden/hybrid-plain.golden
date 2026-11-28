@@ -6,6 +6,7 @@ server {
     server_name example.com;
     root /home/alice/example.com;
     disable_symlinks if_not_owner;
+    include firewall/server.conf;
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,

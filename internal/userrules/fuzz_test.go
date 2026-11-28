@@ -34,7 +34,7 @@ func FuzzValidate(f *testing.F) {
 	for _, s := range seeds {
 		f.Add([]byte(s))
 	}
-	v, err := New(Config{ExtraDirectives: []string{"limit_rate", "autoindex"}})
+	v, err := New(Config{ExtraDirectives: []string{"charset", "autoindex"}})
 	if err != nil {
 		f.Fatal(err)
 	}

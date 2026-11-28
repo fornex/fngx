@@ -23,6 +23,10 @@ var builtinFS embed.FS
 
 const builtinDir = "templates/builtin"
 
+// firewallTemplates are the built-in firewall templates (S-5, S-6).
+var firewallTemplates = template.Must(template.New("firewall").Funcs(funcs()).Option("missingkey=error").
+	ParseFS(builtinFS, builtinDir+"/firewall/*.tmpl"))
+
 // TemplateExt is the file extension of vhost templates.
 const TemplateExt = ".conf.tmpl"
 
@@ -147,6 +151,14 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 		return nil, fmt.Errorf("render: main file: %w", err)
 	}
 	files := []apply.File{{Path: mainFile, Data: bytes.Clone(buf.Bytes())}}
+	fw := buildFirewallHTTP(s)
+	for _, f := range []struct{ path, tmpl string }{{fwHTTPFile, "http.conf.tmpl"}, {fwServerFile, "server.conf.tmpl"}} {
+		text, err := execFirewall(f.tmpl, fw)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, apply.File{Path: f.path, Data: []byte(text)})
+	}
 	for _, p := range []string{proxySnippet, fcgiSnippet} {
 		data, err := builtinFS.ReadFile(builtinDir + "/" + p)
 		if err != nil {
@@ -184,13 +196,19 @@ func (r *Renderer) domain(s *Server, d *Domain, buf *bytes.Buffer) (apply.Unit, 
 	if err := d.Validate(s); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
 	}
-	v, extra := buildVhost(s, d)
+	v, extra, err := buildVhost(s, d)
+	if err != nil {
+		return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
+	}
 	if buf == nil {
 		buf = new(bytes.Buffer)
 	}
 	buf.Reset()
 	if err := r.vhost[d.Settings.Mode.Value].Execute(buf, v); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
+	}
+	if err := checkFirewallIncluded(buf.Bytes(), v); err != nil {
+		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
 	}
 	u := apply.Unit{ID: string(d.Name), Files: make([]apply.File, 0, 1+len(extra))}
 	u.Files = append(u.Files, apply.File{Path: vhostPath(d.Name), Data: bytes.Clone(buf.Bytes())})
@@ -251,12 +269,22 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 
 	res := &Result{Change: apply.Change{Common: common, Units: make([]apply.Unit, 0, len(domains))}}
 	owner := make(map[model.Domain]model.Domain, len(domains)*2)
+	fwVars := map[string]model.Domain{}
 	var buf bytes.Buffer
 	for i, idx := range order {
 		d := &domains[idx]
 		if i > 0 && d.Name == domains[order[i-1]].Name {
 			res.Failed = append(res.Failed, DomainError{d.Name, fmt.Errorf("render: domain %q listed more than once", d.Name)})
 			continue
+		}
+		if len(d.Settings.Firewall.Deny.Value) > 0 {
+			// The address list variable is global in nginx (S-6 row 26).
+			v := fwDomainVar(d.Name).String()
+			if prev, ok := fwVars[v]; ok {
+				res.Failed = append(res.Failed, DomainError{d.Name, fmt.Errorf("render: domain %q: firewall variable %s already used by %q", d.Name, v, prev)})
+				continue
+			}
+			fwVars[v] = d.Name
 		}
 		u, err := r.domain(s, d, &buf)
 		if err != nil {

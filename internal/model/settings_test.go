@@ -15,10 +15,11 @@ func ptr[T any](v T) *T { return &v }
 // TestFieldRegistry guards the steps in the package documentation: every
 // Settings field has a JSON key, a Field constant and a place in Diff.
 func TestFieldRegistry(t *testing.T) {
-	typ := reflect.TypeFor[Settings]()
 	var tags []Field
-	for i := 0; i < typ.NumField(); i++ {
-		sf := typ.Field(i)
+	for _, sf := range reflect.VisibleFields(reflect.TypeFor[Settings]()) {
+		if sf.Anonymous {
+			continue // the embedded FirewallSettings; its fields follow
+		}
 		if sf.Type.Kind() != reflect.Pointer {
 			t.Errorf("field %s must be a pointer so unset is distinguishable", sf.Name)
 		}
@@ -28,10 +29,12 @@ func TestFieldRegistry(t *testing.T) {
 	if !slices.Equal(tags, Fields()) {
 		t.Fatalf("Settings JSON keys %v != Fields() %v", tags, Fields())
 	}
-	if n := reflect.TypeFor[Effective]().NumField(); n != len(Fields()) {
+	n := reflect.TypeFor[Effective]().NumField() - 1 + reflect.TypeFor[FirewallEffective]().NumField()
+	if n != len(Fields()) {
 		t.Fatalf("Effective has %d fields, want %d", n, len(Fields()))
 	}
-	full := Settings{Mode: ptr(ModeProxy), PHPVersion: ptr(PHPVersion("x")), AppTemplate: ptr(TemplateNone), Cache: ptr(false)}
+	full := Settings{Mode: ptr(ModeProxy), PHPVersion: ptr(PHPVersion("x")), AppTemplate: ptr(TemplateNone), Cache: ptr(false),
+		FirewallSettings: fullFirewall()}
 	if d := (Settings{}).Diff(full); !slices.Equal(d, Fields()) {
 		t.Fatalf("Diff does not cover every field: %v", d)
 	}
@@ -190,7 +193,9 @@ func TestResolve_A3(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Resolve(tt.srv, tt.user, tt.domain); got != tt.want {
+			got := Resolve(tt.srv, tt.user, tt.domain)
+			got.Firewall = FirewallEffective{} // TestResolveFirewall_S5
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got  %+v\nwant %+v", got, tt.want)
 			}
 		})

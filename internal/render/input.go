@@ -77,6 +77,10 @@ type Server struct {
 	// hybrid mode (M-7): lower-case letters and digits.
 	StaticExtensions []string
 
+	// Firewall holds the server-wide firewall settings (S-5, S-6, U-3);
+	// the zero value uses the built-in values.
+	Firewall model.ServerFirewall
+
 	// AppTemplates maps an application template name (T-2) to its text.
 	// Each becomes the common file apps/<name>.conf, included by
 	// nginx-mode domains that select it. The text is trusted admin input.
@@ -354,6 +358,7 @@ func (s *Server) Validate() error {
 		}
 		add(checkAdminText("app template "+string(name), text))
 	}
+	add(s.Firewall.Validate())
 	return errors.Join(errs...)
 }
 
@@ -464,6 +469,7 @@ func (d *Domain) Validate(s *Server) error {
 		// misleading second error.
 		add(fmt.Errorf("client rules in %s mode: %w", mode, err))
 	}
+	add(checkFirewall(d.Settings.Firewall))
 	add(checkAdminText("admin HTTP rewrite", d.Admin.HTTPRewrite))
 	add(checkAdminText("admin HTTP include", d.Admin.HTTPInclude))
 	add(checkAdminText("admin HTTPS rewrite", d.Admin.HTTPSRewrite))

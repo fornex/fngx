@@ -358,28 +358,35 @@ func TestConfig(t *testing.T) {
 			t.Errorf("New accepted limits %+v", c)
 		}
 	}
+	// The firewall relies on these; the admin cannot give them to clients
+	// (S-5).
+	for _, n := range []string{"limit_rate", "limit_rate_after", "limit_req", "limit_conn"} {
+		if _, err := New(Config{ExtraDirectives: []string{n}}); err == nil || !strings.Contains(err.Error(), "firewall") {
+			t.Errorf("%s: New = %v, want a firewall refusal", n, err)
+		}
+	}
 	for _, n := range BuiltinDirectives() {
 		if r := HardDenyReason(n); r != "" {
 			t.Errorf("builtin %q is hard-denied: %s", n, r)
 		}
 	}
 
-	v := mustNew(t, Config{ExtraDirectives: []string{"limit_rate", "autoindex"}})
-	r, err := v.Validate([]byte("location /dl { limit_rate 100k; autoindex on; }"))
+	v := mustNew(t, Config{ExtraDirectives: []string{"charset", "autoindex"}})
+	r, err := v.Validate([]byte("location /dl { charset utf-8; autoindex on; }"))
 	if err != nil {
 		t.Fatalf("extended whitelist: %v", err)
 	}
-	if got, want := r.Format(), "location /dl {\n    limit_rate 100k;\n    autoindex on;\n}\n"; got != want {
+	if got, want := r.Format(), "location /dl {\n    charset utf-8;\n    autoindex on;\n}\n"; got != want {
 		t.Errorf("Format() = %q, want %q", got, want)
 	}
-	if _, err := v.Validate([]byte("limit_rate $document_root;")); err == nil {
+	if _, err := v.Validate([]byte("charset $document_root;")); err == nil {
 		t.Errorf("extended directive accepted an unsafe variable")
 	}
-	if _, err := mustNew(t, Config{}).Validate([]byte("limit_rate 1k;")); err == nil {
-		t.Errorf("limit_rate accepted without whitelisting")
+	if _, err := mustNew(t, Config{}).Validate([]byte("charset utf-8;")); err == nil {
+		t.Errorf("charset accepted without whitelisting")
 	}
 	got := strings.Join(v.Directives(), ",")
-	if want := "add_header,allow,autoindex,deny,expires,limit_rate,location,return,rewrite"; got != want {
+	if want := "add_header,allow,autoindex,charset,deny,expires,location,return,rewrite"; got != want {
 		t.Errorf("Directives() = %s, want %s", got, want)
 	}
 }

@@ -7,6 +7,7 @@ server {
     root /home/alice/xn--80ak6aa92e.example;
     index index.php index.html index.htm;
     disable_symlinks if_not_owner;
+    include firewall/server.conf;
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,
@@ -37,6 +38,7 @@ server {
     root /home/alice/xn--80ak6aa92e.example;
     index index.php index.html index.htm;
     disable_symlinks if_not_owner;
+    include firewall/server.conf;
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,

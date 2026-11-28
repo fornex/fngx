@@ -43,7 +43,7 @@ the nginx documentation; the templates link the pages they rely on.
   PHP-FPM socket (M-9). If the domain selects an application template, it is
   included in place of the default `location /`.
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
-  `includes`, `proxy`.
+  `firewall`, `firewall_http`, `includes`, `proxy`.
 
 All modes set `root` to the document root and `disable_symlinks if_not_owner`
 ([disable_symlinks](https://nginx.org/en/docs/http/ngx_http_core_module.html#disable_symlinks)):
@@ -82,6 +82,14 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
 - Templates use Go [text/template](https://pkg.go.dev/text/template) syntax.
   The helper templates of `common.tmpl` are available with
   `{{template "listen" .}}` and so on.
+- A custom template must call `{{template "firewall_http" .}}` outside the
+  server blocks and `{{template "firewall" .}}` in every server block, before
+  other `if`, `return`, `rewrite` and `set` directives (S-5, S-6;
+  [firewall.md](firewall.md)). Rendering fails for the domains in that mode
+  if any server block lacks the firewall, if the firewall comes after the
+  admin or client includes, or if `firewall_http` comes after the first
+  server block. A template written before the firewall therefore can never
+  turn it off silently.
 - A syntax error stops the generator when it loads templates. An unknown
   variable fails rendering of the domains in that mode. The generated file
   is then checked with `nginx -t` before it can go live (T-9).
@@ -264,6 +272,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].AdminRewrite` | Arg or nil | Include path of the admin rewrite file for this scheme. |
 | `.Servers[].AdminInclude` | Arg or nil | Include path of the admin include file for this scheme. |
 | `.Servers[].ClientRules` | Arg or nil | Include path of the client rules (same file for both schemes). |
+| `.Servers[].Firewall[]` | list of Arg | Firewall include paths for this server block: the common file first, then the domain's own if it turns any feature on (S-6). Use the `firewall` helper. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |
@@ -273,6 +282,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.PHP` | object or nil | nginx mode. |
 | `.PHP.Pass` | Arg | `fastcgi_pass` target, `unix:/path/to/socket`. |
 | `.App` | Arg or nil | Include path of the selected application template (nginx mode). |
+| `.FirewallHTTP` | Arg or nil | Include path of the domain's http-level firewall file (its own address list); goes outside the server blocks. Use the `firewall_http` helper. |
 
 Inside `{{range .Servers}}`, `.` is the server and `$` is the root object, as
 in the built-in templates (`{{$.Root}}`).

@@ -41,6 +41,9 @@ type VhostData struct {
 	// App is the include path of the application template (T-2); set in
 	// nginx mode when the domain selects one.
 	App *Arg
+	// FirewallHTTP is the include path of the domain's http-level firewall
+	// file, or nil (S-6). It must be included outside the server blocks.
+	FirewallHTTP *Arg
 }
 
 // ServerData is one server block: HTTP or HTTPS.
@@ -68,6 +71,9 @@ type ServerData struct {
 	AdminRewrite *Arg
 	AdminInclude *Arg
 	ClientRules  *Arg
+	// Firewall lists the firewall include files of the server block (S-5,
+	// S-6): the common one first, then the domain's own, if any.
+	Firewall []Arg
 }
 
 // ApacheData describes the backend (M-6).
@@ -187,7 +193,7 @@ type includeFile struct {
 
 // vhostInput is a validated domain turned into template data plus the
 // extra files of its unit.
-func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile) {
+func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	mode := d.Settings.Mode.Value
 	names := []Arg{mustArg("server name", string(d.Name))}
 	aliases := slices.Clone(d.Aliases)
@@ -233,7 +239,11 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile) {
 		addrs, ipv6 = d.IPs, false
 	}
 	dir := domainDir(d.Name)
-	var files []includeFile
+	files, fwHTTP, fwServer, err := buildFirewallDomain(d)
+	if err != nil {
+		return nil, nil, err
+	}
+	v.FirewallHTTP = fwHTTP
 	file := func(name, text string) *Arg {
 		if strings.TrimSpace(text) == "" {
 			return nil
@@ -256,6 +266,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile) {
 		AdminRewrite: file("http-rewrite.conf", d.Admin.HTTPRewrite),
 		AdminInclude: file("http-include.conf", d.Admin.HTTPInclude),
 		ClientRules:  client,
+		Firewall:     fwServer,
 	}
 	if v.Apache != nil {
 		httpSrv.Backend = &v.Apache.HTTP
@@ -273,6 +284,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile) {
 			AdminRewrite: file("https-rewrite.conf", d.Admin.HTTPSRewrite),
 			AdminInclude: file("https-include.conf", d.Admin.HTTPSInclude),
 			ClientRules:  client,
+			Firewall:     fwServer,
 		}
 		if s.HTTP3 {
 			tlsSrv.QUIC = tlsSrv.Listen
@@ -286,7 +298,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile) {
 		}
 		v.Servers = append(v.Servers, tlsSrv)
 	}
-	return v, files
+	return v, files, nil
 }
 
 func buildMain(s *Server) *MainData {
