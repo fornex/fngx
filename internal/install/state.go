@@ -32,8 +32,11 @@ type State struct {
 	// path to the path they were moved to.
 	Moved map[string]string `json:"moved,omitempty"`
 	// DisabledUnits were disabled by -clean-cpnginx.
-	DisabledUnits []string  `json:"disabled_units,omitempty"`
-	Changed       time.Time `json:"changed"`
+	DisabledUnits []string `json:"disabled_units,omitempty"`
+	// Dirs are the settings and configuration directories install used,
+	// the only ones besides the fixed paths that uninstall removes.
+	Dirs    []string  `json:"dirs,omitempty"`
+	Changed time.Time `json:"changed"`
 }
 
 func loadState(sys System, p Paths) (State, bool, error) {

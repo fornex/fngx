@@ -194,17 +194,19 @@ func checkFirewall(ctx context.Context, sys System, p Paths, ports ...uint16) Fi
 	}
 	if out, err := sys.Run(ctx, "ufw", "status"); err == nil && strings.Contains(string(out), "Status: active") {
 		open := false
+		reported := map[uint16]bool{}
 		for _, line := range strings.Split(string(out), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) < 2 || !strings.Contains(line, "ALLOW") {
 				continue
 			}
 			spec := strings.TrimSuffix(fields[0], "/tcp")
-			if strings.Contains(spec, "/") || strings.Contains(fields[0], " (v6)") {
-				continue // another protocol, or an application profile
+			if strings.Contains(spec, "/") {
+				continue // another protocol
 			}
 			for _, port := range ports {
-				if csfListHas(spec, port) {
+				if csfListHas(spec, port) && !reported[port] {
+					reported[port] = true // IPv6 lines repeat the IPv4 ones
 					open = true
 					f.add(LevelWarning, "firewall", fix, "Apache port %d is open in ufw (%s)", port, strings.TrimSpace(line))
 				}

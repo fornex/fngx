@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/fornex/fngx/internal/apply"
@@ -128,7 +127,9 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 	defer stop()
 	// A lost SSH session must not stop an operation halfway: the work goes
 	// on (stop with SIGINT or SIGTERM, which undo what was done).
-	signal.Ignore(syscall.SIGHUP)
+	// SIGPIPE too: output piped to a program that died with the session
+	// (for example tee) must not kill the operation.
+	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 
 	cfg := install.Config{
 		Sys:            install.Host{},
@@ -223,7 +224,6 @@ func runLifecycle(name, text string, args []string, stdout, stderr io.Writer) in
 func installPaths(p *paths) install.Paths {
 	ip := install.DefaultPaths()
 	ip.Settings, ip.Config, ip.Nginx, ip.PIDFile, ip.Journal = p.settings, p.root, p.nginx, p.pid, p.log
-	ip.RunDir = filepath.Dir(p.pid)
 	return ip
 }
 

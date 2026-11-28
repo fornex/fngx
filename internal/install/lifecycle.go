@@ -95,6 +95,11 @@ func New(cfg Config) (*Installer, error) {
 	if err := checkInternalPorts(cfg.HTTPPort, cfg.HTTPSPort); err != nil {
 		return nil, fmt.Errorf("install: %w", err)
 	}
+	for _, d := range []string{cfg.Paths.Settings, cfg.Paths.Config} {
+		if err := checkOwnDir(d); err != nil {
+			return nil, fmt.Errorf("install: %w", err)
+		}
+	}
 	return &Installer{cfg: cfg, sys: cfg.Sys, p: cfg.Paths}, nil
 }
 
@@ -294,6 +299,11 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 			st.SitesRegistered = true
 		}
 		st.Installed = true
+		for _, d := range []string{in.p.Settings, in.p.Config} {
+			if !slices.Contains(st.Dirs, d) {
+				st.Dirs = append(st.Dirs, d)
+			}
+		}
 		if err := in.saveStateStep(ctx, t, &st, prev); err != nil {
 			return err
 		}
@@ -461,8 +471,7 @@ func (in *Installer) restoreApache(ctx context.Context, orig ApachePorts) error 
 	if _, err := in.sys.Run(ctx, in.p.RebuildHTTPDConf); err != nil {
 		return err
 	}
-	_, err := in.sys.Run(ctx, in.p.RestartHTTPD)
-	return err
+	return in.restartApache(ctx, orig)
 }
 
 func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitChanged bool) error {
@@ -633,8 +642,10 @@ func (in *Installer) restartNginx(ctx context.Context, t *txn, st *State, sum st
 	}
 	orig := *st.ApacheOriginal
 	fallback := func(ctx context.Context) error {
+		// chkservd would keep restarting nginx against Apache on 80/443.
+		_, merr := setMonitor(ctx, in.sys, in.p, monitorOff)
 		_, serr := in.sys.Run(ctx, "systemctl", "disable", "--now", "--", UnitName)
-		if err := errors.Join(serr, in.restoreApache(ctx, orig)); err != nil {
+		if err := errors.Join(merr, serr, in.restoreApache(ctx, orig)); err != nil {
 			return err
 		}
 		next := *st

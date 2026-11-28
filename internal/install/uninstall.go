@@ -59,7 +59,7 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 	archive := ""
 	if err := t.step(ctx, "save settings and configuration", func(context.Context) (undoFunc, error) {
 		var err error
-		archive, err = in.backup()
+		archive, err = in.backup(st)
 		if err != nil || archive == "" {
 			return nil, err
 		}
@@ -102,7 +102,7 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 		}
 		return false, nil
 	})
-	for _, p := range append([]string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt}, in.ownDirs()...) {
+	for _, p := range append([]string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt}, in.ownDirs(st)...) {
 		remove("remove "+p, func(context.Context) (bool, error) {
 			if !exists(in.sys, p) {
 				return false, nil
@@ -121,12 +121,12 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 // backup writes the settings, the generated configuration and the
 // installer state (with moved Cpnginx leftovers) into a gzip'ed tar file
 // readable by root only.
-func (in *Installer) backup() (string, error) {
+func (in *Installer) backup(st State) (string, error) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	n := 0
-	for _, dir := range in.ownDirs() {
+	for _, dir := range in.ownDirs(st) {
 		if !exists(in.sys, dir) {
 			continue
 		}
@@ -193,17 +193,35 @@ func (in *Installer) backup() (string, error) {
 }
 
 // ownDirs are the directories with the plugin's settings, configuration
-// and state: /etc/fngx and /var/lib/fngx, plus the settings and
-// configuration directories when they were moved elsewhere with -settings
-// or -root.
-func (in *Installer) ownDirs() []string {
+// and state: /etc/fngx, /var/lib/fngx and the settings and configuration
+// directories install recorded, when they are elsewhere. Paths given on the
+// uninstall command line are not used: a mistyped flag must not name a
+// directory to delete.
+func (in *Installer) ownDirs(st State) []string {
 	dirs := []string{in.p.Etc}
-	for _, d := range []string{in.p.Settings, in.p.Config} {
-		if d != "" && !within(d, dirs...) {
+	for _, d := range st.Dirs {
+		if checkOwnDir(d) == nil && !within(d, dirs...) {
 			dirs = append(dirs, d)
 		}
 	}
 	return append(dirs, in.p.State)
+}
+
+// checkOwnDir accepts a directory for the plugin's settings or
+// configuration only if one of its path elements contains the product
+// name, so that neither a system directory such as /etc or /run nor a
+// directory of another program can become one.
+func checkOwnDir(d string) error {
+	d = path.Clean(d)
+	if !path.IsAbs(d) {
+		return fmt.Errorf("%s is not an absolute path", d)
+	}
+	for _, e := range strings.Split(d, "/") {
+		if strings.Contains(e, product.Name) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: the directory of the plugin's settings or configuration must have %q in its path", d, product.Name)
 }
 
 // within reports whether p is one of dirs or inside one of them.

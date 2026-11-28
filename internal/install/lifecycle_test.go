@@ -530,6 +530,9 @@ func TestUpgradeRestartFailure(t *testing.T) {
 	if st := r.state(t); st.Enabled || !st.Installed {
 		t.Errorf("state = %+v", st)
 	}
+	if got := r.srv.read("/etc/chkserv.d/chkservd.conf"); !strings.Contains(got, "fngx-nginx:0\n") {
+		t.Errorf("chkservd still monitors nginx: %q", got)
+	}
 	// Once fixed, enable brings nginx back.
 	r.srv.units[UnitName].startFails = false
 	if _, err := r.installer(t).Enable(ctx); err != nil {
@@ -649,5 +652,30 @@ func TestUninstallCustomDirs(t *testing.T) {
 	}
 	if !r.srv.has("/srv") {
 		t.Error("parent removed")
+	}
+}
+
+// Review N1: uninstall removes only directories install recorded, never
+// ones named on its own command line, and no directory without the
+// product name can be used at all.
+func TestUninstallIgnoresFlagDirs(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.write("/srv/fngx-other/keep", "x")
+	r.cfg.Paths.Settings = "/srv/fngx-other"
+	if _, err := r.installer(t).Uninstall(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !r.srv.has("/srv/fngx-other/keep") {
+		t.Error("a directory named only on the uninstall command line was removed")
+	}
+	for _, d := range []string{"/etc", "/etc/nginx", "/run", "/", "relative/fngx"} {
+		cfg := newRig(t).cfg
+		cfg.Paths.Config = d
+		if _, err := New(cfg); err == nil {
+			t.Errorf("configuration directory %q accepted", d)
+		}
 	}
 }

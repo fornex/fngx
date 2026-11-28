@@ -109,9 +109,9 @@ func TestOpenRules(t *testing.T) {
 func TestUFWRanges(t *testing.T) {
 	s := newFakeServer(t)
 	s.units["csf.service"].active = false
-	s.ufw = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n22/tcp                     ALLOW       Anywhere\n9000:9100/tcp              ALLOW       Anywhere\n9443/udp                   ALLOW       Anywhere\n"
+	s.ufw = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n22/tcp                     ALLOW       Anywhere\n9000:9100/tcp              ALLOW       Anywhere\n9443/udp                   ALLOW       Anywhere\n9000:9100/tcp (v6)         ALLOW       Anywhere (v6)\n"
 	w := firewallMsgs(checkFirewall(ctx, s, DefaultPaths(), 9080, 9443), LevelWarning)
-	if !strings.Contains(w, "9080 is open in ufw") || strings.Contains(w, "9443") {
+	if strings.Count(w, "9080 is open in ufw") != 1 || strings.Contains(w, "9443") {
 		t.Errorf("warnings:\n%s", w)
 	}
 }
