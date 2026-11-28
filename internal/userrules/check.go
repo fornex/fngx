@@ -282,21 +282,10 @@ func checkAddHeader(d *Directive) error {
 	if deniedHeaders[lower] || strings.HasPrefix(lower, "x-accel-") {
 		return errAt(d.at(0), "header %q cannot be set", name)
 	}
-	if firewallHeaders[lower] {
-		return errAt(d.at(0), "header %q is set by the firewall settings (S-5); change them instead", name)
-	}
 	if len(d.Args) == 3 && d.Args[2] != "always" {
 		return errAt(d.at(2), "third argument of add_header can only be \"always\"")
 	}
 	return checkVars(d, 1, scopeSafe)
-}
-
-// firewallHeaders are set by the nginx firewall (S-5, S-6 row 23). A
-// client header of the same name would be sent next to the firewall's, and
-// browsers ignore conflicting X-Frame-Options values, so a client could
-// defeat a setting the admin locked.
-var firewallHeaders = map[string]bool{
-	"x-frame-options": true,
 }
 
 // expiresTime follows https://nginx.org/en/docs/syntax.html: a number with an

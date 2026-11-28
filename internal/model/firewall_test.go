@@ -81,7 +81,7 @@ func TestPatternValidate(t *testing.T) { // S-6 rows 20-22, N-6
 		}
 	}
 	for _, p := range []string{"", "a$", "$host", "(", "a\nb", "a\x00", "ä", strings.Repeat("a", 257), `\8`,
-		`(?P<host>x)`, `(?<host>x)`, `\pL`, `\PL`, `\x{263a}`} {
+		`(?P<host>x)`, `(?<host>x)`, `\pL`, `\PL`, `\x{263a}`, `a{,3}`} {
 		if _, err := ParsePattern(p); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q accepted", p)
 		}
@@ -306,7 +306,8 @@ func TestBuiltinSignatures_S6(t *testing.T) {
 			[]string{"/js/script.js", "/?q=description", "/javascript/app.js", "/?q=scripting+tips"}},
 		"sqli": {BuiltinSQLi(),
 			[]string{"/?id=1+UNION+SELECT+1,2", "/?id=1%20union%20all%20select%20pass", "/?id=1/**/UNION/**/SELECT/**/1",
-				"/?id=1+union/*x*/%2f%2a%2a%2fselect", "/?t=information_schema.tables"},
+				"/?id=1+union/*x*/%2f%2a%2a%2fselect", "/?id=1+union/***/select", "/?id=1+union/*a*b*/select",
+				"/?id=1+union%2f%2a%20%2a%2fselect", "/?t=information_schema.tables"},
 			[]string{"/?q=trade+union+news", "/?q=select+a+plan", "/union/select.html"}},
 		"file injection": {BuiltinFileInj(),
 			[]string{"/?f=../../etc/passwd", "/?f=..%2f..%2fetc", "/?f=%2e%2e%2f", "/?f=..\\..\\boot.ini", "/?p=php://filter/resource=index", "/?p=data%3a%2f%2ftext"},

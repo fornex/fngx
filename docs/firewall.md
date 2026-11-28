@@ -28,7 +28,7 @@ merged.
 | `fw_scanners` | bool `false` | 21 | 403 for user agents in the server's `scanners` list. |
 | `fw_xss`, `fw_sqli`, `fw_file_injection` | bool `false` | 22 | 403 when the URI with arguments matches the server's signature list. |
 | `fw_referer_spam` | bool `false` | 24 | 403 when the Referer host is in the server's `referer_spam` list (subdomains included). |
-| `fw_frame_options` | `off`, `sameorigin`, `deny` | 23 | `X-Frame-Options`, unless the response already has one. |
+| `fw_frame_options` | `off`, `sameorigin`, `deny` | 23 | Default `X-Frame-Options`, unless the response already has one. The site can override it (see below). |
 | `fw_deny` | list of addresses and networks | 26 | 403 for these visitors on this domain. |
 
 **Server settings** go in the `firewall` object of `server.json`. nginx accepts
@@ -98,9 +98,10 @@ No list is made up. Each built-in entry is documented by its source:
 The XSS, SQL and file filters see only the URI with arguments
 (`$request_uri`), not the method, the body or the cookies, and they are
 coarse. The built-in SQL pattern is written so that PCRE cannot backtrack on
-it for long. A pattern that hits PCRE's match limit makes the map fall back
-to "no match", and the live test covers a long run of SQL comments. The web application firewall is
-ModSecurity with OWASP CRS (S-1). Setting a list to `[]` empties it, and
+it for long. With an earlier pattern that could, the live test saw a long
+run of SQL comments let an injection after it through, so the test keeps
+that case. The web application firewall is ModSecurity with OWASP CRS
+(S-1). Setting a list to `[]` empties it, and
 leaving it out keeps the built-in list.
 
 ## Generated files
@@ -156,15 +157,18 @@ Directives:
   recommends but nginx's `return` cannot add.
 - Methods outside the list get 403, not 405. A 405 must carry an `Allow`
   header (RFC 9110), and `add_header` is not allowed in a server-level `if`.
-- `X-Frame-Options` is added at server level with
+- `fw_frame_options` is a default for the site, not a rule enforced against
+  its owner. The owner controls the backend (`.htaccess`, PHP), whose own
+  `X-Frame-Options` is kept, and can send a CSP `frame-ancestors` header.
+  The header is added at server level, so a location with its own
+  `add_header` (from client rules, for example) does not inherit it. nginx
+  1.29.3 added
   [`add_header_inherit merge`](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header_inherit),
-  so locations that have their own `add_header` keep it. This needs nginx
-  1.29.3 or later ([CHANGES](https://nginx.org/en/CHANGES)); the project
-  builds 1.30.8. Clients may not set `X-Frame-Options` themselves (two
-  conflicting values void it). They may also not use `limit_*` or
-  `add_header_inherit`, even if the admin adds them to the client whitelist:
-  a location-level `limit_req`, `limit_conn` or `limit_rate` would replace
-  the firewall's (userrules hard-deny list).
+  which is not used: it would change the inheritance of every header of
+  the domain, not only this one.
+- Clients may not use `limit_*` directives, even if the admin adds them to
+  the client whitelist (userrules hard-deny list). A location-level
+  `limit_req`, `limit_conn` or `limit_rate` would replace the firewall's.
 - The visitor address is the TCP peer. Behind a CDN or another proxy, the
   real IP has to be restored first (not configured yet).
 - Blocked and limited requests get 403, 416 or 429 from nginx. They do not

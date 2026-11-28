@@ -182,8 +182,9 @@ func (b IPBlock) Prefix() netip.Prefix {
 //     undocumented behaviour;
 //   - named groups, which nginx turns into variables that may clash;
 //   - \p, \P and \x{...} escapes, which PCRE without UTF mode treats
-//     differently or rejects; a failure in the common http-level file
-//     would block every change of every domain;
+//     differently or rejects, and "{,", a literal for RE2 but a quantifier
+//     for recent PCRE2; a failure in the common http-level file would
+//     block every change of every domain;
 //   - control and non-ASCII characters.
 type Pattern string
 
@@ -207,7 +208,7 @@ func (p Pattern) Validate() error {
 			return invalid("pattern", string(p), "'$' is not allowed")
 		}
 	}
-	for _, bad := range []string{`(?P<`, `(?<`, `(?'`, `\p`, `\P`, `\x{`} {
+	for _, bad := range []string{`(?P<`, `(?<`, `(?'`, `\p`, `\P`, `\x{`, `{,`} {
 		if strings.Contains(string(p), bad) {
 			return invalid("pattern", string(p), bad+" is not allowed")
 		}
@@ -520,11 +521,12 @@ func BuiltinXSS() []Pattern {
 // in https://owasp.org/www-community/attacks/SQL_Injection.
 //
 // The alternatives of the repeated separator cannot match the same text
-// in two ways (a comment cannot contain '*' or '%'), so PCRE, which
-// backtracks, needs linear time on a long run of comments.
+// in two ways: a plain comment is the unrolled C comment form, and an
+// encoded one cannot contain "%2a" before its end. PCRE, which backtracks,
+// therefore needs linear time on a long run of comments.
 func BuiltinSQLi() []Pattern {
 	return []Pattern{
-		`union(?:\s|\+|%20|%09|%0a|/\*[^*]*\*/|%2f%2a[^%]*%2a%2f)+(?:all(?:\s|\+|%20|%09|%0a)+)?select`,
+		`union(?:\s|\+|%20|%09|%0a|/\*[^*]*\*+(?:[^*/][^*]*\*+)*/|%2f%2a(?:[^%]|%[^2]|%2[^a])*%2a%2f)+(?:all(?:\s|\+|%20|%09|%0a)+)?select`,
 		`information_schema`,
 	}
 }

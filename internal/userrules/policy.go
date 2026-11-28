@@ -171,16 +171,13 @@ var hardDenyExact = map[string]string{
 	"status":      reasonServer,
 	"user":        reasonServer,
 	"env":         reasonServer,
-
-	// A location-level limit or header inheritance rule of the client's
-	// would replace the firewall's server-level one (S-5): limit_req,
-	// limit_conn and add_header are inherited only by levels that define
-	// none of their own.
-	"add_header_inherit": reasonFirewall,
 }
 
 var hardDenyPrefix = []struct{ prefix, reason string }{
-	{"limit_", reasonFirewall}, // limit_req, limit_conn, limit_rate and their settings
+	// A location-level limit_req, limit_conn or limit_rate replaces the
+	// firewall's server-level one, which is inherited only by levels that
+	// define none (S-5).
+	{"limit_", reasonFirewall},
 	{"proxy_", reasonUpstream},
 	{"fastcgi_", reasonUpstream}, // fastcgi_param PHP_ADMIN_VALUE would override PHP limits
 	{"uwsgi_", reasonUpstream},

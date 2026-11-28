@@ -99,7 +99,7 @@ func TestFirewallLive(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(guarded.DocRoot, "open", "index.html"), "open dir")
 	writeFile(t, filepath.Join(guarded.DocRoot, "file.txt"), "0123456789")
-	writeFile(t, filepath.Join(slowdown.DocRoot, "big.txt"), strings.Repeat("x", 24<<10))
+	writeFile(t, filepath.Join(slowdown.DocRoot, "big.txt"), strings.Repeat("x", 40<<10))
 
 	res, err := r.All(&s, domains)
 	if err != nil || len(res.Failed) > 0 {
@@ -217,8 +217,9 @@ func TestFirewallLive(t *testing.T) {
 	if resp, _ := do(from1, "GET", "proxied.example", "/xfo", nil); strings.Join(resp.Header.Values("X-Frame-Options"), ",") != "DENY" {
 		t.Errorf("backend X-Frame-Options not kept alone: %q", resp.Header.Values("X-Frame-Options"))
 	}
-	// A client location with its own add_header still gets it (merge).
-	if resp, _ := do(from1, "GET", "guarded.example", "/open/", nil); resp.Header.Get("X-Frame-Options") != "SAMEORIGIN" || resp.Header.Get("X-Client") != "yes" {
+	// A client location with its own add_header does not inherit it: the
+	// setting is a default the site can override (docs/firewall.md).
+	if resp, _ := do(from1, "GET", "guarded.example", "/open/", nil); len(resp.Header.Values("X-Frame-Options")) != 0 || resp.Header.Get("X-Client") != "yes" {
 		t.Errorf("client location: X-Frame-Options %q, X-Client %q", resp.Header.Values("X-Frame-Options"), resp.Header.Get("X-Client"))
 	}
 	if resp, _ := do(from1, "GET", "open.example", "/", nil); len(resp.Header.Values("X-Frame-Options")) != 0 {
@@ -270,14 +271,15 @@ func TestFirewallLive(t *testing.T) {
 		t.Error("connection limit not released after the slow request ended")
 	}
 
-	// Rows 13, 14: bandwidth. 24 KiB at 8 KiB/s takes about 2 s (the first
-	// 8 KiB go at once); without the limit it takes milliseconds.
+	// Rows 13, 14: bandwidth. 40 KiB at 8 KiB/s takes about 4 s; nginx
+	// counts in whole seconds of the clock, so allow one second less and
+	// some slack. Without the limit it takes milliseconds.
 	start = time.Now()
-	if resp, body := do(from1, "GET", "slowdown.example", "/big.txt", nil); resp.StatusCode != 200 || len(body) != 24<<10 {
+	if resp, body := do(from1, "GET", "slowdown.example", "/big.txt", nil); resp.StatusCode != 200 || len(body) != 40<<10 {
 		t.Errorf("big file: %d, %d bytes", resp.StatusCode, len(body))
 	}
-	if d := time.Since(start); d < 1500*time.Millisecond {
-		t.Errorf("24 KiB at 8 KiB/s took only %v", d)
+	if d := time.Since(start); d < 2*time.Second {
+		t.Errorf("40 KiB at 8 KiB/s took only %v", d)
 	}
 
 	// Row 16: a client that does not finish its request header is

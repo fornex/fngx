@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -293,62 +292,154 @@ func checkFirewall(e model.FirewallEffective) error {
 	return nil
 }
 
-// serverStart finds the start of a server block in generated text.
-var serverStart = regexp.MustCompile(`(?m)^[ \t]*server[ \t]*\{`)
+// confStmt is a simple directive found by scanConf: its words, the index
+// of the top-level block it is in (-1 at top level), and its depth.
+type confStmt struct {
+	words []string
+	block int
+	depth int
+}
+
+// scanConf splits generated configuration into simple directives and
+// counts the top-level server blocks. It follows the nginx syntax closely
+// enough for checkFirewallIncluded: words, quoted strings with backslash
+// escapes, '#' comments, ';' and braces. Unbalanced text is an error.
+func scanConf(text string) (stmts []confStmt, servers int, err error) {
+	var words []string
+	var word strings.Builder
+	inWord := false
+	depth, block := 0, -1
+	flush := func() {
+		if inWord {
+			words = append(words, word.String())
+			word.Reset()
+			inWord = false
+		}
+	}
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c == '#' && !inWord:
+			for i < len(text) && text[i] != '\n' {
+				i++
+			}
+		case c == '"' || c == '\'':
+			inWord = true
+			for i++; i < len(text) && text[i] != c; i++ {
+				if text[i] == '\\' {
+					i++
+				}
+				if i < len(text) {
+					word.WriteByte(text[i])
+				}
+			}
+			if i >= len(text) {
+				return nil, 0, errors.New("unterminated quoted string")
+			}
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			flush()
+		case c == ';':
+			flush()
+			stmts = append(stmts, confStmt{words, block, depth})
+			words = nil
+		case c == '{':
+			flush()
+			if depth == 0 {
+				block = -1
+				if len(words) == 1 && words[0] == "server" {
+					block = servers
+					servers++
+				}
+			}
+			depth++
+			words = nil
+		case c == '}':
+			flush()
+			if depth == 0 || len(words) > 0 {
+				return nil, 0, errors.New("unbalanced '}'")
+			}
+			depth--
+			if depth == 0 {
+				block = -1
+			}
+		default:
+			inWord = true
+			word.WriteByte(c)
+		}
+	}
+	flush()
+	if depth != 0 || len(words) > 0 {
+		return nil, 0, errors.New("unterminated block or directive")
+	}
+	return stmts, servers, nil
+}
 
 // checkFirewallIncluded refuses a vhost whose template left out a firewall
-// include or put it too late (S-5): a custom template (T-3) written before
-// the firewall, or one that drops it, would otherwise turn the firewall off
-// silently. Every server block must include the firewall files before any
-// admin or client include, whose server-level return or rewrite would
-// otherwise run before the firewall's checks; the http-level file must come
-// before the first server block. The check reads the generated text, which
-// is enough against an oversight; the admin who writes templates is trusted.
+// include or put it in the wrong place (S-5): a custom template (T-3)
+// written before the firewall, or one that drops it, would otherwise turn
+// the firewall off silently. Every top-level server block must include the
+// firewall files directly (not inside a location) and before any admin or
+// client include, whose server-level return or rewrite would otherwise run
+// before the firewall's checks; the http-level file must be included at top
+// level before the first server block. Comments do not count.
 func checkFirewallIncluded(out []byte, v *VhostData) error {
-	text := string(out)
-	starts := serverStart.FindAllStringIndex(text, -1)
-	if len(starts) == 0 {
+	stmts, servers, err := scanConf(string(out))
+	if err != nil {
+		return fmt.Errorf("cannot check the firewall includes: %w", err)
+	}
+	if servers == 0 {
 		return errors.New("no server block found")
 	}
+	isInclude := func(st confStmt, path Arg) bool {
+		return len(st.words) == 2 && st.words[0] == "include" && st.words[1] == path.String()
+	}
 	if v.FirewallHTTP != nil {
-		inc := "include " + v.FirewallHTTP.String() + ";"
-		if i := strings.Index(text, inc); i < 0 || i > starts[0][0] {
+		ok := false
+		for _, st := range stmts {
+			if st.block >= 0 {
+				break
+			}
+			if st.depth == 0 && isInclude(st, *v.FirewallHTTP) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
 			return fmt.Errorf("the firewall file %s must be included before the first server block (use the \"firewall_http\" helper, docs/templates.md)", v.FirewallHTTP)
 		}
 	}
 	// Every server block has the same firewall files.
-	var fw, rules []string
+	var fw, rules []Arg
 	if len(v.Servers) > 0 {
-		for _, a := range v.Servers[0].Firewall {
-			fw = append(fw, "include "+a.String()+";")
-		}
+		fw = v.Servers[0].Firewall
 	}
 	for _, srv := range v.Servers {
 		for _, a := range []*Arg{srv.AdminRewrite, srv.AdminInclude, srv.ClientRules} {
 			if a != nil {
-				rules = append(rules, "include "+a.String()+";")
+				rules = append(rules, *a)
 			}
 		}
 	}
-	for n, st := range starts {
-		end := len(text)
-		if n+1 < len(starts) {
-			end = starts[n+1][0]
-		}
-		block := text[st[0]:end]
-		first := len(block)
-		for _, r := range rules {
-			if i := strings.Index(block, r); i >= 0 && i < first {
-				first = i
+	for b := range servers {
+		seen := map[string]bool{}
+		for _, st := range stmts {
+			if st.block != b || st.depth != 1 {
+				continue
+			}
+			for _, a := range fw {
+				if isInclude(st, a) {
+					seen[a.String()] = true
+				}
+			}
+			for _, r := range rules {
+				if isInclude(st, r) && len(seen) < len(fw) {
+					return fmt.Errorf("server block %d includes admin or client rules before the firewall, which would run first", b+1)
+				}
 			}
 		}
-		for _, inc := range fw {
-			i := strings.Index(block, inc)
-			if i < 0 {
-				return fmt.Errorf("server block %d does not include the firewall (%s; use the \"firewall\" helper, docs/templates.md)", n+1, inc)
-			}
-			if i > first {
-				return fmt.Errorf("server block %d includes the firewall after admin or client rules, which would run first", n+1)
+		for _, a := range fw {
+			if !seen[a.String()] {
+				return fmt.Errorf("server block %d does not include the firewall file %s at server level (use the \"firewall\" helper, docs/templates.md)", b+1, a)
 			}
 		}
 	}

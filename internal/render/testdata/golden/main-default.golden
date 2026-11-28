@@ -43,7 +43,7 @@ map $request_uri $fngx_xss {
 }
 map $request_uri $fngx_sqli {
     default 0;
-    "~*union(?:\\s|\\+|%20|%09|%0a|/\\*[^*]*\\*/|%2f%2a[^%]*%2a%2f)+(?:all(?:\\s|\\+|%20|%09|%0a)+)?select" 1;
+    "~*union(?:\\s|\\+|%20|%09|%0a|/\\*[^*]*\\*+(?:[^*/][^*]*\\*+)*/|%2f%2a(?:[^%]|%[^2]|%2[^a])*%2a%2f)+(?:all(?:\\s|\\+|%20|%09|%0a)+)?select" 1;
     "~*information_schema" 1;
 }
 map $request_uri $fngx_file_inj {
