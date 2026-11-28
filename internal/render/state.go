@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -198,6 +200,49 @@ func buildBlocked(s *Server, d *Domain) *VhostData {
 		v.Servers = append(v.Servers, srv)
 	}
 	return v
+}
+
+// blockedMarker is a comment line of every blocked vhost, by which
+// LiveState recognises one.
+const blockedMarker = "# Domain state: blocked (U-16)."
+
+// LiveState reports which states the configuration of domain d in the set
+// under dir (the live directory of the apply engine) has: blocked when its
+// vhost is the blocked template, request-limited when its vhost includes
+// the limit file. A blocked vhost never includes the limit file.
+func LiveState(dir string, d model.Domain) (model.StateEffective, error) {
+	if err := d.Validate(); err != nil {
+		return model.StateEffective{}, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, vhostPath(d))) //nolint:gosec // validated name under the live directory
+	if err != nil {
+		return model.StateEffective{}, err
+	}
+	return model.StateEffective{
+		Blocked:        bytes.Contains(data, []byte("\n"+blockedMarker+"\n")),
+		RequestLimited: bytes.Contains(data, []byte("include "+limitDomainPath(d)+";")),
+	}, nil
+}
+
+// checkAppNoPass refuses the application template of a request-limited
+// domain when one of its blocks passes requests to a backend: the template
+// is common to all domains and cannot include the domain's limit file, so
+// those requests would not be limited (U-14).
+func checkAppNoPass(s *Server, d *Domain) error {
+	app := d.Settings.AppTemplate.Value
+	if !d.Settings.State.RequestLimited || d.Settings.Mode.Value != model.ModeNginx || app == model.TemplateNone {
+		return nil
+	}
+	stmts, _, err := scanConf(s.AppTemplates[app])
+	if err != nil {
+		return fmt.Errorf("application template %q: cannot check it for the request limit: %w", app, err)
+	}
+	for _, st := range stmts {
+		if len(st.words) > 0 && slices.Contains(passDirectives, st.words[0]) {
+			return fmt.Errorf("application template %q has %s, which the request limit cannot cover", app, st.words[0])
+		}
+	}
+	return nil
 }
 
 // dedicatedListen returns the listen arguments of the dedicated addresses

@@ -210,6 +210,7 @@ func TestBlockedServiceNames(t *testing.T) {
 	}
 	f := baseFixture()
 	f.domain("a.test").PHPSocket = "" // nginx mode without a pool: blocking still works
+	f.domain("c.test").Aliases = []string{"www.c.test"}
 	e.mustRun(baseFixture(), pipeline.Target{All: true})
 
 	for _, c := range []struct {
@@ -222,7 +223,8 @@ func TestBlockedServiceNames(t *testing.T) {
 		{"Site.A.TEST", "a.test site.a.test www.a.test", ""},
 		{"www.a.test", "a.test www.a.test", ""},
 		{"b.test", "a.test www.a.test", `name of domain "b.test"`},
-		{"c.test", "a.test www.a.test", `domain of account "bob"`},
+		{"c.test", "a.test www.a.test", `name of domain "c.test"`},
+		{"www.c.test", "a.test www.a.test", `name of domain "c.test"`}, // another account's alias
 		{"bad_name.test", "a.test www.a.test", "left open"},
 	} {
 		f.domain("a.test").ServiceName = c.svc
@@ -316,5 +318,28 @@ func TestUndoKeepsOtherChanges(t *testing.T) {
 	st, err := e.store.LoadDomain("b.test")
 	if err != nil || st.Blocked != nil || st.Mode == nil || *st.Mode != model.ModeHybrid {
 		t.Errorf("settings after undo: %+v, %v", st, err)
+	}
+}
+
+// TestSetStateRetryAfterUnknownOutcome: after a change whose reload and
+// rollback both failed, the state is stored but may not be live, so a
+// retry fails until the rebuild succeeds.
+func TestSetStateRetryAfterUnknownOutcome(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	e.mustRun(f, pipeline.Target{All: true})
+	e.nginx.running = true
+	e.nginx.reloadErr = errors.New("master did not start new workers")
+	res, err := e.setState(f, "b.test", model.FieldBlocked, true)
+	if !errors.Is(err, pipeline.ErrNotApplied) || !res.Rebuild.RollbackFailed || res.Reverted || !*res.Blocked {
+		t.Fatalf("first: %+v, %v", res, err)
+	}
+	res, err = e.setState(f, "b.test", model.FieldBlocked, true)
+	if !errors.Is(err, pipeline.ErrNotApplied) || res.Changed {
+		t.Fatalf("retry while nginx fails: %+v, %v", res, err)
+	}
+	e.nginx.reloadErr = nil
+	if res, err = e.setState(f, "b.test", model.FieldBlocked, true); err != nil || res.Changed {
+		t.Fatalf("retry after nginx works: %+v, %v", res, err)
 	}
 }

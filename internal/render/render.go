@@ -79,7 +79,8 @@ func New(cfg Config) (*Renderer, error) {
 	if err != nil {
 		return nil, err
 	}
-	blockedTpl, err := template.Must(base.Clone()).New(blockedTemplate).Parse(string(blockedText))
+	blockedTpl, err := template.Must(base.Clone()).New(blockedTemplate).
+		Funcs(template.FuncMap{"blockedMarker": func() string { return blockedMarker }}).Parse(string(blockedText))
 	if err != nil {
 		return nil, fmt.Errorf("render: built-in %s: %w", blockedTemplate, err)
 	}
@@ -231,6 +232,9 @@ func (r *Renderer) domain(s *Server, d *Domain, buf *bytes.Buffer) (apply.Unit, 
 	}
 	if err := checkFirewallIncluded(buf.Bytes(), v); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
+	}
+	if err := checkAppNoPass(s, d); err != nil {
+		return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
 	}
 	if err := checkLimitIncluded(buf.Bytes(), v); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)

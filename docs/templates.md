@@ -281,7 +281,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].AdminRewrite` | Arg or nil | Include path of the admin rewrite file for this scheme. |
 | `.Servers[].AdminInclude` | Arg or nil | Include path of the admin include file for this scheme. |
 | `.Servers[].ClientRules` | Arg or nil | Include path of the client rules (same file for both schemes). |
-| `.Servers[].Firewall[]` | list of Arg | Firewall include paths for this server block: the common file first, then the domain's own if it turns any feature on (S-6), Use the `firewall` helper. |
+| `.Servers[].Firewall[]` | list of Arg | Firewall include paths for this server block: the common file first, then the domain's own if it turns any feature on (S-6). Use the `firewall` helper. |
 | `.Servers[].Limit` | Arg or nil | Include path of the request limit file of a request-limited domain (U-14). Use the `limit` helper in every location that passes requests to a backend. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |

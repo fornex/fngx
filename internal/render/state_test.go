@@ -136,3 +136,26 @@ func TestServiceNames(t *testing.T) {
 		}
 	}
 }
+
+// TestLimitRefusesAppTemplateWithPass: an application template is common to
+// all domains and cannot include a domain's limit file, so one that passes
+// requests itself is refused for a limited domain (U-14, T-2).
+func TestLimitRefusesAppTemplateWithPass(t *testing.T) {
+	e := goldenEnv()
+	r := newRenderer(t)
+	s := e.baseServer()
+	s.AppTemplates["own-php"] = "location @php {\n    fastcgi_pass unix:/run/other.sock;\n}\n"
+	d := e.domain("example.org", model.ModeNginx)
+	d.Settings.AppTemplate.Value = "own-php"
+	if _, err := r.Domain(&s, &d); err != nil {
+		t.Fatalf("not limited: %v", err)
+	}
+	d.Settings.State.RequestLimited = true
+	if _, err := r.Domain(&s, &d); err == nil || !strings.Contains(err.Error(), "fastcgi_pass") {
+		t.Errorf("limited: %v", err)
+	}
+	d.Settings.AppTemplate.Value = "generic-php" // try_files only
+	if _, err := r.Domain(&s, &d); err != nil {
+		t.Errorf("limited with generic-php: %v", err)
+	}
+}

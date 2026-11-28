@@ -35,8 +35,11 @@ those of `rebuild` (see [rebuild.md](rebuild.md)): `-settings`, `-root`,
    such a domain would remove its configuration.
 3. Change only the `blocked` or `request_limited` key of the domain's
    settings file. `on` when the state is already on (or `off` when it is
-   already off) changes nothing and succeeds, even if the rebuild in step 4
-   fails; the failure is then a warning.
+   already off) changes nothing and succeeds. If the rebuild in step 4 then
+   fails, the command still succeeds, with a warning, when the live
+   configuration of the domain already has the state (read from the live
+   vhost); otherwise, for example after an `unknown` outcome, it fails, so
+   that a retry is not reported as done before the state is live.
 4. Rebuild the domain as `rebuild domain DOMAIN` does: `nginx -t`, an atomic
    switch, a reload, and a rollback on failure (A-5). The rebuild also runs
    when nothing changed, so a configuration that is out of date for any
@@ -165,11 +168,12 @@ The service name is left out, and the domain is still blocked, when:
   `alice.host01.example.net` open, but `site.alice.host01.example.net` and
   `bob.host01.example.net` are blocked. The suffixes are the hoster's own,
   so none are built in.
-- it is a name of another domain of the same account, or a domain of
-  another account: that domain keeps its own configuration, and has to be
-  blocked separately. The name is then **left open**, which the result
-  reports in `warnings`.
-- it is not a valid domain name (also a warning).
+- it is a name or alias of another domain, of any account: that domain
+  keeps its own configuration, and has to be blocked separately (two server
+  blocks with one name: nginx gives it to the first it reads). The name is
+  then **left open**, which the result reports in `warnings`.
+- it is not a valid domain name, or the names of all accounts cannot be
+  read (also a warning).
 
 Assumption, to be confirmed when the cPanel reader is written: the service
 name is `data.userdata.servername` in the output of
@@ -184,10 +188,12 @@ from outside. On the test server, port 9443 answered from outside. U-17
 (Apache listens only on an internal address, or its ports are closed from
 outside) is not implemented yet: the customer has not chosen a method.
 
-The same holds for the request limit, and for the firewall: a domain with a
-dedicated address is configured only on that address, so a request for it
-to another address of the server goes through a default server to Apache,
-unlimited. Blocking does not have this gap (see above).
+The same holds for the request limit and the firewall through nginx: a
+domain is configured only on its own addresses (the shared ones, or its
+dedicated ones), so a request for it sent to any other address of the
+server goes through that address's default server to Apache, unlimited.
+This applies to shared and dedicated domains alike. Blocking does not have
+this gap (see above).
 
 ## Request limit (decision 29)
 
@@ -214,7 +220,11 @@ file is included in every location that passes requests to Apache or
 PHP-FPM (`location /` and `@backend` in proxy and hybrid mode, the PHP
 location in nginx mode), through the `limit` helper of the templates. A
 custom template (T-3) whose location passes requests without it is
-refused for a limited domain ([templates.md](templates.md)).
+refused for a limited domain ([templates.md](templates.md)). An
+application template (T-2) is common to all domains and cannot include a
+domain's file, so one that passes requests itself (`fastcgi_pass`,
+`proxy_pass` and so on) is refused for a limited domain; templates that
+only send requests to the PHP location with `try_files` work.
 
 - Files nginx serves itself (hybrid static files, nginx-mode files) do not
   count.

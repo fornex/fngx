@@ -260,6 +260,10 @@ type op struct {
 	complete bool
 	userErrs []UserError
 	warnings []string
+	// names maps every domain name and alias of every account to its
+	// domain; built on first use by serviceNames.
+	names    map[model.Domain]model.Domain
+	namesErr error
 }
 
 type userData struct {
@@ -673,7 +677,7 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 	if eff.State.Blocked {
 		// A blocked domain needs neither PHP-FPM nor rules, so a broken
 		// extra input cannot keep it from being blocked (U-16).
-		in.ServiceNames = o.serviceNames(u, ud, sd)
+		in.ServiceNames = o.serviceNames(u, sd)
 		o.inputs[d] = in
 		return
 	}

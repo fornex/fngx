@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"path/filepath"
 	"slices"
 
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/render"
 )
 
 // Domain states (U-14, U-15, U-16, customer decisions 27-29): the billing
@@ -117,8 +119,8 @@ func (p *Pipeline) SetState(ctx context.Context, d model.Domain, f model.Field, 
 				err = fmt.Errorf("%w: %w", ErrNotApplied, err)
 			}
 			res.Warnings = append(res.Warnings, rep.Warnings...)
-			if err != nil && !res.Changed {
-				msg := "the state was already " + onOff(on) + "; the rebuild of the domain failed: " + err.Error()
+			if err != nil && !res.Changed && p.liveHas(d, f, on, rep) {
+				msg := "the state was already " + onOff(on) + " and live; the rebuild of the domain failed: " + err.Error()
 				res.Warnings = append(res.Warnings, msg)
 				log.Warn("warning", "warning", msg)
 				err = nil
@@ -142,6 +144,30 @@ func (p *Pipeline) SetState(ctx context.Context, d model.Domain, f model.Field, 
 	return res, err
 }
 
+// liveHas reports whether a failed rebuild of domain d left the domain's
+// previous configuration live (outcome failed or not applied, nginx state
+// known) and that configuration already has state f as asked. Only then is
+// the failed rebuild of an unchanged state harmless.
+func (p *Pipeline) liveHas(d model.Domain, f model.Field, on bool, rep *Report) bool {
+	if rep.RollbackFailed {
+		return false
+	}
+	for _, r := range rep.Domains {
+		if r.Domain == d && r.Outcome != OutcomeFailed && r.Outcome != OutcomeNotApplied {
+			return false
+		}
+	}
+	live, err := render.LiveState(filepath.Dir(p.cfg.Engine.LiveConf()), d)
+	if err != nil {
+		return false
+	}
+	if f == model.FieldBlocked {
+		return live.Blocked == on
+	}
+	// A blocked vhost has no limit file, so the limit cannot be seen live.
+	return !live.Blocked && live.RequestLimited == on
+}
+
 // undoState rereads the domain layer and sets state f back to its value
 // in before, leaving anything else that changed meanwhile as it is.
 func (p *Pipeline) undoState(d model.Domain, f model.Field, before model.Settings) (model.Settings, error) {
@@ -163,7 +189,7 @@ func (p *Pipeline) undoState(d model.Domain, f model.Field, before model.Setting
 // keeps its own configuration: a name of another domain of the account,
 // or a domain of any account. A name left open is a warning, which
 // SetState reports.
-func (o *op) serviceNames(u model.User, ud *userData, sd *Domain) []model.Domain {
+func (o *op) serviceNames(u model.User, sd *Domain) []model.Domain {
 	if sd.ServiceName == "" {
 		return nil
 	}
@@ -175,21 +201,48 @@ func (o *op) serviceNames(u model.User, ud *userData, sd *Domain) []model.Domain
 	if n == sd.Name || slices.Contains(sd.Aliases, n) || o.srv.DomainState.Values().IsAccountTechName(n, u) {
 		return nil
 	}
-	for _, other := range ud.acct.Domains {
-		if other.Name != sd.Name && (other.Name == n || slices.Contains(other.Aliases, n)) {
-			o.warn(fmt.Sprintf("domain %q: service name %q left open: it is a name of domain %q, which has to be blocked on its own", sd.Name, n, other.Name))
-			return nil
-		}
-	}
-	switch owner, err := o.p.cfg.Source.Owner(o.ctx, n); {
-	case err == nil:
-		o.warn(fmt.Sprintf("domain %q: service name %q left open: it is a domain of account %q", sd.Name, n, owner))
+	names, err := o.nameIndex()
+	if err != nil {
+		o.warn(fmt.Sprintf("domain %q: service name %q left open: cannot check the names of the other domains: %v", sd.Name, n, err))
 		return nil
-	case !errors.Is(err, ErrNotFound):
-		o.warn(fmt.Sprintf("domain %q: service name %q left open: %v", sd.Name, n, err))
+	}
+	if other, ok := names[n]; ok && other != sd.Name {
+		o.warn(fmt.Sprintf("domain %q: service name %q left open: it is a name of domain %q, which has to be blocked on its own", sd.Name, n, other))
 		return nil
 	}
 	return []model.Domain{n}
+}
+
+// nameIndex maps every domain name and alias of every account to its
+// domain, so that a service name never takes a name that another domain
+// serves (nginx would give the name to the first of the two server blocks
+// it reads). Any account that cannot be read makes the index unusable.
+func (o *op) nameIndex() (map[model.Domain]model.Domain, error) {
+	if o.names != nil || o.namesErr != nil {
+		return o.names, o.namesErr
+	}
+	users, err := o.p.cfg.Source.Users(o.ctx)
+	if err != nil {
+		o.namesErr = err
+		return nil, err
+	}
+	names := map[model.Domain]model.Domain{}
+	for _, u := range users {
+		ud := o.user(u)
+		if ud.acctErr != nil {
+			o.namesErr = fmt.Errorf("account %q: %w", u, ud.acctErr)
+			return nil, o.namesErr
+		}
+		for _, dom := range ud.acct.Domains {
+			for _, n := range append([]model.Domain{dom.Name}, dom.Aliases...) {
+				if c, err := model.ParseDomain(string(n)); err == nil {
+					names[c] = dom.Name
+				}
+			}
+		}
+	}
+	o.names = names
+	return names, nil
 }
 
 func onOff(b bool) string {
