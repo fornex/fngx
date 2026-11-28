@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/fornex/fngx/internal/adminrules"
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/cpanel"
 	"github.com/fornex/fngx/internal/model"
@@ -186,10 +187,10 @@ func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline
 var openCPanel = func() (*cpanel.Source, error) { return cpanel.New(cpanel.Config{}) }
 
 // openSource opens the cPanel data (A-1), or the fixture file when one is
-// given. The cPanel reader provides no Extras yet: PHP-FPM sockets, rules
-// and application templates come from their own parts of the plugin,
-// which do not exist yet.
-func openSource(fixtureFile string) (pipeline.Source, pipeline.Extras, func(), error) {
+// given. With the cPanel data the extras are the admin rules (T-6); PHP-FPM
+// sockets, client rules and application templates come from their own
+// parts of the plugin, which do not exist yet.
+func openSource(p *paths, fixtureFile string) (pipeline.Source, pipeline.Extras, func(), error) {
 	if fixtureFile != "" {
 		src, err := fixture.Load(fixtureFile)
 		if err != nil {
@@ -201,13 +202,20 @@ func openSource(fixtureFile string) (pipeline.Source, pipeline.Extras, func(), e
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return src, nil, func() { _ = src.Close() }, nil
+	return src, adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}, func() { _ = src.Close() }, nil
+}
+
+// adminRulesRoot is the directory of the admin rules (T-6), inside the
+// settings directory, so the installer's backup and removal cover it:
+// /etc/fngx/settings/admin-rules by default.
+func adminRulesRoot(p *paths) string {
+	return filepath.Join(p.settings, "admin-rules")
 }
 
 // newPipeline builds the pipeline of rebuild and domain. closeLog closes
 // the journal and the source.
 func newPipeline(p *paths, source, templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
-	src, extras, closeSrc, err := openSource(source)
+	src, extras, closeSrc, err := openSource(p, source)
 	if err != nil {
 		return nil, nil, fmt.Errorf("source: %w", err)
 	}

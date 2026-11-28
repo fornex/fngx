@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cpnginx
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/fornex/fngx/internal/adminrules"
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
+)
+
+// Server files in the format observed on the test server
+// (docs/discovery/cpnginx-settings.md), names replaced.
+const (
+	settingsJSON = `{"WEB_SERVER":["hybrid"],"PHP_FPM":["php73"],"MAX_BODY_SIZE":["2000m"],
+"USERDIR_STATUS":["0"],"DIRECTORY_LIST":["1"],"HOT_LINK_PROTECTION":["1"],"MOD_FLV":["0"],"MOD_MP4":["1"],
+"PROXY_CACHE":["1"],"PROXY_CACHE_REVALIDATE":["off"],"PROXY_CACHE_MIN_USES":["5"],"PROXY_CACHE_LOCK":["off"],
+"PROXY_CACHE_VALID":["1m"],"PROXY_CACHE_USE_STALE":["1"],"FASTCGI_CACHE":["0"],"FASTCGI_CACHE_REVALIDATE":["0"],
+"FASTCGI_CACHE_VALID":["30m"],"FASTCGI_CACHE_MIN_USES":["3"],"FASTCGI_CACHE_LOCK":["1"],"FASTCGI_CACHE_USE_STALE":["1"],
+"APACHE_HTTP_PORT":["9080"],"SSL_PROTOCOLS":["TLSv1 TLSv1.1 TLSv1.2 TLSv1.3"],"HTTP2":["1"],"HTTP3":[null],
+"HTTPS_REDIRECTION":["0"],"WWW_REDIRECTION":["none"],"GOOGLE_PAGE_SPEED":[0],"APPS":["none"],"MOD_SECURITY":["0"]}`
+	firewallJSON = `{"LIMIT_CONN":["0"],"LIMIT_CONN_PERCLIENTIP":["10"],"LIMIT_CONN_PERVIRTUALSERVER":["100"],
+"REQ_MODULE":["0"],"LIMIT_REQ_PERCLIENTIP":["5"],"LIMIT_REQ_PERVIRTUALSERVER":["10"],"SLOWLORIS_DOS":["0"],
+"CLIENT_HEADER_TIMEOUT":["5s"],"CLIENT_BODY_TIMEOUT":["180s"],"RANGE_PROTECTION":["1"],"HTTP_METHOD_ENABLE":["1"],
+"USER_AGENT_ATTACK_PROTECTION":["1"],"SCANNER_ATTACK_PROTECTION":["1"],"XSS_PROTECTION":["1"],
+"XFRAME_ATTACK_PROTECTION":["1"],"PROTECT_SQL_INJECTION":["0"],"PROTECT_FILE_INJECT":["0"],
+"PROTECT_COMMON_EXPLOITS":["0"],"REFERRER_SPAM_PROTECHTION":["0"],"KEEPALIVE_REQUEST":["100"],
+"KEEPALIVE_TIMEOUT":["60s"],"SYMLINK_ATTACK":["off"]}`
+	templatesJSON = `{"nginx":["nginx","x","vhost","4.0","0"],"hybrid":["hybrid","x","vhost","5.0","1"],
+"wordpress":["wordpress","x","apps","4.0","0"],"Drupal7":["Drupal7","x","apps","4.0","0"],
+"req_limit":["req_limit","x","custom","3.1","0"],"suspend":["suspend","x","custom","3.1","0"],"mine":["mine","x","custom","1","0"]}`
+	fpmJSON = `{"ea-php56":["5","6","40","/a","/b","/c","d.service",0],"ea-php83":["8","3","37","/a","/b","/c","d.service",1]}`
+)
+
+func client(mode, extra string) string {
+	return `{"WEB_SERVER":["` + mode + `"],"PHP_FPM":["ea-php56"],"DIRECTORY_LIST":["1"],"HOT_LINK_PROTECTION":["1"],
+"MOD_FLV":["0"],"MOD_MP4":["1"],"GOOGLE_PAGE_SPEED":[0],"MOD_SECURITY":["0"],"PROXY_CACHE":["1"],"FASTCGI_CACHE":["0"],
+"HTTPS_REDIRECTION":["0"],"WWW_REDIRECTION":["none"],"RANGE_PROTECTION":["1"],"HTTP_METHOD_ENABLE":["1"],
+"USER_AGENT_ATTACK_PROTECTION":["1"],"SCANNER_ATTACK_PROTECTION":["1"],"XSS_PROTECTION":["1"],
+"XFRAME_ATTACK_PROTECTION":["1"],"REFERRER_SPAM_PROTECHTION":["0"],"PROTECT_SQL_INJECTION":["0"],
+"PROTECT_FILE_INJECT":["0"],"PROTECT_COMMON_EXPLOITS":["0"],"SYMLINK_ATTACK":["off"]` + extra + `}`
+}
+
+func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s), Mode: 0o644} }
+
+func serverFS() fstest.MapFS {
+	return fstest.MapFS{
+		"etc/cpnginx/data/settings.json":               file(settingsJSON),
+		"etc/cpnginx/data/firewall.json":               file(firewallJSON),
+		"etc/cpnginx/data/templates.json":              file(templatesJSON),
+		"etc/cpnginx/data/fpm.json":                    file(fpmJSON),
+		"etc/cpnginx/data/deny.json":                   file(`["192.0.2.0/24","203.0.113.7"]`),
+		"etc/cpnginx/domains/example.com.json":         file(`{"MAX_BODY_SIZE":["2000m"],"PROXY_BUFFERING":["on"],"HTTP2":["1"],"HTTP3":[null]}`),
+		"home/user1/.cpnginx/example.com.json":         file(client("proxy", "")),
+		"home/user1/.cpnginx/shop.example.com.json":    file(client("wordpress", `,"FASTCGI_CACHE":["1"]`)),
+		"home/user1/.cpnginx/limited.example.com.json": file(client("req_limit", "")),
+		"home/user2/.cpnginx/blocked.example.org.json": file(client("suspend", "")),
+		"home/user2/.cpnginx/odd.example.org.json":     file(client("mine", `,"USER_AGENT_ATTACK_PROTECTION":["0"]`)),
+		// user2 writes a file for user1's domain: ignored (N-6).
+		"home2/user2/.cpnginx/example.com.json":                 file(client("nginx", "")),
+		"usr/local/nginx/conf/vhost.d/example.com.rewrite":      file("rewrite ^/old$ /new permanent;\n"),
+		"usr/local/nginx/conf/vhost.ssl.d/example.com.include":  file("add_header X-Test 1;\n"),
+		"usr/local/nginx/conf/vhost.d/gone.example.net.include": file("return 410;\n"),
+	}
+}
+
+func accounts() Accounts {
+	return Accounts{
+		"user1": {"example.com", "shop.example.com", "limited.example.com", "plain.example.com"},
+		"user2": {"blocked.example.org", "odd.example.org"},
+	}
+}
+
+func notes(p *Plan, dom, key string) []Note {
+	var out []Note
+	for _, n := range p.Notes {
+		if n.Domain == dom && (key == "" || n.Key == key) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func mustPlan(t *testing.T, fsys fs.FS) *Plan {
+	t.Helper()
+	d, err := Read(fsys, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Map(d, accounts(), model.Server{}, nil)
+}
+
+// I-8: the server defaults of Cpnginx become the plugin's server layer.
+func TestMapServer(t *testing.T) {
+	p := mustPlan(t, serverFS())
+	s := p.Server
+	if s.Cache.Proxy == nil || !*s.Cache.Proxy || s.Cache.FastCGI == nil || *s.Cache.FastCGI {
+		t.Errorf("cache switches: %+v", s.Cache)
+	}
+	c := s.Defaults.CacheSettings
+	if *c.Valid != "1m" || *c.MinUses != 5 || *c.Lock || *c.Revalidate || !*c.UseStale {
+		t.Errorf("cache settings: %+v", c)
+	}
+	f := s.Firewall
+	if *f.ReqIPRate != "5r/s" || *f.ReqHostRate != "10r/s" || *f.ClientHeaderTimeout != 5 || *f.ClientBodyTimeout != 180 ||
+		*f.KeepaliveTimeout != 60 || *f.KeepaliveRequests != 100 {
+		t.Errorf("server firewall: %+v", f)
+	}
+	if f.Deny == nil || !slices.Equal(*f.Deny, []model.IPBlock{"192.0.2.0/24", "203.0.113.7"}) {
+		t.Errorf("deny: %v", f.Deny)
+	}
+	fw := s.Defaults.FirewallSettings
+	if *fw.ReqIP || *fw.ConnIP != 0 || !*fw.BadUA || !*fw.Scanners || *fw.SQLi || *fw.FrameOptions != model.FrameSameOrigin {
+		t.Errorf("firewall defaults: %+v", fw)
+	}
+	// M-4: the default mode of new domains is the customer's decision, not
+	// Cpnginx's.
+	if s.Defaults.Mode != nil {
+		t.Errorf("default mode set: %v", *s.Defaults.Mode)
+	}
+	if n := notes(p, "", "MAX_BODY_SIZE"); len(n) != 1 || n[0].Level != LevelWarning {
+		t.Errorf("2000m body size: %+v", n)
+	}
+	for _, key := range []string{"XSS_PROTECTION", "RANGE_PROTECTION", "HTTP_METHOD_ENABLE", "DIRECTORY_LIST", "HOT_LINK_PROTECTION", "SSL_PROTOCOLS"} {
+		if len(notes(p, "", key)) == 0 {
+			t.Errorf("no report line for %s", key)
+		}
+	}
+	if len(notes(p, "", "FASTCGI_CACHE_VALID")) != 1 {
+		t.Errorf("different FastCGI cache values not reported: %+v", p.Notes)
+	}
+}
+
+// I-8, T-4: the template name of each domain becomes a mode, an app
+// template or a domain state.
+func TestMapDomains(t *testing.T) {
+	p := mustPlan(t, serverFS())
+	mode := func(d model.Domain) model.Mode {
+		st, ok := p.Domains[d]
+		if !ok || st.Mode == nil {
+			t.Fatalf("%s not mapped: %+v", d, p.Notes)
+		}
+		return *st.Mode
+	}
+	if mode("example.com") != model.ModeProxy {
+		t.Error("example.com")
+	}
+	if st := p.Domains["example.com"]; st.Cache == nil || !*st.Cache || st.PHPVersion != nil {
+		t.Errorf("example.com: cache %v, php %v", st.Cache, st.PHPVersion)
+	}
+	// No file of its own: the server default.
+	if mode("plain.example.com") != model.ModeHybrid || len(notes(p, "plain.example.com", "WEB_SERVER")) != 1 {
+		t.Error("plain.example.com")
+	}
+	shop := p.Domains["shop.example.com"]
+	if mode("shop.example.com") != model.ModeNginx || shop.AppTemplate == nil || *shop.AppTemplate != "wordpress" {
+		t.Errorf("shop: %+v", shop)
+	}
+	// PHP in nginx mode; ea-php56 is the first of the list: flagged.
+	if shop.PHPVersion == nil || *shop.PHPVersion != "ea-php56" || len(notes(p, "shop.example.com", "PHP_FPM")) != 1 {
+		t.Errorf("shop PHP: %v %+v", shop.PHPVersion, notes(p, "shop.example.com", "PHP_FPM"))
+	}
+	// Cache of nginx mode is the FastCGI one; the server does not allow it.
+	if shop.Cache == nil || !*shop.Cache || len(notes(p, "shop.example.com", "FASTCGI_CACHE")) != 1 {
+		t.Errorf("shop cache: %v", shop.Cache)
+	}
+	if st := p.Domains["limited.example.com"]; mode("limited.example.com") != model.ModeHybrid || st.RequestLimited == nil || !*st.RequestLimited {
+		t.Errorf("limited: %+v", st)
+	}
+	if st := p.Domains["blocked.example.org"]; st.Blocked == nil || !*st.Blocked {
+		t.Errorf("blocked: %+v", st)
+	}
+	odd := p.Domains["odd.example.org"]
+	// A custom template in the user's file: a warning for that domain only.
+	if mode("odd.example.org") != model.ModeHybrid || notes(p, "odd.example.org", "WEB_SERVER")[0].Level != LevelWarning {
+		t.Errorf("custom template: %+v", notes(p, "odd.example.org", ""))
+	}
+	// Only the switch that differs from the server default is written.
+	if odd.BadUA == nil || *odd.BadUA || odd.Scanners != nil || odd.FrameOptions != nil {
+		t.Errorf("odd firewall: %+v", odd.FirewallSettings)
+	}
+	// N-6: the file in another user's home is ignored.
+	if len(notes(p, "example.com", "")) == 0 || mode("example.com") == model.ModeNginx {
+		t.Error("foreign client file used")
+	}
+	found := false
+	for _, n := range notes(p, "example.com", "") {
+		found = found || strings.Contains(n.Msg, "home of another account")
+	}
+	if !found {
+		t.Errorf("foreign file not reported: %+v", notes(p, "example.com", ""))
+	}
+	// T-6: rules move with the domain; rules of an unknown domain are
+	// skipped.
+	r := p.Rules["example.com"]
+	if r.HTTPRewrite != "rewrite ^/old$ /new permanent;\n" || r.HTTPSInclude != "add_header X-Test 1;\n" || r.HTTPInclude != "" {
+		t.Errorf("rules: %+v", r)
+	}
+	if _, ok := p.Rules["gone.example.net"]; ok || len(notes(p, "gone.example.net", "")) != 1 {
+		t.Error("rules of an unknown domain")
+	}
+}
+
+// N-6: bad values in the user-owned files are reported and not moved.
+func TestMapBadValues(t *testing.T) {
+	fsys := serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = file(client("proxy", `,"PROXY_CACHE":["maybe"],"XFRAME_ATTACK_PROTECTION":["{{evil}}"]`))
+	fsys["home/user1/.cpnginx/shop.example.com.json"] = file(`{"WEB_SERVER":"nginx"}`)
+	fsys["home/user1/.cpnginx/limited.example.com.json"] = file(client("nginx", `,"PHP_FPM":["../../etc"]`))
+	fsys["etc/cpnginx/data/deny.json"] = file(`[{"ip":"1.2.3.4"},"not an ip"]`)
+	p := mustPlan(t, fsys)
+	if st := p.Domains["example.com"]; st.Cache != nil || st.FrameOptions != nil {
+		t.Errorf("bad values moved: %+v", st)
+	}
+	if len(notes(p, "example.com", "PROXY_CACHE")) != 1 || len(notes(p, "example.com", "XFRAME_ATTACK_PROTECTION")) != 1 {
+		t.Errorf("bad values not reported: %+v", notes(p, "example.com", ""))
+	}
+	// Malformed file: reported, the domain falls back to the server default.
+	if *p.Domains["shop.example.com"].Mode != model.ModeHybrid {
+		t.Error("malformed file used")
+	}
+	if p.Domains["limited.example.com"].PHPVersion != nil || len(notes(p, "limited.example.com", "PHP_FPM")) != 1 {
+		t.Error("bad PHP version moved")
+	}
+	if p.Server.Firewall.Deny != nil || len(notes(p, "", "deny.json")) != 2 {
+		t.Errorf("deny: %v %+v", p.Server.Firewall.Deny, notes(p, "", "deny.json"))
+	}
+	// Bad values in client files are the user's: warnings for that domain,
+	// never errors that stop the migration (N-6). deny.json is root's.
+	for _, n := range p.Notes {
+		if n.Level == LevelError && n.Domain != "" {
+			t.Errorf("client value counted as an error: %+v", n)
+		}
+	}
+	if p.Count(LevelError) != 2 {
+		t.Errorf("errors = %d, want the 2 of deny.json", p.Count(LevelError))
+	}
+}
+
+// A client file through a symbolic link is not read.
+func TestReadRefusesSymlinks(t *testing.T) {
+	fsys := serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = &fstest.MapFile{Data: []byte("etc/shadow"), Mode: fs.ModeSymlink}
+	d, err := Read(fsys, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.Client["example.com"]; ok {
+		t.Error("symlinked file read")
+	}
+	if len(d.DomainProblems["example.com"]) == 0 {
+		t.Error("symlink not reported")
+	}
+}
+
+func TestParseValues(t *testing.T) {
+	v, err := parseValues([]byte(`{"A":["x"],"B":[0],"C":[null],"D":[1.5]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v["A"].S != "x" || v["B"].S != "0" || !v["C"].Null || v["D"].S != "1.5" {
+		t.Errorf("%+v", v)
+	}
+	for _, bad := range []string{`{"A":"x"}`, `{"A":["x","y"]}`, `{"A":[{}]}`, `[]`} {
+		if _, err := parseValues([]byte(bad)); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
+// writeTree writes a MapFS to a directory.
+func writeTree(t *testing.T, root string, m fstest.MapFS) {
+	t.Helper()
+	for name, f := range m {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, f.Data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// I-10: the backup holds the Cpnginx files and the plugin's settings;
+// Apply writes the plan.
+func TestBackupAndApply(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "server")
+	writeTree(t, root, serverFS())
+	writeTree(t, root, fstest.MapFS{"etc/cpnginx/templates/custom/proxy.conf": file("# admin template\n")})
+	host, err := OpenHost(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close() }()
+	d, err := Read(host, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(dir, "settings")
+	st, err := store.Open(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A domain blocked by the billing after the plugin was installed.
+	if err := st.SaveDomain("example.com", model.Settings{DomainState: model.DomainState{Blocked: ptr(true)}}); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := st.LoadAllDomains()
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := Backup(d, []string{settings}, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(archive); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("archive: %v %v", fi, err)
+	}
+	names := tarNames(t, archive)
+	for _, want := range []string{"etc/cpnginx/data/settings.json", "home/user1/.cpnginx/example.com.json",
+		"usr/local/nginx/conf/vhost.d/example.com.rewrite", "etc/cpnginx/templates/custom/proxy.conf",
+		strings.TrimPrefix(filepath.ToSlash(filepath.Join(settings, "domains", "example.com")), "/")} {
+		if !slices.Contains(names, want) {
+			t.Errorf("archive lacks %s: %v", want, names)
+		}
+	}
+	// A file of a domain user2 does not own is not even read.
+	if slices.Contains(names, "home2/user2/.cpnginx/example.com.json") {
+		t.Error("foreign client file copied")
+	}
+	if _, err := Backup(d, nil, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC)); err == nil {
+		t.Error("existing archive overwritten")
+	}
+
+	plan := Map(d, accounts(), model.Server{}, existing)
+	rules := adminrules.Open(filepath.Join(settings, "admin-rules"))
+	if err := Apply(plan, st, rules); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.LoadDomain("example.com")
+	if err != nil || *got.Mode != model.ModeProxy || got.Blocked == nil || !*got.Blocked {
+		t.Errorf("example.com: %+v %v (the billing's block must stay)", got, err)
+	}
+	srv, err := st.LoadServer()
+	if err != nil || srv.Cache.Proxy == nil || !*srv.Cache.Proxy {
+		t.Errorf("server: %+v %v", srv, err)
+	}
+	if r, err := rules.Load("example.com"); err != nil || r.HTTPRewrite == "" {
+		t.Errorf("rules: %+v %v", r, err)
+	}
+	// A second run gives the same server settings (the deny list is not
+	// doubled) and validates.
+	srv2 := Map(d, accounts(), srv, nil).Server
+	if err := srv2.Validate(); err != nil || len(*srv2.Firewall.Deny) != 2 {
+		t.Errorf("second run: %v %v", err, srv2.Firewall.Deny)
+	}
+}
+
+// N-6 on a real file system: symbolic links (to a file or as the
+// .cpnginx directory) and FIFOs in a home are not read, and do not hang.
+func TestHostRefusesLinksAndFIFOs(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, serverFS())
+	secret := filepath.Join(root, "secret.json")
+	if err := os.WriteFile(secret, []byte(`{"WEB_SERVER":["nginx"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Remove(filepath.Join(root, "home/user1/.cpnginx/example.com.json")))
+	// A relative link stays inside the root: os.Root alone would follow it.
+	must(os.Symlink("../../../secret.json", filepath.Join(root, "home/user1/.cpnginx/example.com.json")))
+	must(os.Remove(filepath.Join(root, "home/user1/.cpnginx/shop.example.com.json")))
+	must(syscall.Mkfifo(filepath.Join(root, "home/user1/.cpnginx/shop.example.com.json"), 0o600))
+	must(os.RemoveAll(filepath.Join(root, "home/user2/.cpnginx")))
+	must(os.MkdirAll(filepath.Join(root, "elsewhere"), 0o700))
+	must(os.WriteFile(filepath.Join(root, "elsewhere/odd.example.org.json"), []byte(`{"WEB_SERVER":["nginx"]}`), 0o600))
+	must(os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(root, "home/user2/.cpnginx")))
+
+	host, err := OpenHost(root)
+	must(err)
+	defer func() { _ = host.Close() }()
+	d, err := Read(host, accounts().Owners())
+	must(err)
+	if _, ok := d.Files["secret.json"]; ok {
+		t.Error("link target kept for the backup")
+	}
+	for p := range d.Files {
+		if strings.Contains(p, "home/user1/.cpnginx/example.com") {
+			t.Errorf("linked file kept: %s", p)
+		}
+	}
+	for _, dom := range []string{"example.com", "shop.example.com", "odd.example.org"} {
+		if _, ok := d.Client[dom]; ok {
+			t.Errorf("%s: client file read", dom)
+		}
+		// Through a linked directory the file is not even listed.
+		if dom != "odd.example.org" && len(d.DomainProblems[dom]) == 0 {
+			t.Errorf("%s: not reported", dom)
+		}
+	}
+}
+
+// The report cannot be given extra lines through file contents.
+func TestReportIsClean(t *testing.T) {
+	d := &Data{Settings: Values{"WEB_SERVER": {S: "hybrid"}}, DomainProblems: map[string][]string{
+		"example.com": {"x\nerror    victim.example: forged\x1b[2J"},
+	}}
+	p := Map(d, Accounts{"user1": {"example.com"}}, model.Server{}, nil)
+	for _, n := range p.Notes {
+		if strings.ContainsAny(n.Msg+n.Domain+n.Key, "\n\x1b") {
+			t.Errorf("control characters in %q", n.Msg)
+		}
+	}
+}
+
+// Values the admin changed for one domain in Cpnginx are reported (I-10).
+func TestAdminFileDifferences(t *testing.T) {
+	fsys := serverFS()
+	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"MAX_BODY_SIZE":["4g"],"PROXY_READ_TIMEOUT":["600s"],"HTTP2":["0"],"MOD_MP4":["1"]}`)
+	p := mustPlan(t, fsys)
+	for _, key := range []string{"MAX_BODY_SIZE", "PROXY_READ_TIMEOUT", "HTTP2"} {
+		if len(notes(p, "example.com", key)) != 1 {
+			t.Errorf("%s not reported for the domain: %+v", key, notes(p, "example.com", ""))
+		}
+	}
+	// Equal to the server value: not reported again for the domain.
+	if len(notes(p, "example.com", "MOD_MP4")) != 0 {
+		t.Error("value equal to the server's reported")
+	}
+}
+
+// A domain in nginx mode without its own PHP version gets Cpnginx's
+// server default, normalised.
+func TestServerPHPFallback(t *testing.T) {
+	fsys := serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = file(`{"WEB_SERVER":["nginx"]}`)
+	p := mustPlan(t, fsys)
+	if v := p.Domains["example.com"].PHPVersion; v == nil || *v != "ea-php73" {
+		t.Errorf("php = %v", v)
+	}
+}
+
+func tarNames(t *testing.T, name string) []string {
+	t.Helper()
+	f, err := os.Open(name) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	var out []string
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, h.Name)
+	}
+}

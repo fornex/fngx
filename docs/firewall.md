@@ -188,5 +188,5 @@ Directives:
   `X-Frame-Options` (the backend's own header is kept), and the header
   timeout.
 
-The values in Cpnginx's `/etc/cpnginx/data/firewall.json` are not mapped to
-these settings yet. They will be when the migration is written (U-12).
+The values in Cpnginx's `/etc/cpnginx/data/firewall.json` are mapped to
+these settings by `fngx migrate cpnginx` ([migrate.md](migrate.md)).
