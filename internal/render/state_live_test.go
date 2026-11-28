@@ -37,7 +37,7 @@ func TestDomainStateLive(t *testing.T) {
 
 	var mu sync.Mutex
 	hits := map[string]int{}
-	serve(t, "tcp", te.apache.String(), nil, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	serve(t, te.apache.String(), nil, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		mu.Lock()
 		hits[req.Host]++
 		mu.Unlock()

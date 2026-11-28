@@ -42,7 +42,7 @@ func TestFirewallLive(t *testing.T) {
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 	started := make(chan struct{}, 4)
-	serve(t, "tcp", te.apache.String(), nil, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	serve(t, te.apache.String(), nil, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case "/slow":
 			started <- struct{}{}

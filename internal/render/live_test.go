@@ -58,13 +58,13 @@ func TestIntegrationLive(t *testing.T) {
 			req.Host, req.Header.Get("X-Real-IP"), req.Header.Get("X-Forwarded-For"),
 			req.Header.Get("X-Forwarded-Proto"), sni, req.RequestURI)
 	})
-	serve(t, "tcp", te.apache.String(), nil, apacheHandler)
+	serve(t, te.apache.String(), nil, apacheHandler)
 	selfSigned(t, filepath.Join(te.work, "apache.crt"), filepath.Join(te.work, "apache.key"), []string{"localhost"})
 	cert, err := tls.LoadX509KeyPair(filepath.Join(te.work, "apache.crt"), filepath.Join(te.work, "apache.key"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	serve(t, "tcp", te.apacheTLS.String(), &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, apacheHandler)
+	serve(t, te.apacheTLS.String(), &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, apacheHandler)
 
 	s := te.baseServer()
 	s.Apache.HTTPS = te.apacheTLS
@@ -260,9 +260,9 @@ func TestIntegrationLive(t *testing.T) {
 	}
 }
 
-func serve(t *testing.T, network, addr string, cfg *tls.Config, h http.Handler) {
+func serve(t *testing.T, addr string, cfg *tls.Config, h http.Handler) {
 	t.Helper()
-	ln, err := net.Listen(network, addr)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
