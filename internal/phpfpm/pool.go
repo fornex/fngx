@@ -176,3 +176,26 @@ RestartSec=5
 WantedBy=multi-user.target
 `, product.Name, product.FullName, c.Root, strings.TrimPrefix(c.RunDir, "/run/"))
 }
+
+// logrotateText rotates the master logs weekly. php-fpm reopens its log on
+// USR1, as the EasyApache 4 packages' own logrotate files do
+// (/etc/logrotate.d/ea-php83-php-fpm on the test server: "kill -SIGUSR1"
+// to the master's pid). "systemctl kill PATTERN" sends it to the main
+// process of every running master of the template (systemctl(1) on the
+// test server). Weekly and four rotations are proposals of the developer.
+func logrotateText(c Config) string {
+	return fmt.Sprintf(`# Managed by %[1]s. Removed by "%[1]s uninstall"; do not edit.
+%[2]s/php-fpm-*.log {
+    weekly
+    rotate 4
+    missingok
+    notifempty
+    compress
+    delaycompress
+    sharedscripts
+    postrotate
+        /usr/bin/systemctl kill -s USR1 --kill-whom=main '%[1]s-php-fpm@*.service' >/dev/null 2>&1 || true
+    endscript
+}
+`, product.Name, c.LogDir)
+}

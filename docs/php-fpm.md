@@ -2,13 +2,13 @@
 
 In nginx (standalone) mode PHP runs in PHP-FPM (M-9). This page describes
 the pools fngx runs for such domains: requirements PHP-1 to PHP-8 and
-decisions 31 to 33 of the requirements. Proxy and hybrid domains are not
+decisions 35 to 37 of the requirements. Proxy and hybrid domains are not
 affected: Apache runs their PHP as before.
 
 ## Own pools, not cPanel's
 
 fngx runs PHP-FPM masters and pools of its own. cPanel's pools, MultiPHP
-Manager and the PHP handlers Apache uses are left as they are (decision 31).
+Manager and the PHP handlers Apache uses are left as they are (decision 35).
 The reason is how cPanel manages its pools (cPanel documentation, see
 [discovery/cpanel.md](discovery/cpanel.md), section 9):
 
@@ -24,7 +24,7 @@ The reason is how cPanel manages its pools (cPanel documentation, see
 
 Each PHP version that is set up gets a master of its own, run by the
 systemd template unit `fngx-php-fpm@<version>.service`, with one pool per
-domain (decision 32):
+domain (decision 36):
 
 | Path | What |
 | --- | --- |
@@ -34,13 +34,17 @@ domain (decision 32):
 | `/etc/fngx/php-fpm/pool.conf.tmpl` | The admin's pool template, if any (PHP-4). |
 | `/etc/systemd/system/fngx-php-fpm@.service` | Template unit. |
 | `/run/fngx-php-fpm/<version>/<domain>.sock` | Socket of the pool (`RuntimeDirectory`, removed when the master stops). A name too long for a Unix socket (107 bytes) is replaced with a hash. |
-| `/var/log/fngx/php-fpm-<version>.log` | Log of the master. |
+| `/var/log/fngx/php-fpm-<version>.log` | Log of the master, with the workers' output. Rotated weekly by `/etc/logrotate.d/fngx-php-fpm`, which sends `USR1` to the masters to reopen it, as the EasyApache 4 packages' logrotate files do. |
 | `<home>/logs/<domain with _>.php.error.log` | PHP error log of the domain, the place cPanel's pools use. |
 
 The global values of `php-fpm.conf` are the defaults cPanel documents for
 its own masters (`system.yaml` on the configuration values page). The unit
 follows the units of the EasyApache 4 and alt-php packages on the test
 server: `Type=notify`, reload with `USR2`, `PrivateTmp=true`.
+
+PHP sessions go where the package's `php.ini` puts them, as for cPanel's
+other PHP handlers: `/var/cpanel/php/sessions/ea-php83` (mode 1733, like
+`/tmp`) and `/opt/alt/php83/var/lib/php/session` on the test server.
 
 The cost: one more php-fpm master per version in use. Its pools use
 `pm = ondemand`, so a domain without traffic has no PHP processes.
@@ -76,7 +80,9 @@ fngx php remove ea-php56      # refused while domains use it (-force)
 
 `add` writes the version's `php-fpm.conf`, the link and the unit, and then
 runs `rebuild all`, so that domains that waited for the version get their
-pools (`-no-rebuild` skips that). The master starts with the first pool of
+pools (`-no-rebuild` skips that); when several versions are given and one
+fails, the rebuild still runs for the others. A changed unit restarts the
+running masters. The master starts with the first pool of
 the version; a master without pools is stopped, since php-fpm refuses to
 start without one. `remove` stops the master and deletes the directory;
 with `-force` the domains still using the version answer 502 to PHP
@@ -122,7 +128,7 @@ Entries are written `"name=value"`:
 - A directive in the admin list is never taken from the client list.
   `php_admin_value` also keeps the site from changing it with `ini_set`.
 - Client entries on the user and domain layers whose directive is not on
-  `php.client_ini` are ignored, and a client cannot save them (decision 33).
+  `php.client_ini` are ignored, and a client cannot save them (decision 37).
   The server layer is the admin's and is not filtered.
 - Values are written unquoted, as in `php.ini`, so expressions such as
   `E_ALL & ~E_NOTICE` work; an empty value is written `""`. A value may
@@ -178,8 +184,9 @@ in `/etc/fngx/php-fpm/pool.conf.tmpl` and run `fngx rebuild all`. Its data:
 | `.MaxChildren`, `.MaxRequests`, `.IdleTimeout`, `.RequestTimeout` | PHP-5 values (seconds for the timeouts) |
 | `.AdminINI`, `.INI` | lists of `{Name, Value}`, values already in pool syntax |
 
-A reference to a field that does not exist fails the domain instead of
-writing an empty value. The output must have exactly one section header,
+A template that cannot be parsed, or a reference to a field that does not
+exist, fails the domains in nginx mode instead of writing an empty value;
+proxy and hybrid domains are rebuilt as usual. The output must have exactly one section header,
 `[{{.Name}}]`: a template cannot add pools. Every pool is checked with
 `php-fpm -t` before the master reloads.
 
@@ -192,8 +199,9 @@ writing an empty value. The output must have exactly one section header,
    and starts or reloads the version's master. If the test fails, the pools
    are added one at a time to find the ones at fault; those are put back as
    they were and their domains fail with the php-fpm message, while the
-   others go on (N-4). A stopped master is started even when no pool
-   changed.
+   others go on (N-4). When no change passes (for example because a pool
+   already on disk fails the test), the master is left running as it is.
+   A stopped master is started even when no pool changed.
 2. nginx is tested and reloaded.
 3. Only after nginx runs the new configuration are the pools it no longer
    uses removed, so a domain changing version or mode never loses its pool
@@ -201,7 +209,14 @@ writing an empty value. The output must have exactly one section header,
    blocked (U-16), removed from cPanel, or whose account is suspended
    (PHP-8). A master left without pools is stopped. If the nginx change
    failed, nothing is removed. `rebuild all` also removes pools of domains
-   it does not know; a failed domain keeps its pools.
+   it does not know; a failed domain keeps its pools, unless it needs none
+   (blocked, or its account is suspended).
+
+A changed pool is live from step 1. If the domain then fails in nginx, or
+the nginx reload fails and is rolled back, nginx keeps the domain's
+previous configuration while PHP already runs the new pool; the next
+successful rebuild brings both in line. "Keeps its live configuration"
+(N-4) applies to nginx only.
 
 Suspension and removal take effect with the next rebuild of the account:
 the cPanel hooks (A-2, separate work) run it; until they are in place,
@@ -221,17 +236,38 @@ The php-fpm binaries of ea-php83 and alt-php83 on the test server
 the messages `[pool %s] Entered CageFS successfully` and `Entered LVE
 successfully` and a check of `/etc/cagefs/cagefs.min.uid` (from
 `strings`). So fngx's pools need nothing extra: each pool enters the owner's
-LVE and CageFS by itself. Observed with an fngx pool: see below.
+LVE and CageFS by itself.
+
+Observed with an fngx pool on the test server (28.11.2026, CloudLinux 9.9,
+cPanel 134, account with CageFS enabled):
+
+- `lveps -p` listed the pool's worker (`php-fpm: pool <domain>`) inside the
+  owner's LVE.
+- The worker ran in its own mount namespace whose root is
+  `/home/cagefs-skeleton` (`/proc/<pid>/mountinfo`); PHP saw 25 lines of
+  `/etc/passwd` against 57 on the host, and not `/var/cpanel/users`.
+- The same for alt-php83: 25 lines of `/etc/passwd`, its own `php.ini`.
+
+The rest of the check on the same server: PHP answered through nginx as the
+owner (`sapi fpm-fcgi`); the socket was `owner:nobody` 0660; the domain's
+`php_ini` overrode the user's, a directive not on the client list was
+dropped, admin entries arrived as `php_admin_value`, and
+`error_reporting=E_ALL & ~E_NOTICE` gave 32759; switching the domain to
+alt-php83 moved the pool and stopped the ea-php83 master; suspending the
+account removed the pool and stopped the master (PHP answered 502), and
+unsuspending brought it back; a custom template with an unknown pool
+directive failed the domain with php-fpm's message and left the old pool
+and the site as they were.
 
 ## Known gaps
 
-- A domain of a suspended account in nginx mode still serves static files;
-  only PHP stops (502). How suspended accounts are served in nginx mode is
-  not decided yet (cPanel itself changes the Apache configuration on
-  suspension).
-- Application templates (T-2) and the admin's and client's rules (T-6,
-  T-7) are not part of this; domains that choose an application template
-  fail until it exists.
+- With this change alone, a domain of a suspended account in nginx mode
+  still serves static files; only PHP stops (502). cPanel itself changes
+  the Apache configuration on suspension; how nginx serves suspended
+  accounts belongs to the work on cPanel's hooks (A-2).
+- Application templates (T-2) and the client's rules (T-7) are not part
+  of this; domains that choose an application template fail until it
+  exists. The admin's rules (T-6) are combined with the pools.
 - `.user.ini` files in the site's directories are read by PHP itself: PHP
   processes them under the CGI/FastCGI SAPI, which PHP-FPM is
   ([.user.ini files](https://www.php.net/manual/en/configuration.file.per-user.php)).

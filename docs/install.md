@@ -222,7 +222,7 @@ its master process is missing and notifies the administrator.
    `/root/fngx-backup-TIME.tar.gz`, readable by root only;
 3. stops and disables the PHP-FPM masters of nginx mode
    (`fngx-php-fpm@<version>.service`, [php-fpm.md](php-fpm.md)) and removes
-   their template unit; removes the chkservd entry, the unit,
+   their template unit and `/etc/logrotate.d/fngx-php-fpm`; removes the chkservd entry, the unit,
    `/etc/tmpfiles.d/fngx.conf`,
    `/run/fngx`, `/var/cache/fngx`, `/opt/fngx`, `/etc/fngx` and
    `/var/lib/fngx`.

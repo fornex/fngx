@@ -33,6 +33,9 @@ func (m *Manager) Domain(ctx context.Context, u model.User, d pipeline.Domain, e
 	if eff.Mode.Value != model.ModeNginx {
 		return pipeline.DomainExtras{}, nil
 	}
+	if m.tmplErr != nil {
+		return pipeline.DomainExtras{}, m.tmplErr
+	}
 	name := eff.PHPVersion.Value
 	if name == model.BuiltinPHPVersion {
 		var err error
@@ -67,6 +70,11 @@ func (m *Manager) Domain(ctx context.Context, u model.User, d pipeline.Domain, e
 		admin = append(admin, "log_errors=on")
 	}
 	slices.Sort(admin)
+	for _, e := range admin {
+		if err := e.Validate(); err != nil {
+			return pipeline.DomainExtras{}, err
+		}
+	}
 	text, err := renderPool(m.tmpl, PoolData{
 		Product: product.Name, Name: string(d.Name), Domain: string(d.Name), Version: v.String(),
 		User: string(u), Group: acct.Group, Home: acct.Home, DocRoot: d.DocRoot,
@@ -147,7 +155,7 @@ func (m *Manager) Prepare(ctx context.Context, domains []pipeline.ServiceDomain)
 			errs[sd.Domain] = err
 			continue
 		}
-		if _, err := writeIfChanged(file, p.text); err != nil {
+		if _, err := writeIfChanged(file, p.text, 0o600); err != nil {
 			errs[sd.Domain] = err
 			continue
 		}
@@ -168,9 +176,15 @@ func (m *Manager) Prepare(ctx context.Context, domains []pipeline.ServiceDomain)
 			}
 			continue
 		}
-		if err := m.test(ctx, v); err != nil {
-			m.isolate(ctx, v, changes, errs)
+		if err := m.test(ctx, v); err != nil && m.isolate(ctx, v, changes, errs) == 0 {
+			// Every change was put back: the version runs as before, and
+			// its configuration on disk is the one that failed the test,
+			// so the master must not be reloaded with it.
+			m.log.Warn("no pool change accepted; master left as it is", "version", n)
+			continue
 		}
+		// Tested: either all changes together, or the accepted ones, the
+		// last of which passed (a rejected change after it was put back).
 		if err := m.applyVersion(ctx, v, true); err != nil {
 			// Put the old pools back so the master can run as before.
 			for _, c := range changes {
@@ -189,13 +203,15 @@ func (m *Manager) Prepare(ctx context.Context, domains []pipeline.ServiceDomain)
 
 // isolate finds the pools that make the version's configuration fail: it
 // puts every change back, then adds them one at a time with a test after
-// each. Only runs when the test of all changes together failed.
-func (m *Manager) isolate(ctx context.Context, v Version, changes []change, errs map[model.Domain]error) {
+// each. Only runs when the test of all changes together failed. It returns
+// how many changes were accepted.
+func (m *Manager) isolate(ctx context.Context, v Version, changes []change, errs map[model.Domain]error) int {
+	accepted := 0
 	for _, c := range changes {
 		m.restore(c)
 	}
 	for _, c := range changes {
-		if _, err := writeIfChanged(c.file, m.want[c.domain].text); err != nil {
+		if _, err := writeIfChanged(c.file, m.want[c.domain].text, 0o600); err != nil {
 			errs[c.domain] = err
 			continue
 		}
@@ -203,8 +219,11 @@ func (m *Manager) isolate(ctx context.Context, v Version, changes []change, errs
 			m.restore(c)
 			errs[c.domain] = err
 			m.log.Warn("pool rejected", "domain", c.domain, "version", v.String(), "error", err.Error())
+			continue
 		}
+		accepted++
 	}
+	return accepted
 }
 
 func (m *Manager) restore(c change) {
@@ -212,7 +231,7 @@ func (m *Manager) restore(c change) {
 	if c.old == nil {
 		err = os.Remove(c.file)
 	} else {
-		_, err = writeIfChanged(c.file, c.old)
+		_, err = writeIfChanged(c.file, c.old, 0o600)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		m.log.Error("restoring a pool failed", "file", c.file, "error", err.Error())

@@ -18,7 +18,7 @@ import (
 //   - "php_admin_ini" is the admin's: any directive, written to the pool as
 //     php_admin_value, which the site cannot change with ini_set.
 //   - "php_ini" is open to the client, but only for the directives the
-//     server allows ([ServerPHP.ClientINI], decision 33 of the
+//     server allows ([ServerPHP.ClientINI], decision 37 of the
 //     requirements). It is written as php_value.
 //
 // Unlike the other settings, the lists are merged per directive: a
@@ -103,7 +103,7 @@ func isLetter(c byte) bool { return isLower(c) || c >= 'A' && c <= 'Z' }
 // pool file unquoted, as in php.ini, so that expressions such as
 // "E_ALL & ~E_NOTICE" keep working (an empty value is written as "").
 // The value may therefore hold printable ASCII except the characters that
-// the ini parser treats specially outside an expression: quotes, ”,
+// the ini parser treats specially outside an expression: quotes, '\',
 // '$' ("${...}" is a variable), ';' (a comment), '=', braces and brackets
 // (https://www.php.net/manual/en/function.parse-ini-file.php).
 type INIEntry string
@@ -308,7 +308,7 @@ func (e PHPEffective) Validate() error {
 }
 
 // clientMayChangePHP refuses client entries for directives the server
-// does not let the client set (PHP-3, decision 33).
+// does not let the client set (PHP-3, decision 37).
 func clientMayChangePHP(srv Server, f Field, after Settings) bool {
 	if f != FieldPHPINI || after.INI == nil {
 		return true
@@ -325,9 +325,19 @@ func clientMayChangePHP(srv Server, f Field, after Settings) bool {
 // ServerPHP holds the PHP settings that exist only on the server.
 type ServerPHP struct {
 	// ClientINI lists the php.ini directives the client may set in
-	// "php_ini" (decision 33); nil is the built-in list, an empty list
+	// "php_ini" (decision 37); nil is the built-in list, an empty list
 	// is none.
 	ClientINI *[]ININame `json:"client_ini,omitempty"`
+}
+
+// checkPHPAccess keeps the admin list the admin's (PHP-3, decision 37): its
+// entries are not filtered, so client access would let a client set any
+// php_admin_value.
+func checkPHPAccess(s Server) error {
+	if s.Access[FieldPHPAdminINI] == AccessClient {
+		return invalid("access", string(FieldPHPAdminINI), "the admin php.ini list cannot be given to clients; put the directive on php.client_ini instead")
+	}
+	return nil
 }
 
 // Validate checks every value that is set.
@@ -339,7 +349,7 @@ func (p ServerPHP) Validate() error {
 }
 
 // BuiltinClientINI returns the built-in list of php.ini directives the
-// client may set (developer's proposal; decision 33 leaves the list to the
+// client may set (developer's proposal; decision 37 leaves the list to the
 // admin). They change how the client's own scripts run and are all
 // changeable per directory in PHP (PHP_INI_PERDIR or PHP_INI_ALL in
 // https://www.php.net/manual/en/ini.list.php); none of them reaches beyond

@@ -37,6 +37,8 @@ var (
 	DefaultLogDir = "/var/log/" + product.Name
 	// DefaultUnitDir is where the template unit is written.
 	DefaultUnitDir = "/etc/systemd/system"
+	// DefaultLogrotate rotates the master logs.
+	DefaultLogrotate = "/etc/logrotate.d/" + product.Name + "-php-fpm"
 )
 
 // Unit returns the systemd unit of version v.
@@ -65,11 +67,12 @@ type VersionSource interface {
 // Config configures a Manager. Paths are absolute paths on the server;
 // FSRoot, when set, is prepended to every file path (tests).
 type Config struct {
-	Root    string
-	RunDir  string
-	LogDir  string
-	UnitDir string
-	FSRoot  string
+	Root      string
+	RunDir    string
+	LogDir    string
+	UnitDir   string
+	Logrotate string
+	FSRoot    string
 	// ListenGroup gets access to the sockets: the group of nginx's worker
 	// processes (render.Server.User, "nobody").
 	ListenGroup string
@@ -88,7 +91,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		Root: DefaultRoot, RunDir: DefaultRunDir, LogDir: DefaultLogDir, UnitDir: DefaultUnitDir,
-		ListenGroup: "nobody",
+		Logrotate: DefaultLogrotate, ListenGroup: "nobody",
 	}
 }
 
@@ -116,6 +119,9 @@ type Manager struct {
 	cfg  Config
 	log  *slog.Logger
 	tmpl *template.Template
+	// tmplErr is a broken pool template: it fails the domains in nginx
+	// mode only, so that the other domains are still rebuilt (N-4).
+	tmplErr error
 
 	vhosts    map[model.Domain]model.PHPVersion
 	vhostsErr error
@@ -132,12 +138,14 @@ type pool struct {
 }
 
 // New checks cfg and loads the pool template: the admin's
-// Root/pool.conf.tmpl when it exists, else the built-in one (PHP-4).
+// Root/pool.conf.tmpl when it exists, else the built-in one (PHP-4). A
+// template that cannot be read or parsed is not an error here: Domain
+// returns it for every domain in nginx mode.
 func New(cfg Config) (*Manager, error) {
 	if cfg.Run == nil {
 		return nil, errors.New("phpfpm: runner is not configured")
 	}
-	for _, p := range []string{cfg.Root, cfg.RunDir, cfg.LogDir, cfg.UnitDir} {
+	for _, p := range []string{cfg.Root, cfg.RunDir, cfg.LogDir, cfg.UnitDir, cfg.Logrotate} {
 		if !path.IsAbs(p) {
 			return nil, fmt.Errorf("phpfpm: %q is not an absolute path", p)
 		}
@@ -152,17 +160,16 @@ func New(cfg Config) (*Manager, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	m := &Manager{cfg: cfg, log: log.With("component", "php-fpm"), want: map[model.Domain]*pool{}}
 	name, text := "built-in", builtinPool
 	if b, err := os.ReadFile(cfg.fs(cfg.templateFile())); err == nil {
 		name, text = cfg.templateFile(), string(b)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("phpfpm: %w", err)
+		m.tmplErr = fmt.Errorf("pool template: %w", err)
+		return m, nil
 	}
-	t, err := parseTemplate(name, text)
-	if err != nil {
-		return nil, err
-	}
-	return &Manager{cfg: cfg, log: log.With("component", "php-fpm"), tmpl: t, want: map[model.Domain]*pool{}}, nil
+	m.tmpl, m.tmplErr = parseTemplate(name, text)
+	return m, nil
 }
 
 // SetLogger sends what the Manager does to l, the operation journal
@@ -215,15 +222,23 @@ func (m *Manager) Setup(ctx context.Context, v Version) error {
 			return err
 		}
 	}
-	if _, err := writeIfChanged(c.fs(c.confFile(v)), []byte(mainConf(c, v))); err != nil {
+	if _, err := writeIfChanged(c.fs(c.confFile(v)), []byte(mainConf(c, v)), 0o600); err != nil {
 		return err
 	}
-	changed, err := writeIfChanged(c.fs(c.unitFile()), []byte(unitText(c)))
+	if _, err := writeIfChanged(c.fs(c.Logrotate), []byte(logrotateText(c)), 0o644); err != nil {
+		return err
+	}
+	changed, err := writeIfChanged(c.fs(c.unitFile()), []byte(unitText(c)), 0o644)
 	if err != nil {
 		return err
 	}
 	if changed {
 		if _, err := c.Run.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+		// A reload keeps the unit a master was started with; a new unit
+		// takes effect on restart.
+		if err := m.restartActive(ctx); err != nil {
 			return err
 		}
 	}
@@ -241,6 +256,9 @@ var ErrInUse = errors.New("version is in use")
 // to PHP requests until they get another version.
 func (m *Manager) Remove(ctx context.Context, v Version, force bool) error {
 	c := m.cfg
+	if !m.IsSetUp(v) {
+		return fmt.Errorf("%s is not set up", v)
+	}
 	pools, err := m.pools(v)
 	if err != nil {
 		return err
@@ -357,6 +375,24 @@ func (m *Manager) pools(v Version) ([]model.Domain, error) {
 	return out, nil
 }
 
+// restartActive restarts every running master, after the unit changed.
+func (m *Manager) restartActive(ctx context.Context) error {
+	versions, err := m.setUp()
+	if err != nil {
+		return err
+	}
+	for _, v := range versions {
+		if !m.active(ctx, v) {
+			continue
+		}
+		if _, err := m.cfg.Run.Run(ctx, "systemctl", "restart", Unit(v)); err != nil {
+			return err
+		}
+		m.log.Info("master restarted: unit changed", "version", v.String())
+	}
+	return nil
+}
+
 func (m *Manager) active(ctx context.Context, v Version) bool {
 	_, err := m.cfg.Run.Run(ctx, "systemctl", "is-active", "--quiet", Unit(v))
 	return err == nil
@@ -407,8 +443,10 @@ func (m *Manager) test(ctx context.Context, v Version) error {
 }
 
 // writeIfChanged replaces p atomically when its content differs.
-// The plugin's files are read by root only (systemd, the php-fpm master).
-func writeIfChanged(p string, data []byte) (bool, error) {
+// Pools and php-fpm.conf are read by root only (the php-fpm master), so
+// they are 0600; the unit and the logrotate file follow their directories'
+// convention, 0644.
+func writeIfChanged(p string, data []byte, perm fs.FileMode) (bool, error) {
 	if cur, err := os.ReadFile(p); err == nil && bytes.Equal(cur, data) { //nolint:gosec // paths built from the configuration and validated names
 		return false, nil
 	}
@@ -416,7 +454,7 @@ func writeIfChanged(p string, data []byte) (bool, error) {
 		return false, err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := os.WriteFile(tmp, data, perm); err != nil {
 		return false, err
 	}
 	if err := os.Rename(tmp, p); err != nil {

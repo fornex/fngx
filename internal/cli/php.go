@@ -64,7 +64,6 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 	}
 	var p paths
 	p.register(fs)
-	root := fs.String("php-root", phpfpm.DefaultRoot, "PHP-FPM configuration directory")
 	asJSON := fs.Bool("json", false, "print the result as JSON (list)")
 	all := fs.Bool("installed", false, "add every installed version")
 	noRebuild := fs.Bool("no-rebuild", false, "do not run \"rebuild all\" after add")
@@ -76,21 +75,17 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s php: %v\n", product.Name, err)
 		return ExitUsage
 	}
-	if !filepath.IsAbs(*root) {
-		fmt.Fprintf(stderr, "%s php: -php-root: %q is not an absolute path\n", product.Name, *root)
-		return ExitUsage
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	m, err := newPHPManager(*root)
+	m, err := newPHPManager(phpfpm.DefaultRoot)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s php: %v\n", product.Name, err)
 		return ExitError
 	}
 
 	if sub == "list" {
-		if fs.NArg() > 0 {
-			fmt.Fprintf(stderr, "%s php list: unexpected arguments\n", product.Name)
+		if fs.NArg() > 0 || *all || *noRebuild || *force {
+			fmt.Fprintf(stderr, "%s php list: takes only -json\n", product.Name)
 			return ExitUsage
 		}
 		list, err := m.List(ctx)
@@ -112,6 +107,10 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s php add: %v\n", product.Name, err)
 			return ExitError
 		}
+		if len(versions) == 0 {
+			fmt.Fprintf(stderr, "%s php add: no PHP-FPM package is installed\n", product.Name)
+			return ExitError
+		}
 	}
 	for _, a := range fs.Args() {
 		v, err := phpfpm.ParseVersion(model.PHPVersion(a))
@@ -130,7 +129,7 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 
-	failed := false
+	failed, done := false, 0
 	// The lock of the pipeline keeps the pools from changing under a
 	// rebuild (A-6).
 	err = withPipelineLock(ctx, p.settings, func() error {
@@ -146,6 +145,7 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 				failed = true
 				continue
 			}
+			done++
 			fmt.Fprintf(stdout, "%s: %s\n", v, map[string]string{"add": "set up", "remove": "removed"}[sub])
 		}
 		return nil
@@ -154,7 +154,8 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s php: %v\n", product.Name, err)
 		return ExitError
 	}
-	if sub == "add" && !*noRebuild && !failed {
+	// The versions that were set up are usable even if another failed.
+	if sub == "add" && !*noRebuild && done > 0 {
 		rep, err := rebuild(ctx, &p, "", "", pipeline.Target{All: true})
 		if rep != nil {
 			printReport(stdout, rep)
@@ -164,7 +165,7 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 			return ExitError
 		}
 		if !rep.OK() {
-			return ExitError
+			failed = true
 		}
 	}
 	if failed {

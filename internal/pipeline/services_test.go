@@ -151,3 +151,19 @@ func TestServicesSuspendedAccount_PHP8(t *testing.T) {
 		t.Fatalf("cleanup %+v", c)
 	}
 }
+
+// A suspended account's domain that fails (here: its extras) still loses
+// its pool: a failure must not keep PHP running for it (PHP-8).
+func TestServicesSuspendedAndFailed_PHP8(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	f.Accounts[0].Suspended = true
+	svc := &fakeServices{Source: f.source(t), fail: map[model.Domain]error{"a.test": errors.New("version not set up")}}
+	if _, err := e.pipeline(svc, svc).Rebuild(context.Background(), pipeline.Target{Users: []model.User{"alice"}}); err != nil {
+		t.Fatal(err)
+	}
+	c := svc.cleanups[0]
+	if got := names(c.Live); !slices.Equal(got, []string{"a.test:alice:nginx:true", "b.test:alice:proxy:true"}) || len(c.Kept) != 0 {
+		t.Fatalf("cleanup %+v", c)
+	}
+}

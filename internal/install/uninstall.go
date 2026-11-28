@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/fornex/fngx/internal/model"
@@ -272,31 +273,58 @@ func (in *Installer) checkApacheBack(ctx context.Context, st State) error {
 	return nil
 }
 
-// removePHPFPM stops and disables the plugin's PHP-FPM masters, one per
-// version set up under PHPRoot (PHP-2), and removes their template unit.
-// The configuration goes with /etc/fngx; systemd removes the sockets when
-// a master stops (RuntimeDirectory).
+// removePHPFPM stops and disables the plugin's PHP-FPM masters (PHP-2) and
+// removes their template unit and logrotate file. The instances are the
+// versions set up under PHPRoot and, for a run after /etc/fngx is gone,
+// the instances systemd still has enabled. Every instance is tried; the
+// unit is removed only when all of them stopped, so that a run of
+// uninstall again finds the rest. The configuration goes with /etc/fngx;
+// systemd removes the sockets when a master stops (RuntimeDirectory).
 func (in *Installer) removePHPFPM(ctx context.Context) (bool, error) {
 	confs, err := in.sys.Glob(path.Join(in.p.PHPRoot, "*", "php-fpm.conf"))
 	if err != nil {
 		return false, err
 	}
-	changed := false
+	wants, err := in.sys.Glob(path.Join(path.Dir(in.p.PHPUnit), "*.wants", strings.TrimSuffix(phpfpm.UnitTemplate, "@.service")+"@*.service"))
+	if err != nil {
+		return false, err
+	}
+	units := map[string]bool{}
 	for _, c := range confs {
-		v, err := phpfpm.ParseVersion(model.PHPVersion(path.Base(path.Dir(c))))
-		if err != nil {
-			continue
+		if v, err := phpfpm.ParseVersion(model.PHPVersion(path.Base(path.Dir(c)))); err == nil {
+			units[phpfpm.Unit(v)] = true
 		}
-		if _, err := in.sys.Run(ctx, "systemctl", "disable", "--now", "--", phpfpm.Unit(v)); err != nil {
-			return changed, err
+	}
+	for _, w := range wants {
+		inst := strings.TrimSuffix(strings.TrimPrefix(path.Base(w), strings.TrimSuffix(phpfpm.UnitTemplate, ".service")), ".service")
+		if v, err := phpfpm.ParseVersion(model.PHPVersion(inst)); err == nil {
+			units[phpfpm.Unit(v)] = true
+		}
+	}
+	names := make([]string, 0, len(units))
+	for u := range units {
+		names = append(names, u)
+	}
+	sort.Strings(names)
+	changed := false
+	var errs []error
+	for _, u := range names {
+		if _, err := in.sys.Run(ctx, "systemctl", "disable", "--now", "--", u); err != nil {
+			errs = append(errs, err)
+			continue
 		}
 		changed = true
 	}
-	if exists(in.sys, in.p.PHPUnit) {
-		if err := in.sys.Remove(in.p.PHPUnit); err != nil {
-			return changed, err
+	if len(errs) > 0 {
+		return changed, errors.Join(errs...)
+	}
+	for _, f := range []string{in.p.PHPUnit, in.p.PHPLogrotate} {
+		if exists(in.sys, f) {
+			if err := in.sys.Remove(f); err != nil {
+				return changed, err
+			}
+			changed = true
 		}
-		changed = true
 	}
 	if changed {
 		return true, in.daemonReload(ctx)

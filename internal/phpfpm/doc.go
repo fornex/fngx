@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package phpfpm runs the PHP-FPM pools of domains in nginx mode (section 6
-// of the requirements, decisions 31-33).
+// of the requirements, decisions 35-37).
 //
 // The plugin keeps its own pools and does not touch cPanel's: cPanel
 // regenerates the pool files under /opt/cpanel/ea-phpNN/root/etc/php-fpm.d

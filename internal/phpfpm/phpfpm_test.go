@@ -50,7 +50,7 @@ func (f *fakeRun) Run(_ context.Context, name string, args ...string) ([]byte, e
 			f.active[unit] = true
 		case "disable":
 			f.active[unit] = false
-		case "reload":
+		case "reload", "restart":
 			if !f.active[unit] {
 				return nil, errors.New("not active")
 			}
@@ -275,6 +275,17 @@ func TestSetupAndRemove_PHP2(t *testing.T) {
 	if r.run.count("systemctl daemon-reload") != 1 {
 		t.Errorf("calls %v", r.run.calls)
 	}
+	if !strings.Contains(r.read(DefaultLogrotate), "/var/log/fngx/php-fpm-*.log {") {
+		t.Errorf("logrotate:\n%s", r.read(DefaultLogrotate))
+	}
+	for f, want := range map[string]os.FileMode{
+		"/etc/systemd/system/fngx-php-fpm@.service": 0o644, DefaultLogrotate: 0o644,
+		"/etc/fngx/php-fpm/ea-php83/php-fpm.conf": 0o600,
+	} {
+		if fi, err := os.Stat(filepath.Join(r.cfg.FSRoot, f)); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s: %v %v", f, fi, err)
+		}
+	}
 	// Again: nothing to rewrite, no daemon-reload.
 	if err := r.m.Setup(ctx, v); err != nil || r.run.count("systemctl daemon-reload") != 1 {
 		t.Fatalf("second setup: %v %v", err, r.run.calls)
@@ -293,6 +304,9 @@ func TestSetupAndRemove_PHP2(t *testing.T) {
 	}
 	if r.has("/etc/fngx/php-fpm/ea-php83") || r.run.count("systemctl disable --now fngx-php-fpm@ea-php83.service") == 0 {
 		t.Fatalf("not removed: %v", r.run.calls)
+	}
+	if err := r.m.Remove(ctx, v, false); err == nil || !strings.Contains(err.Error(), "not set up") {
+		t.Fatalf("remove again: %v", err)
 	}
 }
 
@@ -423,9 +437,15 @@ func TestCustomTemplate_PHP4(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
+	// A template that does not parse fails the domains in nginx mode only
+	// (N-4): the others are still rebuilt.
 	r.write("/etc/fngx/php-fpm/pool.conf.tmpl", "[{{.Name}")
-	if _, err := New(r.cfg); err == nil {
-		t.Error("broken template: no error")
+	m = r.manager()
+	if _, err := m.Domain(ctx, "alice", src("example.com"), eff(model.ModeNginx, "ea-php83")); err == nil || !strings.Contains(err.Error(), "pool template") {
+		t.Errorf("broken template: %v", err)
+	}
+	if _, err := m.Domain(ctx, "alice", src("example.com"), eff(model.ModeProxy, "")); err != nil {
+		t.Errorf("proxy domain with a broken template: %v", err)
 	}
 }
 
@@ -629,5 +649,39 @@ func TestParseVhostVersions(t *testing.T) {
 	}
 	if _, err := parseVhostVersions([]byte(`{"metadata":{"result":0,"reason":"denied"}}`)); err == nil {
 		t.Error("failed call: no error")
+	}
+}
+
+// A new unit restarts the running masters: a reload would keep the old one.
+func TestSetupRestartsOnUnitChange(t *testing.T) {
+	r := newRig(t, "ea-php83")
+	r.run.active["fngx-php-fpm@ea-php83.service"] = true
+	r.write("/etc/systemd/system/fngx-php-fpm@.service", "old unit")
+	v, _ := ParseVersion("ea-php83")
+	if err := r.m.Setup(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if r.run.count("systemctl restart fngx-php-fpm@ea-php83.service") != 1 {
+		t.Fatalf("calls %v", r.run.calls)
+	}
+}
+
+// A pool already on disk breaks the version (say its owner was removed):
+// the new pool is rejected with it, and the master is not reloaded with a
+// configuration that fails the test.
+func TestPrepareWithBrokenPoolOnDisk(t *testing.T) {
+	r := newRig(t, "ea-php83")
+	r.write(poolDir+"gone.com.conf", "[gone.com]\nbad_directive = 1\n")
+	r.run.active["fngx-php-fpm@ea-php83.service"] = true
+	if _, err := r.m.Domain(ctx, "alice", src("a.com"), eff(model.ModeNginx, "ea-php83")); err != nil {
+		t.Fatal(err)
+	}
+	r.run.calls = nil
+	errs := r.m.Prepare(ctx, []pipeline.ServiceDomain{svc("a.com", model.ModeNginx, false)})
+	if errs["a.com"] == nil || r.has(poolDir+"a.com.conf") {
+		t.Fatalf("errs %v", errs)
+	}
+	if n := r.run.count("systemctl reload") + r.run.count("systemctl enable") + r.run.count("systemctl restart"); n != 0 {
+		t.Fatalf("master touched with a failing configuration: %v", r.run.calls)
 	}
 }

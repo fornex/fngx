@@ -73,7 +73,7 @@ func TestPHPSettingsValidate(t *testing.T) { // PHP-3, PHP-5
 	}
 }
 
-func TestResolvePHP_PHP3(t *testing.T) { // PHP-3, PHP-5, decision 33
+func TestResolvePHP_PHP3(t *testing.T) { // PHP-3, PHP-5, decision 37
 	srv := Server{Defaults: Settings{PHPSettings: PHPSettings{
 		AdminINI: ptr([]INIEntry{"disable_functions=exec", "allow_url_fopen=off"}),
 		INI:      ptr([]INIEntry{"memory_limit=128M"}),
@@ -144,7 +144,7 @@ func TestResolvePHP_PHP3(t *testing.T) { // PHP-3, PHP-5, decision 33
 	})
 }
 
-func TestCheckClientChange_PHP3(t *testing.T) { // PHP-3, decision 33, A-7
+func TestCheckClientChange_PHP3(t *testing.T) { // PHP-3, decision 37, A-7
 	srv := Server{}
 	ok := Settings{PHPSettings: PHPSettings{INI: ptr([]INIEntry{"memory_limit=256M"})}}
 	if err := CheckClientChange(srv, Settings{}, ok); err != nil {
@@ -162,6 +162,18 @@ func TestCheckClientChange_PHP3(t *testing.T) { // PHP-3, decision 33, A-7
 	// Removing the list is always allowed.
 	if err := CheckClientChange(srv, ok, Settings{}); err != nil {
 		t.Errorf("remove: %v", err)
+	}
+}
+
+func TestAdminListStaysAdmin_PHP3(t *testing.T) { // PHP-3, decision 37
+	srv := Server{Access: map[Field]Access{FieldPHPAdminINI: AccessClient}}
+	if err := srv.Validate(); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("client access to php_admin_ini: %v", err)
+	}
+	for _, a := range []Access{AccessAdmin, AccessLocked} {
+		if err := (Server{Access: map[Field]Access{FieldPHPAdminINI: a}}).Validate(); err != nil {
+			t.Errorf("%s: %v", a, err)
+		}
 	}
 }
 

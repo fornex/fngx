@@ -517,13 +517,17 @@ func (o *op) cleanupServices(t Target) {
 	}
 	slices.Sort(names)
 	for _, n := range names {
-		switch o.results[n].Outcome {
-		case OutcomeApplied:
-			if sd, ok := o.svc[n]; ok {
-				c.Live = append(c.Live, sd)
-			}
-		case OutcomeRemoved:
+		sd, ok := o.svc[n]
+		switch out := o.results[n].Outcome; {
+		case out == OutcomeApplied && ok:
+			c.Live = append(c.Live, sd)
+		case out == OutcomeRemoved:
 			c.Removed = append(c.Removed, n)
+		case ok && sd.Off:
+			// Blocked, or its account is suspended: it needs no service
+			// whichever configuration nginx keeps for it, so a failure
+			// elsewhere must not keep its pool running (PHP-8).
+			c.Live = append(c.Live, sd)
 		default:
 			c.Kept = append(c.Kept, n)
 		}

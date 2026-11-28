@@ -48,11 +48,12 @@ type Paths struct {
 	Backups  string // where uninstall writes its archive (I-7)
 
 	// System files the plugin adds.
-	Unit     string
-	PHPUnit  string // systemd template unit of the PHP-FPM masters (PHP-2)
-	PHPRoot  string // PHP-FPM configuration, one directory per version
-	TmpFiles string
-	Chkserv  string // /etc/chkserv.d
+	Unit         string
+	PHPUnit      string // systemd template unit of the PHP-FPM masters (PHP-2)
+	PHPRoot      string // PHP-FPM configuration, one directory per version
+	PHPLogrotate string // logrotate file of the PHP-FPM master logs
+	TmpFiles     string
+	Chkserv      string // /etc/chkserv.d
 
 	// Files read for the checks.
 	OSRelease     string
@@ -85,11 +86,12 @@ func DefaultPaths() Paths {
 		State:    "/var/lib/" + n,
 		Backups:  "/root",
 
-		Unit:     "/etc/systemd/system/" + UnitName,
-		PHPUnit:  path.Join(phpfpm.DefaultUnitDir, phpfpm.UnitTemplate),
-		PHPRoot:  phpfpm.DefaultRoot,
-		TmpFiles: "/etc/tmpfiles.d/" + n + ".conf",
-		Chkserv:  "/etc/chkserv.d",
+		Unit:         "/etc/systemd/system/" + UnitName,
+		PHPUnit:      path.Join(phpfpm.DefaultUnitDir, phpfpm.UnitTemplate),
+		PHPRoot:      phpfpm.DefaultRoot,
+		PHPLogrotate: phpfpm.DefaultLogrotate,
+		TmpFiles:     "/etc/tmpfiles.d/" + n + ".conf",
+		Chkserv:      "/etc/chkserv.d",
 
 		OSRelease:     "/etc/os-release",
 		CPanelVersion: "/usr/local/cpanel/version",

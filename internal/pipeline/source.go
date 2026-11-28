@@ -57,9 +57,9 @@ type ServerData struct {
 type Account struct {
 	User    model.User
 	Domains []Domain
-	// Suspended is true while cPanel has the account suspended. The
-	// pipeline does not use it yet; how a suspended account is served is
-	// decided separately.
+	// Suspended is true while cPanel has the account suspended. Its
+	// domains need no services (ServiceDomain.Off, PHP-8); how nginx
+	// serves them is decided separately.
 	Suspended bool
 }
 
@@ -148,7 +148,8 @@ type ServiceDomain struct {
 
 // Cleanup says which domains the operation changed.
 type Cleanup struct {
-	// Live are the domains whose configuration the operation applied.
+	// Live are the domains whose configuration the operation applied, and
+	// the domains that need no service (Off) whatever happened to them.
 	Live []ServiceDomain
 	// Removed are the domains whose configuration was removed.
 	Removed []model.Domain
