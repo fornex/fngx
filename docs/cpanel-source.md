@@ -28,6 +28,7 @@ otherwise.
 | Owner of a name (`rebuild domain`) | `/etc/userdomains`: `name: user` lines, as a fast path; the account's own domain list decides | Observed |
 | Dedicated addresses | `whmapi1 --output=json listips`, field `dedicated` | Documented ([listips](https://api.docs.cpanel.net/specifications/whm.openapi/ipv4-address-settings/ips-listips)) |
 | Apache address | `apache_port`, `apache_ssl_port` in `/var/cpanel/cpanel.config`; `/var/cpanel/mainip` | Keys documented ([cpanel.config](https://docs.cpanel.net/knowledge-base/cpanel-product/the-cpanel-config-file/)); main address file observed |
+| IPv6 listening | `Listen` lines of `/etc/apache2/conf/httpd.conf`; `/proc/net/if_inet6` for a `Listen` without address | Observed; directive [Listen](https://httpd.apache.org/docs/2.4/mod/mpm_common.html#listen) |
 
 ### Domains
 
@@ -55,6 +56,20 @@ otherwise.
   whose virtual host `ip` is one of them listens only there.
 - The shared addresses are not listed: nginx listens on every address,
   which also covers an address added later.
+- nginx listens on the same address families as Apache did (M-1). cPanel
+  writes Apache's `Listen` lines into `httpd.conf`; on the test server
+  (no global IPv6 address, only the loopback and a link-local one) they
+  are `Listen 0.0.0.0:80` and `Listen [::]:80`, and the same for 443, and
+  `ss -ltn` showed Apache on both. A `Listen` with a bracketed IPv6
+  address turns `IPv6` on, so nginx adds `listen [::]:80` and
+  `listen [::]:443`. A `Listen` with only a port listens on every address
+  ([Binding](https://httpd.apache.org/docs/2.4/bind.html)); then `IPv6` is
+  on when the kernel has an IPv6 address (`/proc/net/if_inet6` is not
+  empty). The files `httpd.conf` includes are not read. The `ipv6_listen`
+  key of `cpanel.config` is not used: Tweak Settings documents it for
+  cpsrvd and other cPanel services
+  ([Tweak Settings: System](https://docs.cpanel.net/whm/server-configuration/tweak-settings/system/)),
+  and on the test server it was 0 while Apache listened on `[::]`.
 - Apache listens on the ports of `apache_port` and `apache_ssl_port`. When
   the key has no address or `0.0.0.0`, nginx connects to the main address
   of the server, not to `127.0.0.1`: cPanel binds its Apache virtual hosts

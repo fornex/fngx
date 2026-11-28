@@ -130,7 +130,7 @@ WantedBy=timers.target
 // changes only what differs.
 func (in *Installer) hookSteps(ctx context.Context, t *txn, templates string) error {
 	if err := t.step(ctx, "write "+in.p.HookScript, func(ctx context.Context) (undoFunc, error) {
-		return in.writeFilePerm(ctx, in.p.HookScript, []byte(hooks.ScriptText(in.p.Program, hookEventArgs(in.p))), 0o755, nil)
+		return in.writeFile(ctx, in.p.HookScript, []byte(hooks.ScriptText(in.p.Program, hookEventArgs(in.p))), 0o755, nil)
 	}); err != nil {
 		return err
 	}
@@ -145,7 +145,7 @@ func (in *Installer) hookSteps(ctx context.Context, t *txn, templates string) er
 			return in.daemonReload(ctx)
 		}
 		for _, u := range hookUnits(in.p, templates) {
-			un, err := in.writeFile(ctx, path.Join(in.p.SystemdDir, u.name), []byte(u.text), nil)
+			un, err := in.writeFile(ctx, path.Join(in.p.SystemdDir, u.name), []byte(u.text), 0o644, nil)
 			if err != nil {
 				return undo, err
 			}

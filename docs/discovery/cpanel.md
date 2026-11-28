@@ -433,6 +433,19 @@ section and finer rights kept in the plugin's own settings (A-3, M-5).
   That changes a global setting the plugin would have to restore on removal
   (I-7). Which variant fits the plugin is a design choice; **check on
   server** that domlogs then show the visitor IP.
+- Chosen for the plugin (2026-11-28): its own file in
+  `/etc/apache2/conf.d/`, the directory the EA4 page above gives for
+  custom configuration (root:root, 0600, `.conf`); see
+  [install.md](../install.md), "Visitor address in Apache". Observed on
+  the test server: `httpd.conf` includes `includes/cloudflare.conf` before
+  `conf.d/*.conf`, and a later `RemoteIPHeader` replaced Cloudflare's; the
+  `LogFormat` lines cPanel writes already use `%a`.
+- IPv6: on the test server cPanel wrote `Listen 0.0.0.0:<port>` and
+  `Listen [::]:<port>` for both Apache ports although the server has no
+  global IPv6 address and `ipv6_listen=0`. Tweak Settings documents
+  `ipv6_listen` for cpsrvd and other cPanel services, not Apache
+  ([Tweak Settings — System][tweak-system]). The plugin reads the families
+  from those `Listen` lines.
 - ea-nginx is documented as "not currently compatible" with LiteSpeed
   ([NGINX with reverse proxy][eanginx]).
 

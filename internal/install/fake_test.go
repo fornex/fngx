@@ -55,6 +55,9 @@ type fakeServer struct {
 	tweakRestarts bool
 	// rebuildAt records the call count at each rebuild, for order checks.
 	rebuildAt []int
+	// remoteIPAtRestart records, at each Apache restart, whether the
+	// mod_remoteip file was there: what that Apache runs with.
+	remoteIPAtRestart []bool
 	// hooks are cPanel's hook registrations, as manage_hooks keeps them.
 	hooks []fakeHook
 }
@@ -168,12 +171,15 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		s.httpdConf = ApachePorts{HTTP: s.tweaks[keyApachePort], HTTPS: s.tweaks[keyApacheSSLPort]}
 		return nil, nil
 	case filepath.Base(p.RestartHTTPD):
+		s.remoteIPAtRestart = append(s.remoteIPAtRestart, s.has(p.RemoteIP))
 		return nil, s.restartHTTPD()
 	case "ufw":
 		if s.ufw == "" {
 			return nil, fmt.Errorf("ufw: not found")
 		}
 		return []byte(s.ufw), nil
+	case filepath.Base(p.HTTPD):
+		return []byte("Syntax OK\n"), nil
 	case filepath.Base(p.RestartChkservd), "systemd-tmpfiles":
 		return nil, nil
 	case filepath.Base(p.Nginx):

@@ -25,6 +25,11 @@ type State struct {
 	ApacheOriginal *ApachePorts `json:"apache_original,omitempty"`
 	// ApacheInternal are the values while nginx is enabled.
 	ApacheInternal *ApachePorts `json:"apache_internal,omitempty"`
+	// ApacheRestartPending: the mod_remoteip file was written or removed
+	// and Apache has not been restarted since. Recorded before the file
+	// changes, so a run killed in between still restarts Apache when it
+	// is run again (M-6).
+	ApacheRestartPending bool `json:"apache_restart_pending,omitempty"`
 	// NginxSHA256 is the nginx binary nginx was last started with, so an
 	// upgrade knows when to restart it.
 	NginxSHA256 string `json:"nginx_sha256,omitempty"`

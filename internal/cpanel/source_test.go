@@ -202,6 +202,7 @@ func TestServerA1(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := pipeline.ServerData{
+		IPv6:      true, // httpd.conf has "Listen [::]:81"
 		Dedicated: []netip.Addr{netip.MustParseAddr("192.0.2.20")},
 		Apache: &render.Apache{
 			HTTP:  netip.MustParseAddrPort("192.0.2.10:81"),
@@ -241,6 +242,55 @@ func TestApacheAddr(t *testing.T) {
 		if got, err := apacheAddr(map[string]string{"k": in}, "k", defaultApacheHTTP, main); err == nil {
 			t.Errorf("%q: accepted as %v", in, got)
 		}
+	}
+}
+
+// M-1: nginx listens on the address families Apache listened on, as
+// cPanel wrote them into httpd.conf.
+func TestServerIPv6FromApache(t *testing.T) {
+	const v6 = "00000000000000000000000000000001 01 80 10 80       lo\n"
+	for name, tc := range map[string]struct {
+		conf, inet6 string // inet6 "-": no /proc/net/if_inet6
+		want        bool
+		wantErr     bool
+	}{
+		"v4 and v6 (cPanel default)": {"Listen 0.0.0.0:80\nListen [::]:80\n", "-", true, false},
+		"v4 only":                    {"Listen 0.0.0.0:80\n<IfModule ssl_module>\n  Listen 0.0.0.0:443\n</IfModule>\n", v6, false, false},
+		"specific v6 address":        {"Listen 192.0.2.10:80\nlisten [2001:db8::1]:80 http\n", "-", true, false},
+		"bare port, kernel v6":       {"Listen 80\n", v6, true, false},
+		"bare port, no kernel v6":    {"Listen 80\n", "-", false, false},
+		"bare port, empty if_inet6":  {"Listen 80\n", "", false, false},
+		"quoted v6":                  {"Listen 0.0.0.0:80\nListen \"[::]:80\"\n", "-", true, false},
+		"comment only":               {"# Listen [::]:80\nListen 0.0.0.0:80\n", v6, false, false},
+		"no Listen":                  {"ServerName x\n", v6, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := copyTree(t)
+			write(t, root, "etc/apache2/conf/httpd.conf", tc.conf)
+			if tc.inet6 != "-" {
+				write(t, root, "proc/net/if_inet6", tc.inet6)
+			}
+			sd, err := open(t, root).Server(context.Background())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("accepted: %+v", sd)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sd.IPv6 != tc.want {
+				t.Errorf("IPv6 = %t, want %t", sd.IPv6, tc.want)
+			}
+		})
+	}
+	root := copyTree(t)
+	if err := os.Remove(filepath.Join(root, "etc/apache2/conf/httpd.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(t, root).Server(context.Background()); err == nil || !strings.Contains(err.Error(), "httpd.conf") {
+		t.Errorf("missing httpd.conf: %v", err)
 	}
 }
 

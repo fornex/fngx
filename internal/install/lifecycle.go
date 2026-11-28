@@ -206,6 +206,7 @@ func (in *Installer) preflight(ctx context.Context, st State) Findings {
 	}
 	c.checkConflicts(&f, pkgs)
 	c.checkLeftovers(ctx, &f)
+	c.checkRemoteIP(&f)
 
 	switch {
 	case in.cfg.SkipNginxCheck:
@@ -292,7 +293,7 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 			}
 		}
 		if err := t.step(ctx, "write "+in.p.TmpFiles, func(ctx context.Context) (undoFunc, error) {
-			undo, err := in.writeFile(ctx, in.p.TmpFiles, []byte(tmpfilesText(in.p)), nil)
+			undo, err := in.writeFile(ctx, in.p.TmpFiles, []byte(tmpfilesText(in.p)), 0o644, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -305,7 +306,7 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 		}
 		unitChanged := false
 		if err := t.step(ctx, "write "+in.p.Unit, func(ctx context.Context) (undoFunc, error) {
-			undo, err := in.writeFile(ctx, in.p.Unit, []byte(unitText(in.p)), in.daemonReload)
+			undo, err := in.writeFile(ctx, in.p.Unit, []byte(unitText(in.p)), 0o644, in.daemonReload)
 			if err != nil || undo == nil {
 				return undo, err
 			}
@@ -555,6 +556,14 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 		return err
 	}
 	restarted := false
+	remoteIPChanged := false
+	if err := t.step(ctx, "let Apache take the visitor address from nginx (mod_remoteip)", func(ctx context.Context) (undoFunc, error) {
+		undo, err := in.writeRemoteIP(ctx, st, &restarted)
+		remoteIPChanged = undo != nil || st.ApacheRestartPending
+		return undo, err
+	}); err != nil {
+		return err
+	}
 	if err := t.step(ctx, fmt.Sprintf("set Apache to %s and %s in Tweak Settings", internal.HTTP, internal.HTTPS), func(ctx context.Context) (undoFunc, error) {
 		switch {
 		case cur == internal && moved && prev.Enabled:
@@ -577,7 +586,7 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 		return err
 	}
 	if err := t.step(ctx, "restart Apache on the internal ports", func(ctx context.Context) (undoFunc, error) {
-		if moved {
+		if moved && !remoteIPChanged {
 			return nil, nil
 		}
 		restarted = true // even a failed restart may have changed the ports
@@ -598,6 +607,7 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	before := *st
 	before.Enabled = prev.Enabled
 	st.Enabled = true
+	st.ApacheRestartPending = false
 	return in.saveStateStep(ctx, t, st, before)
 }
 
@@ -803,12 +813,7 @@ func (in *Installer) daemonReload(ctx context.Context) error {
 // writeFile writes data to p unless it already holds it, and returns an
 // undo that restores the previous content (or removes the file) and then
 // calls after.
-func (in *Installer) writeFile(ctx context.Context, p string, data []byte, after func(context.Context) error) (undoFunc, error) {
-	return in.writeFilePerm(ctx, p, data, 0o644, after)
-}
-
-// writeFilePerm is writeFile with the file mode given.
-func (in *Installer) writeFilePerm(_ context.Context, p string, data []byte, perm fs.FileMode, after func(context.Context) error) (undoFunc, error) {
+func (in *Installer) writeFile(_ context.Context, p string, data []byte, perm fs.FileMode, after func(context.Context) error) (undoFunc, error) {
 	old, err := in.sys.ReadFile(p)
 	if err != nil && !isNotExist(err) {
 		return nil, err
@@ -983,6 +988,14 @@ func (in *Installer) disable(ctx context.Context) error {
 			return err
 		}
 		restarted := false
+		remoteIPRemoved := false
+		if err := t.step(ctx, "remove "+in.p.RemoteIP, func(context.Context) (undoFunc, error) {
+			undo, err := in.removeRemoteIP(&st, &restarted)
+			remoteIPRemoved = undo != nil || st.ApacheRestartPending
+			return undo, err
+		}); err != nil {
+			return err
+		}
 		if err := t.step(ctx, fmt.Sprintf("set Apache back to %s and %s in Tweak Settings", orig.HTTP, orig.HTTPS), func(ctx context.Context) (undoFunc, error) {
 			if cur == orig && back {
 				return nil, nil
@@ -996,7 +1009,7 @@ func (in *Installer) disable(ctx context.Context) error {
 			return err
 		}
 		if err := t.step(ctx, fmt.Sprintf("restart Apache on ports %d and %d", h, s), func(ctx context.Context) (undoFunc, error) {
-			if back {
+			if back && !remoteIPRemoved {
 				return nil, nil
 			}
 			restarted = true
@@ -1005,6 +1018,7 @@ func (in *Installer) disable(ctx context.Context) error {
 			return err
 		}
 		st.Enabled = false
+		st.ApacheRestartPending = false
 		return in.saveStateStep(ctx, t, &st, prev)
 	}
 	if err := run(); err != nil {
