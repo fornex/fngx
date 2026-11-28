@@ -20,8 +20,11 @@ import (
 var ctx = context.Background()
 
 // fakeRun stands in for systemctl and php-fpm. "php-fpm -t" fails when a
-// pool of the tested version contains "bad_directive", as the real one
-// fails on a directive it does not know.
+// pool of the tested version contains "bad_directive", the way the real
+// one fails on an unknown pool directive (observed on the test server:
+// "ERROR: [.../x.conf:24] unknown entry 'bad_directive'"). PHP-FPM does not
+// check php_admin_value names, so in production such errors come from a
+// custom template, not from the php.ini lists.
 type fakeRun struct {
 	root   string
 	calls  []string
