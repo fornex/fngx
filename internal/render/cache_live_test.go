@@ -38,7 +38,7 @@ func (b *backendCounter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n := b.hits[key]
 	b.mu.Unlock()
 	if strings.HasPrefix(r.URL.Path, "/setcookie") {
-		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "1"})
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "1", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
 	if strings.HasPrefix(r.URL.Path, "/private") {
 		w.Header().Set("Cache-Control", "private")
