@@ -38,7 +38,8 @@ Options go before the target. The path options and their defaults:
 | `-log` | `/var/log/fngx/apply.log` | operation journal |
 
 `rebuild` also takes `-source FILE`, `-templates DIR` (custom
-`<mode>.conf.tmpl` templates) and `-json`; `status` takes `-json`.
+`<mode>.conf.tmpl` templates), `-json` and `-force` (see below); `status`
+takes `-json`. `-settings` and `-root` must differ: each holds a `.lock`.
 
 All default paths are proposals awaiting a decision.
 
@@ -64,7 +65,10 @@ not stop the others (N-4). The report names the step:
 | `extras` | PHP-FPM socket or rules could not be read |
 | `render` | the generator refused the input, for example nginx mode without a PHP-FPM socket |
 | `nginx` | `nginx -t` refused the domain's configuration; the nginx message is shown |
-| `apply` | the operation as a whole failed (for example the reload); nothing changed |
+| `apply` | the operation as a whole failed; the outcome is `not-applied` (nothing changed) or, if the reload and the rollback both failed, `unknown` |
+
+`unknown` means nginx may run a different configuration than the one live
+on disk, which the report names. Check nginx and run the rebuild again.
 
 A domain without a settings file is not given the default mode silently: a
 domain gets its settings when it is created or at the first installation
@@ -78,15 +82,25 @@ because the live configuration does not record which account a domain
 belonged to. `rebuild all` removes nothing while some account cannot be
 read: the list of existing domains is then incomplete.
 
+`rebuild all` refuses, and applies nothing, when it would remove more than
+half of the configured domains, so that a cPanel reader returning an empty
+or partial list cannot take every site down. `-force` allows it. The
+threshold is a proposal awaiting a decision.
+
+Duplicate server names are only checked among the domains of one rebuild:
+`rebuild domain` does not warn about an alias that another configured
+domain already uses; `rebuild all` does.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | everything asked for was applied |
+| 0 | everything asked for was applied, or there was nothing to apply |
 | 1 | an error, or at least one domain or account failed (the others were applied) |
 | 2 | usage error |
 
-`status` returns 1 if the state cannot be read or a reload is pending.
+`status` returns 1 if the state cannot be read or a reload is pending. It
+creates and changes nothing.
 
 ## Journal
 

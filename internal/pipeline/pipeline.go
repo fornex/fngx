@@ -87,7 +87,18 @@ type Target struct {
 	All     bool
 	Users   []model.User
 	Domains []model.Domain
+	// Force lets "all" remove more than half of the live domains; see
+	// ErrMassRemoval.
+	Force bool
 }
+
+// ErrMassRemoval is returned, and nothing is applied, when "all" would
+// remove more than half of the live domains as no longer in cPanel. A
+// Source that returns an empty or partial account list without an error
+// would otherwise take every site down with a configuration that passes
+// nginx -t. Target.Force overrides it. The threshold is a proposal of the
+// developer.
+var ErrMassRemoval = errors.New("pipeline: refusing to remove more than half of the configured domains")
 
 func (t Target) validate() error {
 	if t.All {
@@ -148,6 +159,11 @@ const (
 	// OutcomeNotApplied: the domain was ready, but the operation as a
 	// whole failed, so nothing changed.
 	OutcomeNotApplied Outcome = "not-applied"
+	// OutcomeUnknown: the reload failed and so did the rollback. Which
+	// configuration nginx runs is unknown; Report.Generation is the one
+	// live on disk, which nginx loads when it is restarted. Needs the
+	// admin.
+	OutcomeUnknown Outcome = "unknown"
 )
 
 // Stage is where a domain failed.
@@ -199,6 +215,11 @@ type Report struct {
 	Reloaded bool `json:"reloaded"`
 	// Tests is the number of "nginx -t" runs.
 	Tests int `json:"tests"`
+	// Nothing: the target had nothing to apply (for example an account
+	// without domains, or only failed domains); the engine did not run.
+	Nothing bool `json:"nothing,omitempty"`
+	// RollbackFailed: see OutcomeUnknown.
+	RollbackFailed bool `json:"rollback_failed,omitempty"`
 }
 
 // Count returns how many domains have outcome o.
@@ -214,8 +235,8 @@ func (r *Report) Count(o Outcome) int {
 
 // OK reports whether everything that was asked for succeeded.
 func (r *Report) OK() bool {
-	return r.Applied && len(r.UserErrors) == 0 &&
-		r.Count(OutcomeFailed) == 0 && r.Count(OutcomeNotApplied) == 0
+	return (r.Applied || r.Nothing) && len(r.UserErrors) == 0 &&
+		r.Count(OutcomeFailed) == 0 && r.Count(OutcomeNotApplied) == 0 && r.Count(OutcomeUnknown) == 0
 }
 
 // op is the state of one rebuild.
@@ -312,6 +333,7 @@ func (p *Pipeline) Rebuild(ctx context.Context, t Target) (rep *Report, err erro
 		}
 	}
 	if err := ctx.Err(); err != nil {
+		o.abort(err)
 		return o.finish(rep), err
 	}
 
@@ -326,6 +348,7 @@ func (p *Pipeline) Rebuild(ctx context.Context, t Target) (rep *Report, err erro
 	}
 	res, err := p.cfg.Renderer.All(&o.rsrv, domains)
 	if err != nil {
+		o.abort(err)
 		return o.finish(rep), fmt.Errorf("pipeline: %w", err)
 	}
 	for _, f := range res.Failed {
@@ -342,6 +365,11 @@ func (p *Pipeline) Rebuild(ctx context.Context, t Target) (rep *Report, err erro
 		// A full change removes everything not listed, so it is only
 		// safe when every domain rendered and every account was listed.
 		ch.Full = res.Change.Full && o.complete && o.failed() == 0
+		if n := len(o.remove); n > 0 && 2*n > len(o.live) && !t.Force {
+			err := fmt.Errorf("%w: %d of %d would be removed as no longer in cPanel", ErrMassRemoval, n, len(o.live))
+			o.abort(err)
+			return o.finish(rep), err
+		}
 	} else {
 		ch.Full = false
 	}
@@ -357,6 +385,7 @@ func (p *Pipeline) Rebuild(ctx context.Context, t Target) (rep *Report, err erro
 	}
 	if !t.All && len(ch.Units) == 0 && len(ch.Remove) == 0 {
 		log.Info("nothing to apply")
+		rep.Nothing = true
 		return o.finish(rep), nil
 	}
 
@@ -382,7 +411,18 @@ func (p *Pipeline) Rebuild(ctx context.Context, t Target) (rep *Report, err erro
 		}
 		rep.Unchanged = true
 	default:
-		o.abort(aerr)
+		var rerr *apply.ReloadError
+		if errors.As(aerr, &rerr) && !rerr.RolledBack {
+			// Which set nginx runs is unknown; say so instead of
+			// "nothing changed", with the set that is live on disk.
+			rep.RollbackFailed = true
+			if st, serr := p.cfg.Engine.Status(); serr == nil {
+				rep.Generation = st.Live
+			}
+			o.markUnknown(aerr)
+		} else {
+			o.abort(aerr)
+		}
 	}
 	o.finish(rep)
 	if aerr != nil {
@@ -424,6 +464,12 @@ func (o *op) prepareServer() error {
 		o.rsrv.AppTemplates = apps
 	}
 
+	// Finish an interrupted operation first, so the live state read below
+	// is the one the change will be applied to. Writers of the engine
+	// must go through the pipeline (and its lock) for that to hold.
+	if err := p.cfg.Engine.Recover(o.ctx); err != nil {
+		return fmt.Errorf("pipeline: recover: %w", err)
+	}
 	st, err := p.cfg.Engine.Status()
 	if err != nil {
 		return fmt.Errorf("pipeline: live state: %w", err)
@@ -623,6 +669,14 @@ func (o *op) abort(err error) {
 	for _, r := range o.results {
 		if r.Outcome == OutcomeApplied || r.Outcome == OutcomeRemoved {
 			r.Outcome, r.Stage, r.Error = OutcomeNotApplied, StageApply, err.Error()
+		}
+	}
+}
+
+func (o *op) markUnknown(err error) {
+	for _, r := range o.results {
+		if r.Outcome == OutcomeApplied || r.Outcome == OutcomeRemoved {
+			r.Outcome, r.Stage, r.Error = OutcomeUnknown, StageApply, err.Error()
 		}
 	}
 }

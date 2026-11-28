@@ -36,7 +36,9 @@ type Source interface {
 	Account(ctx context.Context, u model.User) (Account, error)
 	// Owner returns the account that owns the domain with this primary
 	// name. Aliases are not primary names. A missing domain wraps
-	// ErrNotFound.
+	// ErrNotFound. A domain listed by more than one account is an error
+	// (not ErrNotFound): no account may win by accident, which is also how
+	// "rebuild all" treats it.
 	Owner(ctx context.Context, d model.Domain) (model.User, error)
 }
 

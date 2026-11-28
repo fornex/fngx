@@ -49,6 +49,11 @@ func (p *paths) check() error {
 			return fmt.Errorf("%s: %q is not an absolute path", v.flag, v.path)
 		}
 	}
+	// Both directories hold a ".lock"; the same file for the pipeline and
+	// the engine would make an operation wait for itself.
+	if filepath.Clean(p.settings) == filepath.Clean(p.root) {
+		return errors.New("-settings and -root must be different directories")
+	}
 	return nil
 }
 
@@ -85,6 +90,7 @@ func runRebuild(args []string, stdout, stderr io.Writer) int {
 	source := fs.String("source", "", "cPanel data as a fixture JSON file (required until the cPanel reader exists)")
 	templates := fs.String("templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
+	force := fs.Bool("force", false, "let \"all\" remove more than half of the configured domains")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -98,6 +104,11 @@ func runRebuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s rebuild: %v\n", product.Name, err)
 		return ExitUsage
 	}
+	if *force && !target.All {
+		fmt.Fprintf(stderr, "%s rebuild: -force applies only to \"all\"\n", product.Name)
+		return ExitUsage
+	}
+	target.Force = *force
 	if *source == "" {
 		fmt.Fprintf(stderr, "%s rebuild: -source is required: reading cPanel data directly is not implemented yet\n", product.Name)
 		return ExitUsage
@@ -215,6 +226,10 @@ func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline
 
 func printReport(w io.Writer, rep *pipeline.Report) {
 	switch {
+	case rep.RollbackFailed:
+		fmt.Fprintf(w, "operation %s: RELOAD AND ROLLBACK FAILED: %s is live on disk, but nginx may run another configuration; check nginx, then rebuild again\n", rep.ID, rep.Generation)
+	case rep.Nothing:
+		fmt.Fprintf(w, "operation %s: nothing to apply\n", rep.ID)
 	case !rep.Applied:
 		fmt.Fprintf(w, "operation %s: nothing applied\n", rep.ID)
 	case rep.Unchanged:
@@ -246,9 +261,9 @@ func printReport(w io.Writer, rep *pipeline.Report) {
 	for _, msg := range rep.Warnings {
 		fmt.Fprintf(w, "  warning: %s\n", msg)
 	}
-	fmt.Fprintf(w, "%d applied, %d failed, %d removed, %d not applied, %d accounts failed\n",
+	fmt.Fprintf(w, "%d applied, %d failed, %d removed, %d not applied, %d unknown, %d accounts failed\n",
 		rep.Count(pipeline.OutcomeApplied), rep.Count(pipeline.OutcomeFailed), rep.Count(pipeline.OutcomeRemoved),
-		rep.Count(pipeline.OutcomeNotApplied), len(rep.UserErrors))
+		rep.Count(pipeline.OutcomeNotApplied), rep.Count(pipeline.OutcomeUnknown), len(rep.UserErrors))
 }
 
 // oneLine keeps multi-line nginx output readable in a list.
@@ -274,18 +289,22 @@ type statusReport struct {
 	Settings      string `json:"settings"`
 	SettingsError string `json:"settings_error,omitempty"`
 	// SettingsMissing: the settings directory does not exist yet.
-	SettingsMissing bool     `json:"settings_missing,omitempty"`
-	Users           int      `json:"users"`
-	Domains         int      `json:"domains"`
-	Root            string   `json:"root"`
-	LiveConf        string   `json:"live_conf"`
-	Live            string   `json:"live,omitempty"`
-	Units           int      `json:"units"`
-	Generations     []string `json:"generations,omitempty"`
-	Pending         bool     `json:"pending"`
-	ApplyError      string   `json:"apply_error,omitempty"`
-	Nginx           string   `json:"nginx"`
-	PID             int      `json:"pid,omitempty"`
+	SettingsMissing bool `json:"settings_missing,omitempty"`
+	// SettingsEmpty: no account or domain was registered yet.
+	SettingsEmpty bool   `json:"settings_empty,omitempty"`
+	Users         int    `json:"users"`
+	Domains       int    `json:"domains"`
+	Root          string `json:"root"`
+	// RootMissing: nothing was ever applied.
+	RootMissing bool     `json:"root_missing,omitempty"`
+	LiveConf    string   `json:"live_conf"`
+	Live        string   `json:"live,omitempty"`
+	Units       int      `json:"units"`
+	Generations []string `json:"generations,omitempty"`
+	Pending     bool     `json:"pending"`
+	ApplyError  string   `json:"apply_error,omitempty"`
+	Nginx       string   `json:"nginx"`
+	PID         int      `json:"pid,omitempty"`
 }
 
 func runStatus(args []string, stdout, stderr io.Writer) int {
@@ -329,6 +348,8 @@ func collectStatus(p *paths) *statusReport {
 		s.SettingsMissing = true
 	} else if err != nil {
 		s.SettingsError = err.Error()
+	} else if !isDir(filepath.Join(p.settings, "users")) || !isDir(filepath.Join(p.settings, "domains")) {
+		s.SettingsEmpty = true // store.Open would create them; nothing is registered yet
 	} else if st, err := store.Open(p.settings); err != nil {
 		s.SettingsError = err.Error()
 	} else {
@@ -339,10 +360,13 @@ func collectStatus(p *paths) *statusReport {
 			s.SettingsError = err.Error()
 		}
 	}
-	// A missing root means nothing was ever applied.
-	if as, err := apply.ReadStatus(p.root); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// Only a missing root means nothing was ever applied; any other
+	// error, such as a live link to a missing generation, is reported.
+	if _, err := os.Stat(p.root); errors.Is(err, fs.ErrNotExist) {
+		s.RootMissing = true
+	} else if as, err := apply.ReadStatus(p.root); err != nil {
 		s.ApplyError = err.Error()
-	} else if err == nil {
+	} else {
 		s.Live, s.Units, s.Generations, s.Pending = as.Live, len(as.Units), as.Generations, as.Pending
 	}
 	s.Nginx, s.PID = nginxState(p.pid)
@@ -407,4 +431,9 @@ func printStatus(w io.Writer, s *statusReport) {
 	} else {
 		fmt.Fprintf(w, "nginx:     %s\n", s.Nginx)
 	}
+}
+
+func isDir(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.IsDir()
 }

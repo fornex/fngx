@@ -102,6 +102,7 @@ type Source struct {
 	order    []model.User
 	accounts map[model.User]pipeline.Account
 	owner    map[model.Domain]model.User
+	shared   map[model.Domain]bool // listed by more than one account
 	extras   map[ownedDomain]pipeline.DomainExtras
 }
 
@@ -157,6 +158,7 @@ func Parse(data []byte) (*Source, error) {
 		apps:     map[model.TemplateName]string{},
 		accounts: map[model.User]pipeline.Account{},
 		owner:    map[model.Domain]model.User{},
+		shared:   map[model.Domain]bool{},
 		extras:   map[ownedDomain]pipeline.DomainExtras{},
 	}
 	if a := in.Server.Apache; a != nil {
@@ -219,10 +221,12 @@ func Parse(data []byte) (*Source, error) {
 				ex.Client = r
 			}
 			acct.Domains = append(acct.Domains, d)
-			// The first account wins the owner map; the pipeline detects
-			// the conflict when it lists both accounts.
-			if _, ok := s.owner[d.Name]; !ok {
+			// A domain in two accounts is kept as test data for the
+			// pipeline's conflict handling; Owner reports it.
+			if prev, ok := s.owner[d.Name]; !ok {
 				s.owner[d.Name] = u
+			} else if prev != u {
+				s.shared[d.Name] = true
 			}
 			s.extras[ownedDomain{u, d.Name}] = ex
 		}
@@ -249,6 +253,9 @@ func (s *Source) Account(_ context.Context, u model.User) (pipeline.Account, err
 
 // Owner implements pipeline.Source.
 func (s *Source) Owner(_ context.Context, d model.Domain) (model.User, error) {
+	if s.shared[d] {
+		return "", fmt.Errorf("domain %q is listed by more than one account", d)
+	}
 	u, ok := s.owner[d]
 	if !ok {
 		return "", fmt.Errorf("domain %q: %w", d, pipeline.ErrNotFound)

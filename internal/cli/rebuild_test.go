@@ -174,7 +174,42 @@ func TestRebuildUsage(t *testing.T) {
 		t.Errorf("missing -source: code %d, %s", code, errOut.String())
 	}
 	errOut.Reset()
+	same := filepath.Join(e.dir, "same")
+	if code := Run([]string{"rebuild", "-settings", same, "-root", same, "-source", "x", "all"}, &out, &errOut); code != ExitUsage ||
+		!strings.Contains(errOut.String(), "must be different") {
+		t.Errorf("same settings and root: code %d, %s", code, errOut.String())
+	}
+	errOut.Reset()
+	if code, _, stderr := e.run("rebuild", "-force", "user", "alice"); code != ExitUsage || !strings.Contains(stderr, "-force") {
+		t.Errorf("-force with user: code %d, %s", code, stderr)
+	}
 	if code := Run([]string{"status", "x"}, &out, &errOut); code != ExitUsage {
 		t.Errorf("status with argument: code %d", code)
+	}
+}
+
+// status reports a broken live state instead of "nothing applied", and
+// does not create anything in the settings directory.
+func TestStatusBrokenLive(t *testing.T) {
+	e := newCLIEnv(t, strings.Replace(cliFixture, "%s", "", 1))
+	if code, out, errOut := e.run("rebuild", "all"); code != ExitOK {
+		t.Fatalf("rebuild: %d\n%s%s", code, out, errOut)
+	}
+	if err := os.RemoveAll(filepath.Join(e.dir, "root", "generations", "gen-000000001")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := e.run("status")
+	if code != ExitError || !strings.Contains(out, "live:      error:") {
+		t.Errorf("status: %d\n%s", code, out)
+	}
+
+	empty := t.TempDir()
+	var buf bytes.Buffer
+	code = Run([]string{"status", "-settings", empty, "-root", filepath.Join(empty, "root")}, &buf, &buf)
+	if code != ExitOK {
+		t.Errorf("status on empty settings: %d\n%s", code, buf.String())
+	}
+	if entries, _ := os.ReadDir(empty); len(entries) != 0 {
+		t.Errorf("status created %v", entries)
 	}
 }

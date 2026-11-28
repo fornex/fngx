@@ -38,6 +38,8 @@ type fakeNginx struct {
 	reloads   int
 	running   bool
 	reloadErr error
+	// failReloads, when positive, fails only that many reloads.
+	failReloads int
 }
 
 func (f *fakeNginx) Test(_ context.Context, conf string) (string, error) {
@@ -75,7 +77,13 @@ func (f *fakeNginx) Reload(context.Context, string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reloads++
-	if f.reloadErr != nil {
+	if f.reloadErr != nil && f.failReloads >= 0 {
+		if f.failReloads > 0 {
+			f.failReloads--
+			if f.failReloads == 0 {
+				f.failReloads = -1 // later reloads succeed
+			}
+		}
 		return "reload failed", f.reloadErr
 	}
 	if !f.running {
@@ -514,6 +522,7 @@ func TestReloadFailure(t *testing.T) {
 	before := e.liveFile("vhosts/b.test.conf")
 	e.nginx.running = true
 	e.nginx.reloadErr = errors.New("master did not start new workers")
+	e.nginx.failReloads = 1 // the rollback's reload works
 	f := baseFixture()
 	f.domain("b.test").DocRoot = "/home/alice/b2"
 	rep, err := e.run(f, pipeline.Target{Domains: []model.Domain{"b.test"}})
@@ -625,4 +634,125 @@ func TestFirstRebuildOfSubset(t *testing.T) {
 	if got := e.liveUnits(); !slices.Equal(got, []string{"b.test"}) {
 		t.Errorf("live units = %v", got)
 	}
+}
+
+// When the rollback's reload fails too, nobody knows which set nginx
+// runs: the report must say so, not "nothing changed".
+func TestReloadAndRollbackFailure(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	e.nginx.running = true
+	e.nginx.reloadErr = errors.New("master did not start new workers")
+	f := baseFixture()
+	f.domain("b.test").DocRoot = "/home/alice/b2"
+	rep, err := e.run(f, pipeline.Target{Domains: []model.Domain{"b.test"}})
+	var rerr *apply.ReloadError
+	if !errors.As(err, &rerr) || rerr.RolledBack {
+		t.Fatalf("err = %v, want ReloadError without rollback", err)
+	}
+	wantOutcomes(t, rep, map[string]string{"b.test": "unknown/apply"})
+	if !rep.RollbackFailed || rep.Generation == "" || rep.OK() {
+		t.Fatalf("report: %+v", rep)
+	}
+}
+
+// A failure before the engine runs must not leave domains reported as
+// applied.
+func TestEarlyFailureReportsNotApplied(t *testing.T) {
+	e := newEnv(t)
+	src := baseFixture().source(t)
+	r, err := render.New(render.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := render.DefaultServer()
+	bad.HTTPPort = 0 // invalid server input fails the whole render
+	p, err := pipeline.New(pipeline.Config{
+		Store: e.store, Source: src, Extras: src, Renderer: r, Server: bad,
+		Engine: e.engine, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := p.Rebuild(context.Background(), pipeline.Target{All: true})
+	if err == nil {
+		t.Fatal("invalid server accepted")
+	}
+	if rep.Count(pipeline.OutcomeApplied) != 0 || rep.Count(pipeline.OutcomeNotApplied) != 3 {
+		t.Fatalf("report: %+v", rep)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rep, err = e.pipeline(src, src).Rebuild(ctx, pipeline.Target{All: true})
+	if err == nil || rep.Count(pipeline.OutcomeApplied) != 0 {
+		t.Fatalf("cancelled: err %v, report %+v", err, rep)
+	}
+}
+
+// An account without domains is a successful no-op.
+func TestEmptyAccountIsOK(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	f := baseFixture()
+	f.Accounts[1].Domains = nil
+	rep := e.mustRun(f, pipeline.Target{Users: []model.User{"bob"}})
+	if !rep.Nothing || !rep.OK() {
+		t.Fatalf("report: %+v", rep)
+	}
+}
+
+// A source that suddenly lists no accounts must not take every site down.
+func TestMassRemovalRefused(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	f := baseFixture()
+	f.Accounts = nil
+	rep, err := e.run(f, pipeline.Target{All: true})
+	if !errors.Is(err, pipeline.ErrMassRemoval) {
+		t.Fatalf("err = %v", err)
+	}
+	if rep.Count(pipeline.OutcomeRemoved) != 0 || rep.Count(pipeline.OutcomeNotApplied) != 3 {
+		t.Errorf("report: %+v", rep)
+	}
+	if got := e.liveUnits(); len(got) != 3 {
+		t.Fatalf("live units = %v", got)
+	}
+	src := f.source(t)
+	rep, err = e.pipeline(src, src).Rebuild(context.Background(), pipeline.Target{All: true, Force: true})
+	if err != nil || rep.Count(pipeline.OutcomeRemoved) != 3 || len(e.liveUnits()) != 0 {
+		t.Fatalf("forced: err %v, report %+v, live %v", err, rep, e.liveUnits())
+	}
+	// Removing one of three is not mass removal.
+	e2 := newEnv(t)
+	e2.mustRun(baseFixture(), pipeline.Target{All: true})
+	f = baseFixture()
+	f.Accounts = f.Accounts[:1]
+	if rep := e2.mustRun(f, pipeline.Target{All: true}); !rep.OK() {
+		t.Fatalf("report: %+v", rep)
+	}
+}
+
+// Every changed domain rejected by nginx: the live set stays, no reload.
+func TestAllChangesRejected(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	gen := e.mustRun(baseFixture(), pipeline.Target{All: true}).Generation
+	reloads := e.nginx.reloads
+	f := baseFixture()
+	f.domain("b.test").Admin = map[string]string{"http_include": "BROKEN;"}
+	rep := e.mustRun(f, pipeline.Target{Domains: []model.Domain{"b.test"}})
+	wantOutcomes(t, rep, map[string]string{"b.test": "failed/nginx"})
+	if !rep.Applied || !rep.Unchanged || rep.Generation != gen || rep.OK() || e.nginx.reloads != reloads {
+		t.Fatalf("report: %+v, reloads %d->%d", rep, reloads, e.nginx.reloads)
+	}
+}
+
+// rebuild domain refuses a domain two accounts claim, like "all" does.
+func TestRebuildDomainClaimedTwice(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	f.Accounts[1].Domains = append(f.Accounts[1].Domains, fxDomain{Name: "b.test", DocRoot: "/home/bob/b"})
+	rep := e.mustRun(f, pipeline.Target{Domains: []model.Domain{"a.test", "b.test"}})
+	wantOutcomes(t, rep, map[string]string{"a.test": "applied", "b.test": "failed/source"})
 }

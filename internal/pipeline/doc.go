@@ -23,7 +23,13 @@
 // removed by "rebuild all", and by a rebuild of that domain by name. A
 // rebuild of an account does not remove anything, because the live
 // configuration does not record which account a domain belonged to. "all"
-// removes nothing while some account cannot be listed.
+// removes nothing while some account cannot be listed, and refuses to
+// remove more than half of the configured domains unless forced
+// (ErrMassRemoval).
+//
+// The pipeline reads the live state before it builds the change, so every
+// writer of the same apply engine must go through a Pipeline (and its
+// lock); a direct Engine.Apply in between could be overwritten.
 //
 // Every operation is written to the journal (N-9): its start and target,
 // each domain that failed and why, each removal, and a summary with the
