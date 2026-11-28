@@ -30,6 +30,7 @@ func commands() []command {
 		{name: "rebuild", summary: "Regenerate and apply nginx configuration (U-11)", run: runRebuild},
 		{name: "status", summary: "Show the state of the configuration and nginx", run: runStatus},
 		{name: "respdiff", summary: "Record and compare how domains answer (I-11)", run: runRespdiff},
+		{name: "cache", summary: "Purge the nginx cache of domains (C-8)", run: runCache},
 	}
 }
 

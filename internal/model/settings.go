@@ -104,7 +104,8 @@ const (
 
 // Fields returns every setting in a stable order.
 func Fields() []Field {
-	return append([]Field{FieldMode, FieldPHPVersion, FieldAppTemplate, FieldCache}, firewallFields()...)
+	out := append([]Field{FieldMode, FieldPHPVersion, FieldAppTemplate, FieldCache}, firewallFields()...)
+	return append(out, cacheFields()...)
 }
 
 // Validate reports whether f is a known field.
@@ -131,13 +132,14 @@ const (
 )
 
 // builtinAccess is the access level when the server file does not set
-// one. Cache is locked off until the admin enables it on the server
-// (C-2, C-3); the rest, the firewall included, is open to the client as in
-// U-8: the client changes the firewall of own domains unless the admin
-// forbids it (S-5).
+// one. The cache fields have their own (cacheAccess): the cache switch is
+// open to the client, but stays off until the admin allows the cache kind
+// on the server (C-2, C-3, ServerCache). The rest, the firewall included,
+// is open to the client as in U-8: the client changes the firewall of own
+// domains unless the admin forbids it (S-5).
 func builtinAccess(f Field) Access {
-	if f == FieldCache {
-		return AccessLocked
+	if a, ok := cacheAccess(f); ok {
+		return a
 	}
 	return AccessClient
 }
@@ -152,6 +154,8 @@ type Settings struct {
 	// FirewallSettings is embedded, so its "fw_*" keys sit next to the
 	// others in the file.
 	FirewallSettings
+	// CacheSettings is embedded the same way ("cache_*", C-4 to C-6).
+	CacheSettings
 }
 
 // Validate checks every value that is set.
@@ -166,7 +170,7 @@ func (s Settings) Validate() error {
 	if s.AppTemplate != nil {
 		errs = append(errs, s.AppTemplate.Validate())
 	}
-	errs = append(errs, s.validate())
+	errs = append(errs, s.FirewallSettings.validate(), s.CacheSettings.validate())
 	return errors.Join(errs...)
 }
 
@@ -196,7 +200,8 @@ func (s Settings) Diff(o Settings) []Field {
 	if !eqPtr(s.Cache, o.Cache) {
 		out = append(out, FieldCache)
 	}
-	return append(out, s.diff(o.FirewallSettings)...)
+	out = append(out, s.FirewallSettings.diff(o.FirewallSettings)...)
+	return append(out, s.CacheSettings.diff(o.CacheSettings)...)
 }
 
 // Server is the server layer: defaults for every domain and the access
@@ -208,11 +213,14 @@ type Server struct {
 	// Firewall holds the firewall settings that exist only on the server
 	// (S-5, S-6).
 	Firewall ServerFirewall `json:"firewall,omitzero"`
+	// Cache holds the cache settings that exist only on the server (C-1,
+	// C-2, C-7).
+	Cache ServerCache `json:"cache,omitzero"`
 }
 
 // Validate checks the defaults and the access table.
 func (s Server) Validate() error {
-	errs := []error{s.Defaults.Validate(), s.Firewall.Validate()}
+	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate()}
 	for f, a := range s.Access {
 		errs = append(errs, f.Validate(), a.Validate())
 	}
@@ -238,7 +246,11 @@ type Effective struct {
 	Mode        Resolved[Mode]
 	PHPVersion  Resolved[PHPVersion] // empty Value: account default PHP
 	AppTemplate Resolved[TemplateName]
+	// Cache is whether the domain's cache is on: the domain's choice, and
+	// off whatever it says while the server does not allow the cache kind
+	// of the domain's mode (C-1, C-2).
 	Cache       Resolved[bool]
+	CacheTuning CacheEffective
 	Firewall    FirewallEffective
 }
 
@@ -265,11 +277,13 @@ func pick[T any](a Access, builtin T, srv, usr, dom *T) Resolved[T] {
 // defaults (U-1). An invalid access level is treated as locked.
 func Resolve(srv Server, user, domain Settings) Effective {
 	d := srv.Defaults
+	mode := pick(srv.AccessFor(FieldMode), BuiltinMode, d.Mode, user.Mode, domain.Mode)
 	return Effective{
-		Mode:        pick(srv.AccessFor(FieldMode), BuiltinMode, d.Mode, user.Mode, domain.Mode),
+		Mode:        mode,
 		PHPVersion:  pick(srv.AccessFor(FieldPHPVersion), BuiltinPHPVersion, d.PHPVersion, user.PHPVersion, domain.PHPVersion),
 		AppTemplate: pick(srv.AccessFor(FieldAppTemplate), BuiltinAppTemplate, d.AppTemplate, user.AppTemplate, domain.AppTemplate),
-		Cache:       pick(srv.AccessFor(FieldCache), BuiltinCache, d.Cache, user.Cache, domain.Cache),
+		Cache:       resolveCacheOn(srv, mode.Value, pick(srv.AccessFor(FieldCache), BuiltinCache, d.Cache, user.Cache, domain.Cache)),
+		CacheTuning: resolveCacheTuning(srv, user.CacheSettings, domain.CacheSettings),
 		Firewall:    resolveFirewall(srv, user.FirewallSettings, domain.FirewallSettings),
 	}
 }
@@ -306,7 +320,8 @@ var ErrNotPermitted = errors.New("not permitted")
 
 // CheckClientChange checks a change of a domain layer requested by the
 // client from cPanel (U-8). Every changed field must have client access,
-// and the new layer must be valid. The client may replace the mode but not
+// and the new layer must be valid; switching the cache on also needs the
+// server to allow a cache kind (C-2). The client may replace the mode but not
 // remove it, which would make the domain follow later changes of the
 // default mode (M-4). Changes made by the admin do not go through this
 // check. before must be the stored layer, not a value from the client.
@@ -319,7 +334,7 @@ func CheckClientChange(srv Server, before, after Settings) error {
 	}
 	var denied []string
 	for _, f := range before.Diff(after) {
-		if srv.AccessFor(f) != AccessClient {
+		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) {
 			denied = append(denied, string(f))
 		}
 	}

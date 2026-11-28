@@ -18,7 +18,7 @@ func TestFieldRegistry(t *testing.T) {
 	var tags []Field
 	for _, sf := range reflect.VisibleFields(reflect.TypeFor[Settings]()) {
 		if sf.Anonymous {
-			continue // the embedded FirewallSettings; its fields follow
+			continue // the embedded FirewallSettings and CacheSettings; their fields follow
 		}
 		if sf.Type.Kind() != reflect.Pointer {
 			t.Errorf("field %s must be a pointer so unset is distinguishable", sf.Name)
@@ -29,12 +29,13 @@ func TestFieldRegistry(t *testing.T) {
 	if !slices.Equal(tags, Fields()) {
 		t.Fatalf("Settings JSON keys %v != Fields() %v", tags, Fields())
 	}
-	n := reflect.TypeFor[Effective]().NumField() - 1 + reflect.TypeFor[FirewallEffective]().NumField()
+	n := reflect.TypeFor[Effective]().NumField() - 2 + reflect.TypeFor[FirewallEffective]().NumField() +
+		reflect.TypeFor[CacheEffective]().NumField()
 	if n != len(Fields()) {
 		t.Fatalf("Effective has %d fields, want %d", n, len(Fields()))
 	}
 	full := Settings{Mode: ptr(ModeProxy), PHPVersion: ptr(PHPVersion("x")), AppTemplate: ptr(TemplateNone), Cache: ptr(false),
-		FirewallSettings: fullFirewall()}
+		FirewallSettings: fullFirewall(), CacheSettings: fullCache()}
 	if d := (Settings{}).Diff(full); !slices.Equal(d, Fields()) {
 		t.Fatalf("Diff does not cover every field: %v", d)
 	}
@@ -149,7 +150,18 @@ func TestResolve_A3(t *testing.T) {
 			},
 		},
 		{
-			name:   "cache locked by default ignores lower layers (U-1, C-2)",
+			name:   "cache off while the server does not allow it (C-2, C-3)",
+			user:   Settings{Cache: ptr(true)},
+			domain: Settings{Cache: ptr(true)},
+			want: Effective{
+				Mode:        Resolved[Mode]{ModeNginx, LayerBuiltin},
+				AppTemplate: Resolved[TemplateName]{TemplateNone, LayerBuiltin},
+				Cache:       Resolved[bool]{false, LayerServer},
+			},
+		},
+		{
+			name:   "locked cache ignores lower layers (U-1, C-2)",
+			srv:    Server{Cache: ServerCache{FastCGI: ptr(true)}, Access: map[Field]Access{FieldCache: AccessLocked}},
 			user:   Settings{Cache: ptr(true)},
 			domain: Settings{Cache: ptr(true)},
 			want: Effective{
@@ -159,8 +171,8 @@ func TestResolve_A3(t *testing.T) {
 			},
 		},
 		{
-			name:   "cache enabled on server, domain turns it on (C-2, C-5)",
-			srv:    Server{Access: map[Field]Access{FieldCache: AccessClient}},
+			name:   "cache allowed on server, domain turns it on (C-2)",
+			srv:    Server{Cache: ServerCache{FastCGI: ptr(true)}},
 			domain: Settings{Cache: ptr(true)},
 			want: Effective{
 				Mode:        Resolved[Mode]{ModeNginx, LayerBuiltin},
@@ -195,6 +207,7 @@ func TestResolve_A3(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := Resolve(tt.srv, tt.user, tt.domain)
 			got.Firewall = FirewallEffective{} // TestResolveFirewall_S5
+			got.CacheTuning = CacheEffective{} // TestResolveCache_C5
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got  %+v\nwant %+v", got, tt.want)
 			}
@@ -244,7 +257,7 @@ func TestExistingSiteSettings_M5(t *testing.T) {
 }
 
 func TestCheckClientChange_U8(t *testing.T) {
-	open := Server{Access: map[Field]Access{FieldCache: AccessClient}}
+	open := Server{Cache: ServerCache{FastCGI: ptr(true)}}
 	closed := Server{Access: map[Field]Access{FieldMode: AccessAdmin, FieldPHPVersion: AccessLocked}}
 	base := Settings{Mode: ptr(ModeNginx)}
 	tests := []struct {
@@ -255,8 +268,11 @@ func TestCheckClientChange_U8(t *testing.T) {
 	}{
 		{"no change", Server{}, base, base, nil},
 		{"mode allowed by default", Server{}, base, Settings{Mode: ptr(ModeProxy)}, nil},
-		{"cache locked by default", Server{}, base, Settings{Mode: ptr(ModeNginx), Cache: ptr(true)}, ErrNotPermitted},
-		{"cache opened by admin (C-2)", open, base, Settings{Mode: ptr(ModeNginx), Cache: ptr(true)}, nil},
+		{"cache not allowed on the server (C-2)", Server{}, base, Settings{Mode: ptr(ModeNginx), Cache: ptr(true)}, ErrNotPermitted},
+		{"cache allowed on the server (C-2)", open, base, Settings{Mode: ptr(ModeNginx), Cache: ptr(true)}, nil},
+		{"cache off is always allowed", Server{}, Settings{Mode: ptr(ModeNginx), Cache: ptr(true)}, Settings{Mode: ptr(ModeNginx), Cache: ptr(false)}, nil},
+		{"cache removal is always allowed", Server{}, Settings{Mode: ptr(ModeNginx), Cache: ptr(true)}, base, nil},
+		{"cache locked by admin", Server{Cache: ServerCache{FastCGI: ptr(true)}, Access: map[Field]Access{FieldCache: AccessLocked}}, base, Settings{Mode: ptr(ModeNginx), Cache: ptr(true)}, ErrNotPermitted},
 		{"admin-only mode", closed, base, Settings{Mode: ptr(ModeProxy)}, ErrNotPermitted},
 		{"unsetting counts as change", closed, base, Settings{}, ErrNotPermitted},
 		{"locked php", closed, base, Settings{Mode: ptr(ModeNginx), PHPVersion: ptr(PHPVersion("ea-php83"))}, ErrNotPermitted},
