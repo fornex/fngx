@@ -1,0 +1,130 @@
+# Reading the cPanel data
+
+`fngx rebuild` and `fngx domain block|limit` read the accounts, domains,
+aliases, document roots, certificates and addresses from cPanel (A-1). The
+code is `internal/cpanel`; it implements `pipeline.Source`.
+
+## Where each value comes from
+
+cPanel documents WHM API 1 as the interface for this data
+([discovery, section 1](discovery/cpanel.md#1-account-domain-and-ssl-data-a-1)).
+Asking it for the aliases and service name of one domain takes one
+`whmapi1 domainuserdata` call per domain, and each call starts a process,
+so a full rebuild of 10 000 domains (N-1) would run 10 000 of them. The
+reader therefore takes almost everything from the files cPanel keeps for
+its own Apache configuration, and calls `whmapi1` once per operation.
+cPanel does not publish the format of these files; what is written below
+was observed on a test server (cPanel 134, CloudLinux 9) unless a link says
+otherwise.
+
+| Value | Source | Status |
+| --- | --- | --- |
+| List of accounts | file names in `/var/cpanel/users/` | Directory documented as the account settings files ([cPanel variables](https://api.docs.cpanel.net/guides/guide-to-cpanel-variables)); observed |
+| Suspension of an account | `SUSPENDED=1` in `/var/cpanel/users/<user>`, or the file `/var/cpanel/suspended/<user>` | Observed; the API equivalent `suspended` in `listaccts` is documented ([listaccts](https://api.docs.cpanel.net/specifications/whm.openapi/account-management/accounts-listaccts)) |
+| Domains of an account | `/var/cpanel/userdata/<user>/main`: `main_domain`, `sub_domains`, `addon_domains`, `parked_domains` | Observed |
+| Document root, aliases, service name, address | `/var/cpanel/userdata/<user>/<vhost>`: `documentroot`, `serveralias`, `servername`, `ip` | Observed |
+| HTTPS | `/var/cpanel/userdata/<user>/<vhost>_SSL` exists | Observed |
+| Certificate and key | `/var/cpanel/ssl/apache_tls/<vhost>/combined` | Support article ([apache_tls](https://support.cpanel.net/hc/en-us/articles/1500003813681)); observed |
+| Owner of a name (`rebuild domain`) | `/etc/userdomains`: `name: user` lines | Observed |
+| Dedicated addresses | `whmapi1 --output=json listips`, field `dedicated` | Documented ([listips](https://api.docs.cpanel.net/specifications/whm.openapi/ipv4-address-settings/ips-listips)) |
+| Apache address | `apache_port`, `apache_ssl_port` in `/var/cpanel/cpanel.config`; `/var/cpanel/mainip` | Keys documented ([cpanel.config](https://docs.cpanel.net/knowledge-base/cpanel-product/the-cpanel-config-file/)); main address file observed |
+
+### Domains
+
+- The **main domain** is served by the virtual host of the same name.
+- A **subdomain** in `sub_domains` is a domain of kind `sub`.
+- An **addon domain** maps to a subdomain of the main domain in
+  `addon_domains` (`example.org: addon.example.com`); that subdomain's
+  virtual host serves it, and the subdomain itself is not a separate
+  domain. The subdomain is the addon domain's **service name**. Apache
+  serves the site under it, so the reader also reports it as an alias:
+  nginx serves it like the other names, and blocking the domain blocks it
+  (U-16).
+- A **parked domain** (alias) is not a domain of its own: cPanel lists it,
+  with its `www.` and `mail.` names, in the `serveralias` of the main
+  domain.
+- The aliases of a domain are the names in `serveralias` of its virtual
+  host except the domain itself; cPanel puts `www.` and `mail.` names
+  there, and for an addon domain also `www.` of the service name.
+- The service name is `servername` of the virtual host when it differs
+  from the domain.
+
+### Addresses
+
+- `Dedicated` lists the addresses `listips` marks dedicated. A domain
+  whose virtual host `ip` is one of them listens only there.
+- The shared addresses are not listed: nginx listens on every address,
+  which also covers an address added later.
+- Apache listens on the ports of `apache_port` and `apache_ssl_port`. When
+  the key has no address or `0.0.0.0`, nginx connects to the main address
+  of the server, not to `127.0.0.1`: cPanel binds its Apache virtual hosts
+  to an address (`<VirtualHost 192.0.2.10:80>` in `httpd.conf`), and a
+  connection to the loopback address would not match them.
+- The `port` field of the userdata files is not used. On the test server
+  it still named the ports of the removed Cpnginx after Apache had moved
+  back to 80 and 443.
+
+### Certificates
+
+cPanel installs a self-signed certificate for every new virtual host
+(observed for a new subdomain and a new addon domain); AutoSSL replaces it
+later. So an SSL virtual host normally has a `combined` file, even when
+its certificate is not trusted.
+
+`combined` holds the private key followed by the certificate chain. The
+reader hands this one file to nginx as both `ssl_certificate` and
+`ssl_certificate_key`; nginx documents that the key may be stored in the
+certificate file
+([configuring HTTPS servers](https://nginx.org/en/docs/http/configuring_https_servers.html)),
+and an integration test checks that it loads a file with the key first.
+The file is root-only (mode 0640); the nginx master process runs as root
+and reads it in place, so no copy of the key is made.
+
+## Checks and errors
+
+Everything read is checked before it is used (N-6), here or by the
+generator:
+
+- account names, domain names, aliases and service names must be valid
+  names (`model.ParseUser`, `model.ParseDomain`); a virtual host name is
+  checked before it becomes part of a path;
+- document roots must be clean absolute paths;
+- a virtual host file must name the same user as the account;
+- files are read through `os.Root`, so a symbolic link cannot lead out of
+  the cPanel directories; only regular files up to 16 MiB are read;
+- `whmapi1` runs without a shell, with fixed arguments.
+
+An error is kept as small as possible (N-4):
+
+| Error | Effect |
+| --- | --- |
+| A domain's virtual host file is missing, unreadable or fails a check; an SSL virtual host has no certificate file; a name is listed twice | That domain fails at stage `source` and keeps its live configuration. The other domains go on. |
+| The account file or `userdata/<user>/main` is unreadable or fails a check | The account fails; none of its domains is changed or removed. |
+| `whmapi1 listips`, `cpanel.config` or `mainip` fails | The whole operation fails before anything is applied. |
+
+A domain with a name nginx cannot serve, such as a wildcard subdomain
+(`*.example.com`), always fails at stage `source`.
+
+## Not yet covered
+
+- **Suspended accounts.** `Account.Suspended` is filled, but the pipeline
+  does not use it yet; serving a suspended account is a separate task. On
+  the test server Apache answered a suspended account's domain with a
+  302 redirect to `/cgi-sys/suspendedpage.cgi`; `httpd.conf` did not
+  change, so the redirect does not come from the virtual host
+  (inference).
+  Unsuspending removes both markers but leaves `SUSPENDTIME` in the
+  account file, so that key alone does not mean suspended.
+- **IPv6.** Dedicated IPv6 addresses are not read; `listips` covers IPv4.
+- **PHP version and PHP-FPM sockets** come from their own part of the
+  plugin (PHP-1, PHP-4); until it exists, domains in nginx mode fail for
+  lack of a socket.
+- **Domains on a dedicated address in proxy and hybrid mode.** Their Apache
+  virtual host listens on the dedicated address, while nginx connects to
+  the server-wide Apache address. The generator needs a per-domain Apache
+  address first.
+
+## Speed
+
+`BenchmarkFullReadN1` reads 2 500 accounts with 10 000 domains, as
+`rebuild all` does: about 1.3 s on a laptop, with one `whmapi1` call.

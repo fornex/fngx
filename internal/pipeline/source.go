@@ -18,9 +18,8 @@ var ErrNotFound = errors.New("not found")
 
 // Source provides the cPanel data the configuration is built from (A-1):
 // accounts, domains, aliases, document roots, certificates and IP
-// addresses. The reader of the real cPanel data is not part of this
-// package; until it exists, the fixture package provides one backed by a
-// JSON file.
+// addresses. The reader of the real cPanel data is the cpanel package; the
+// fixture package provides one backed by a JSON file for tests.
 //
 // Implementations must be safe to call from one goroutine at a time; the
 // pipeline does not call them concurrently.
@@ -58,6 +57,10 @@ type ServerData struct {
 type Account struct {
 	User    model.User
 	Domains []Domain
+	// Suspended is true while cPanel has the account suspended. The
+	// pipeline does not use it yet; how a suspended account is served is
+	// decided separately.
+	Suspended bool
 }
 
 // Domain is the cPanel data of one domain: the main domain, a subdomain or
@@ -73,12 +76,17 @@ type Domain struct {
 	// TLS is the installed certificate, nil if there is none.
 	TLS *render.TLS
 	// ServiceName is the cPanel service name of the domain, empty if it has
-	// none or it equals Name. Assumption, to be confirmed by the reader of
-	// the real cPanel data: it is "data.userdata.servername" in the output
-	// of "whmapi1 domainuserdata domain=<domain>" (seen in the customer's
-	// billing task, not in the cPanel documentation). It answers 444 while
-	// the domain is blocked (U-16).
+	// none or it equals Name: the "servername" of its cPanel virtual host,
+	// which for an addon domain is the subdomain behind it (see
+	// docs/cpanel-source.md). It answers 444 while the domain is blocked
+	// (U-16).
 	ServiceName model.Domain
+	// Err, when set, means the cPanel data of this domain could not be
+	// read or did not pass the checks; only Name is meaningful. The
+	// pipeline fails the domain and keeps its live configuration, while
+	// the other domains of the account go on (N-4). Leaving the domain
+	// out instead would make "rebuild all" remove it.
+	Err error
 }
 
 // Extras provides the generator input that comes neither from cPanel nor

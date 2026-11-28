@@ -24,8 +24,9 @@ fngx domain state DOMAIN [options]
 Options can come before, between or after the arguments. The options are
 those of `rebuild` (see [rebuild.md](rebuild.md)): `-settings`, `-root`,
 `-nginx`, `-pid`, `-log`, `-templates`, `-source` and `-json`. `block` and
-`limit` need `-source` until the reader of the real cPanel data exists.
-`state` reads only the settings.
+`limit` read the cPanel data ([cpanel-source.md](cpanel-source.md));
+`-source FILE` replaces it with a fixture file for tests. `state` reads
+only the settings.
 
 `block` and `limit` do the following:
 
@@ -178,11 +179,14 @@ An account whose data cannot be read is skipped in that check, with a
 warning: the service name is then blocked unless a readable account
 serves it.
 
-Assumption, to be confirmed when the cPanel reader is written: the service
-name is `data.userdata.servername` in the output of
-`whmapi1 domainuserdata domain=<domain>`. This was seen in the customer's
-billing task, not in the cPanel documentation. Until the reader exists,
-the fixture source takes it as `service_name`.
+The service name is the `servername` of the domain's virtual host in
+`/var/cpanel/userdata/<user>/` when it differs from the domain. On the test
+server that is the case for addon domains: the addon domain is served by
+the virtual host of a subdomain of the main domain, and that subdomain is
+the service name ([cpanel-source.md](cpanel-source.md#domains)). Because
+Apache serves the domain under that name too, the cPanel reader also
+reports it as an alias, so it is served normally and blocked together with
+the aliases. The fixture source takes it as `service_name`.
 
 ### Known bypass (U-17)
 

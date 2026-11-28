@@ -641,6 +641,12 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 	}
 	r := o.result(d)
 	r.User = u
+	if sd.Err != nil {
+		// The source could not read this domain; it keeps its live
+		// configuration and the other domains go on (N-4).
+		o.fail(d, StageSource, sd.Err)
+		return
+	}
 	ds, err := o.p.cfg.Store.LoadDomain(d)
 	if errors.Is(err, fs.ErrNotExist) {
 		// An unregistered domain must not silently get the default mode
