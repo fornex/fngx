@@ -27,6 +27,8 @@ func commands() []command {
 	return []command{
 		{name: "help", summary: "Show this help", run: runHelp},
 		{name: "version", summary: "Print version information", run: runVersion},
+		{name: "rebuild", summary: "Regenerate and apply nginx configuration (U-11)", run: runRebuild},
+		{name: "status", summary: "Show the state of the configuration and nginx", run: runStatus},
 		{name: "respdiff", summary: "Record and compare how domains answer (I-11)", run: runRespdiff},
 	}
 }

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/render"
+	"github.com/fornex/fngx/internal/userrules"
+)
+
+// ErrNotFound is wrapped by Source methods when an account or domain does
+// not exist in cPanel.
+var ErrNotFound = errors.New("not found")
+
+// Source provides the cPanel data the configuration is built from (A-1):
+// accounts, domains, aliases, document roots, certificates and IP
+// addresses. The reader of the real cPanel data is not part of this
+// package; until it exists, the fixture package provides one backed by a
+// JSON file.
+//
+// Implementations must be safe to call from one goroutine at a time; the
+// pipeline does not call them concurrently.
+type Source interface {
+	// Server returns the server-wide data.
+	Server(ctx context.Context) (ServerData, error)
+	// Users lists every account. The pipeline treats the list as complete:
+	// a domain of an account that is not listed is removed from nginx by
+	// "rebuild all".
+	Users(ctx context.Context) ([]model.User, error)
+	// Account returns one account and all its domains. A missing account
+	// wraps ErrNotFound.
+	Account(ctx context.Context, u model.User) (Account, error)
+	// Owner returns the account that owns the domain with this primary
+	// name. Aliases are not primary names. A missing domain wraps
+	// ErrNotFound.
+	Owner(ctx context.Context, d model.Domain) (model.User, error)
+}
+
+// ServerData is the server-wide part of the cPanel data.
+type ServerData struct {
+	// Addresses are the shared addresses nginx listens on; empty means
+	// all addresses (render.Server.Addresses).
+	Addresses []netip.Addr
+	// Dedicated are all dedicated addresses of the server.
+	Dedicated []netip.Addr
+	// Apache is where Apache listens for proxy and hybrid domains (M-6).
+	// nil keeps Config.Server.Apache.
+	Apache *render.Apache
+}
+
+// Account is one cPanel account.
+type Account struct {
+	User    model.User
+	Domains []Domain
+}
+
+// Domain is the cPanel data of one domain: the main domain, a subdomain or
+// an addon domain. Parked domains are aliases of the domain they are parked
+// on.
+type Domain struct {
+	Name    model.Domain
+	Aliases []model.Domain
+	Kind    render.Kind
+	DocRoot string
+	// IPs are the dedicated addresses of the domain, if any.
+	IPs []netip.Addr
+	// TLS is the installed certificate, nil if there is none.
+	TLS *render.TLS
+}
+
+// Extras provides the generator input that comes neither from cPanel nor
+// from the settings store: application templates (T-2), PHP-FPM sockets
+// (PHP-4), the admin's rules (T-6) and the client's rules (T-7). Each will
+// come from its own part of the plugin; until then the fixture package
+// provides them for tests. A nil Extras means none of them exist, so
+// domains in nginx mode fail to render for lack of a PHP-FPM socket.
+type Extras interface {
+	// AppTemplates returns the text of every application template.
+	AppTemplates(ctx context.Context) (map[model.TemplateName]string, error)
+	// Domain returns the extra input of one domain. eff are its effective
+	// settings, which decide for example the PHP version of the pool.
+	Domain(ctx context.Context, u model.User, d model.Domain, eff model.Effective) (DomainExtras, error)
+}
+
+// DomainExtras is the extra input of one domain.
+type DomainExtras struct {
+	// PHPSocket is the PHP-FPM socket, required in nginx mode.
+	PHPSocket string
+	Admin     render.AdminRules
+	// Client must come from userrules.Validator.Validate.
+	Client *userrules.Rules
+}

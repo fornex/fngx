@@ -1,0 +1,663 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package pipeline
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/render"
+)
+
+// DefaultSettingsRoot is the default directory of the settings store
+// (A-3). Proposal of the developer, like the paths of internal/apply.
+var DefaultSettingsRoot = "/etc/" + product.Name + "/settings"
+
+// LockName is the lock file inside the settings directory. Every
+// operation holds it from reading the settings until nginx has reloaded,
+// so that two operations cannot apply settings in the wrong order (A-6).
+// The store skips names that start with '.'.
+const LockName = ".lock"
+
+// Config configures a Pipeline.
+type Config struct {
+	// Store holds the settings layers (A-3). Required.
+	Store *store.Store
+	// Source provides the cPanel data (A-1). Required.
+	Source Source
+	// Extras provides the remaining generator input; nil means none.
+	Extras Extras
+	// Renderer generates the configuration. Required.
+	Renderer *render.Renderer
+	// Server is the server input of the generator. Addresses, Dedicated
+	// and, when the source sets it, Apache are replaced with the source
+	// data; AppTemplates with Extras.AppTemplates when Extras is set.
+	Server render.Server
+	// Engine validates and applies the result (A-5). Required.
+	Engine *apply.Engine
+	// LockPath overrides the lock file; default Store.Root()/LockName.
+	LockPath string
+	// Logger receives the operation journal (N-9). Required.
+	Logger *slog.Logger
+}
+
+// Pipeline rebuilds the nginx configuration from the settings, the cPanel
+// data and the templates.
+type Pipeline struct {
+	cfg Config
+}
+
+// New checks cfg.
+func New(cfg Config) (*Pipeline, error) {
+	switch {
+	case cfg.Store == nil:
+		return nil, errors.New("pipeline: store is not configured")
+	case cfg.Source == nil:
+		return nil, errors.New("pipeline: source is not configured")
+	case cfg.Renderer == nil:
+		return nil, errors.New("pipeline: renderer is not configured")
+	case cfg.Engine == nil:
+		return nil, errors.New("pipeline: engine is not configured")
+	case cfg.Logger == nil:
+		return nil, errors.New("pipeline: logger is not configured")
+	}
+	if cfg.LockPath == "" {
+		cfg.LockPath = filepath.Join(cfg.Store.Root(), LockName)
+	}
+	return &Pipeline{cfg: cfg}, nil
+}
+
+// Target says what to rebuild. All excludes the other fields; Users and
+// Domains may be combined, and everything is applied as one change with
+// one reload (A-6).
+type Target struct {
+	All     bool
+	Users   []model.User
+	Domains []model.Domain
+}
+
+func (t Target) validate() error {
+	if t.All {
+		if len(t.Users) > 0 || len(t.Domains) > 0 {
+			return errors.New("pipeline: target \"all\" cannot be combined with users or domains")
+		}
+		return nil
+	}
+	if len(t.Users) == 0 && len(t.Domains) == 0 {
+		return errors.New("pipeline: empty target")
+	}
+	var errs []error
+	for _, u := range t.Users {
+		errs = append(errs, u.Validate())
+	}
+	for _, d := range t.Domains {
+		errs = append(errs, d.Validate())
+	}
+	return errors.Join(errs...)
+}
+
+func (t Target) String() string {
+	if t.All {
+		return "all"
+	}
+	var parts []string
+	if len(t.Users) > 0 {
+		s := make([]string, len(t.Users))
+		for i, u := range t.Users {
+			s[i] = string(u)
+		}
+		parts = append(parts, "users="+strings.Join(s, ","))
+	}
+	if len(t.Domains) > 0 {
+		s := make([]string, len(t.Domains))
+		for i, d := range t.Domains {
+			s[i] = string(d)
+		}
+		parts = append(parts, "domains="+strings.Join(s, ","))
+	}
+	return strings.Join(parts, " ")
+}
+
+// Outcome is what happened to one domain.
+type Outcome string
+
+// Outcomes.
+const (
+	// OutcomeApplied: the domain's configuration is live (it may have
+	// been identical to the live one already).
+	OutcomeApplied Outcome = "applied"
+	// OutcomeFailed: the domain was not changed; its previous
+	// configuration, if any, stays live (N-4).
+	OutcomeFailed Outcome = "failed"
+	// OutcomeRemoved: the domain no longer exists in cPanel and its
+	// configuration was removed.
+	OutcomeRemoved Outcome = "removed"
+	// OutcomeNotApplied: the domain was ready, but the operation as a
+	// whole failed, so nothing changed.
+	OutcomeNotApplied Outcome = "not-applied"
+)
+
+// Stage is where a domain failed.
+type Stage string
+
+// Stages.
+const (
+	StageSource   Stage = "source"   // cPanel data
+	StageSettings Stage = "settings" // settings store
+	StageExtras   Stage = "extras"   // PHP-FPM socket, admin or client rules
+	StageRender   Stage = "render"   // templates and input checks
+	StageNginx    Stage = "nginx"    // nginx -t (T-9)
+	StageApply    Stage = "apply"    // the whole operation failed
+)
+
+// DomainResult is the result for one domain.
+type DomainResult struct {
+	Domain  model.Domain `json:"domain"`
+	User    model.User   `json:"user,omitempty"`
+	Mode    model.Mode   `json:"mode,omitempty"`
+	Outcome Outcome      `json:"outcome"`
+	Stage   Stage        `json:"stage,omitempty"`
+	Error   string       `json:"error,omitempty"`
+}
+
+// UserError is an account whose domains could not be listed.
+type UserError struct {
+	User  model.User `json:"user"`
+	Error string     `json:"error"`
+}
+
+// Report is the result of a rebuild.
+type Report struct {
+	// ID identifies the operation in the journal.
+	ID     string `json:"id"`
+	Target string `json:"target"`
+	// Domains holds one result per domain, sorted by name.
+	Domains    []DomainResult `json:"domains"`
+	UserErrors []UserError    `json:"user_errors,omitempty"`
+	Warnings   []string       `json:"warnings,omitempty"`
+	// Applied is set when the engine ran and finished without error.
+	Applied bool `json:"applied"`
+	// Generation is the live generation after the operation.
+	Generation string `json:"generation,omitempty"`
+	// Unchanged: the result equalled the live set; nginx was not reloaded.
+	Unchanged bool `json:"unchanged"`
+	// Reloaded: nginx confirmed the reload. False with Applied when nginx
+	// is not running; the set is used when it starts.
+	Reloaded bool `json:"reloaded"`
+	// Tests is the number of "nginx -t" runs.
+	Tests int `json:"tests"`
+}
+
+// Count returns how many domains have outcome o.
+func (r *Report) Count(o Outcome) int {
+	n := 0
+	for _, d := range r.Domains {
+		if d.Outcome == o {
+			n++
+		}
+	}
+	return n
+}
+
+// OK reports whether everything that was asked for succeeded.
+func (r *Report) OK() bool {
+	return r.Applied && len(r.UserErrors) == 0 &&
+		r.Count(OutcomeFailed) == 0 && r.Count(OutcomeNotApplied) == 0
+}
+
+// op is the state of one rebuild.
+type op struct {
+	p    *Pipeline
+	ctx  context.Context
+	log  *slog.Logger
+	srv  model.Server
+	rsrv render.Server
+	live map[string]bool
+	// liveGen is the live generation, "" if nothing was applied yet.
+	liveGen string
+	users   map[model.User]*userData
+
+	results map[model.Domain]*DomainResult
+	inputs  map[model.Domain]*render.Domain
+	remove  []model.Domain
+	// complete is cleared when some account could not be listed: the
+	// set of existing domains is then unknown, so nothing may be
+	// removed as stale.
+	complete bool
+	userErrs []UserError
+}
+
+type userData struct {
+	acct     Account
+	acctErr  error
+	settings model.Settings
+	setErr   error
+}
+
+// Rebuild generates the configuration of the target and applies it with
+// one test and one reload (A-5, A-6). A domain that fails at any stage
+// keeps its live configuration and does not stop the others (N-4).
+//
+// The error is non-nil only when the operation as a whole failed: bad
+// target, unreadable server data or settings, or an error of the engine.
+// Per-domain failures are in the report. Every step is written to the
+// journal (N-9).
+func (p *Pipeline) Rebuild(ctx context.Context, t Target) (rep *Report, err error) {
+	rep = &Report{ID: newID(), Target: t.String()}
+	log := p.cfg.Logger.With("component", "pipeline", "op", rep.ID)
+	start := time.Now()
+	log.Info("rebuild start", "target", rep.Target)
+	defer func() {
+		attrs := []any{
+			"duration_ms", time.Since(start).Milliseconds(),
+			"applied", rep.Applied, "unchanged", rep.Unchanged, "reloaded", rep.Reloaded,
+			"generation", rep.Generation, "tests", rep.Tests,
+			"ok", rep.Count(OutcomeApplied), "failed", rep.Count(OutcomeFailed),
+			"removed", rep.Count(OutcomeRemoved), "not_applied", rep.Count(OutcomeNotApplied),
+			"user_errors", len(rep.UserErrors),
+		}
+		if err != nil {
+			log.Error("rebuild failed", append(attrs, "error", err.Error())...)
+		} else {
+			log.Info("rebuild done", attrs...)
+		}
+	}()
+
+	if err := t.validate(); err != nil {
+		return rep, err
+	}
+	unlock, err := apply.Lock(ctx, p.cfg.LockPath)
+	if err != nil {
+		return rep, fmt.Errorf("pipeline: lock: %w", err)
+	}
+	defer func() { _ = unlock() }()
+
+	o := &op{
+		p: p, ctx: ctx, log: log, complete: true,
+		users:   map[model.User]*userData{},
+		results: map[model.Domain]*DomainResult{},
+		inputs:  map[model.Domain]*render.Domain{},
+	}
+	if err := o.prepareServer(); err != nil {
+		return rep, err
+	}
+	switch {
+	case t.All:
+		users, err := p.cfg.Source.Users(ctx)
+		if err != nil {
+			return rep, fmt.Errorf("pipeline: list accounts: %w", err)
+		}
+		for _, u := range dedup(users) {
+			o.addUser(u)
+		}
+	default:
+		for _, u := range dedup(t.Users) {
+			o.addUser(u)
+		}
+		for _, d := range dedup(t.Domains) {
+			o.addDomain(d)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return o.finish(rep), err
+	}
+
+	names := make([]model.Domain, 0, len(o.inputs))
+	for n := range o.inputs {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	domains := make([]render.Domain, 0, len(names))
+	for _, n := range names {
+		domains = append(domains, *o.inputs[n])
+	}
+	res, err := p.cfg.Renderer.All(&o.rsrv, domains)
+	if err != nil {
+		return o.finish(rep), fmt.Errorf("pipeline: %w", err)
+	}
+	for _, f := range res.Failed {
+		o.fail(f.Domain, StageRender, f.Err)
+	}
+	rep.Warnings = append(rep.Warnings, res.Warnings...)
+	for _, w := range res.Warnings {
+		log.Warn("render warning", "warning", w)
+	}
+
+	ch := res.Change
+	if t.All {
+		o.staleUnits()
+		// A full change removes everything not listed, so it is only
+		// safe when every domain rendered and every account was listed.
+		ch.Full = res.Change.Full && o.complete && o.failed() == 0
+	} else {
+		ch.Full = false
+	}
+	if o.liveGen == "" {
+		// Nothing is live yet, so there is nothing a full change could
+		// remove, and the engine requires the first change to be full.
+		ch.Full = true
+	}
+	if !ch.Full {
+		for _, d := range o.remove {
+			ch.Remove = append(ch.Remove, string(d))
+		}
+	}
+	if !t.All && len(ch.Units) == 0 && len(ch.Remove) == 0 {
+		log.Info("nothing to apply")
+		return o.finish(rep), nil
+	}
+
+	ares, aerr := p.cfg.Engine.Apply(ctx, ch)
+	if ares != nil {
+		rep.Tests = ares.Tests
+		for _, r := range ares.Rejected {
+			o.fail(model.Domain(r.Unit), StageNginx, errors.New(strings.TrimSpace(r.Output)))
+		}
+	}
+	switch {
+	case aerr == nil:
+		rep.Applied = true
+		rep.Generation = ares.Generation
+		rep.Unchanged = ares.Unchanged
+		rep.Reloaded = ares.Reloaded
+	case errors.Is(aerr, apply.ErrNoChange):
+		// Every changed domain was rejected; the live set stays as it is.
+		aerr = nil
+		rep.Applied = true
+		if st, serr := p.cfg.Engine.Status(); serr == nil {
+			rep.Generation = st.Live
+		}
+		rep.Unchanged = true
+	default:
+		o.abort(aerr)
+	}
+	o.finish(rep)
+	if aerr != nil {
+		return rep, fmt.Errorf("pipeline: %w", aerr)
+	}
+	return rep, nil
+}
+
+// prepareServer loads the server settings, the server data and the
+// application templates, and reads the live state.
+func (o *op) prepareServer() error {
+	p := o.p
+	srv, err := p.cfg.Store.LoadServer()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		o.log.Info("no server settings file; using built-in defaults")
+		srv = model.Server{}
+	case err != nil:
+		return fmt.Errorf("pipeline: server settings: %w", err)
+	}
+	o.srv = srv
+
+	sd, err := p.cfg.Source.Server(o.ctx)
+	if err != nil {
+		return fmt.Errorf("pipeline: server data: %w", err)
+	}
+	o.rsrv = p.cfg.Server
+	o.rsrv.Addresses = sd.Addresses
+	o.rsrv.Dedicated = sd.Dedicated
+	if sd.Apache != nil {
+		a := *sd.Apache
+		o.rsrv.Apache = &a
+	}
+	if p.cfg.Extras != nil {
+		apps, err := p.cfg.Extras.AppTemplates(o.ctx)
+		if err != nil {
+			return fmt.Errorf("pipeline: application templates: %w", err)
+		}
+		o.rsrv.AppTemplates = apps
+	}
+
+	st, err := p.cfg.Engine.Status()
+	if err != nil {
+		return fmt.Errorf("pipeline: live state: %w", err)
+	}
+	o.liveGen = st.Live
+	o.live = make(map[string]bool, len(st.Units))
+	for _, u := range st.Units {
+		o.live[u] = true
+	}
+	return nil
+}
+
+// user loads an account and its settings layer once per operation.
+func (o *op) user(u model.User) *userData {
+	if ud, ok := o.users[u]; ok {
+		return ud
+	}
+	ud := &userData{}
+	ud.acct, ud.acctErr = o.p.cfg.Source.Account(o.ctx, u)
+	if ud.acctErr == nil && ud.acct.User != u {
+		ud.acctErr = fmt.Errorf("source returned account %q for %q", ud.acct.User, u)
+	}
+	ud.settings, ud.setErr = o.p.cfg.Store.LoadUser(u)
+	if errors.Is(ud.setErr, fs.ErrNotExist) {
+		// No user layer: the user inherits everything from the server.
+		ud.settings, ud.setErr = model.Settings{}, nil
+	}
+	o.users[u] = ud
+	return ud
+}
+
+func (o *op) addUser(u model.User) {
+	ud := o.user(u)
+	if ud.acctErr != nil {
+		o.complete = false
+		msg := ud.acctErr.Error()
+		if errors.Is(ud.acctErr, ErrNotFound) {
+			msg = "account not found in cPanel data"
+		}
+		o.userErrs = append(o.userErrs, UserError{User: u, Error: msg})
+		o.log.Warn("account failed", "user", u, "error", ud.acctErr.Error())
+		return
+	}
+	for i := range ud.acct.Domains {
+		o.prepare(u, ud, &ud.acct.Domains[i])
+	}
+}
+
+func (o *op) addDomain(d model.Domain) {
+	if _, ok := o.results[d]; ok {
+		return
+	}
+	owner, err := o.p.cfg.Source.Owner(o.ctx, d)
+	if errors.Is(err, ErrNotFound) {
+		if o.live[string(d)] {
+			o.removeDomain(d, "")
+			return
+		}
+		o.fail(d, StageSource, errors.New("domain not found in cPanel data and not configured"))
+		return
+	}
+	if err != nil {
+		o.fail(d, StageSource, err)
+		return
+	}
+	ud := o.user(owner)
+	if ud.acctErr != nil {
+		o.result(d).User = owner
+		o.fail(d, StageSource, fmt.Errorf("account %q: %w", owner, ud.acctErr))
+		return
+	}
+	for i := range ud.acct.Domains {
+		if ud.acct.Domains[i].Name == d {
+			o.prepare(owner, ud, &ud.acct.Domains[i])
+			return
+		}
+	}
+	o.result(d).User = owner
+	o.fail(d, StageSource, fmt.Errorf("account %q does not list the domain", owner))
+}
+
+func (o *op) removeDomain(d model.Domain, u model.User) {
+	r := o.result(d)
+	r.User, r.Outcome = u, OutcomeRemoved
+	o.remove = append(o.remove, d)
+	o.log.Info("domain removed", "domain", d)
+}
+
+func (o *op) result(d model.Domain) *DomainResult {
+	r, ok := o.results[d]
+	if !ok {
+		r = &DomainResult{Domain: d, Outcome: OutcomeApplied}
+		o.results[d] = r
+	}
+	return r
+}
+
+func (o *op) fail(d model.Domain, stage Stage, err error) {
+	r := o.result(d)
+	if r.Outcome == OutcomeFailed {
+		return // keep the first, most specific error
+	}
+	r.Outcome, r.Stage, r.Error = OutcomeFailed, stage, err.Error()
+	delete(o.inputs, d)
+	o.log.Warn("domain failed", "domain", d, "user", r.User, "stage", stage, "error", r.Error)
+}
+
+func (o *op) failed() int {
+	n := 0
+	for _, r := range o.results {
+		if r.Outcome == OutcomeFailed {
+			n++
+		}
+	}
+	return n
+}
+
+// prepare builds the generator input of one domain.
+func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
+	d := sd.Name
+	if r, ok := o.results[d]; ok {
+		if r.User != u {
+			// Two accounts claim the same domain; neither may win by
+			// accident of order.
+			o.fail(d, StageSource, fmt.Errorf("domain is listed by accounts %q and %q", r.User, u))
+		}
+		return
+	}
+	if err := d.Validate(); err != nil {
+		o.fail(d, StageSource, err)
+		return
+	}
+	r := o.result(d)
+	r.User = u
+	if ud.setErr != nil {
+		o.fail(d, StageSettings, fmt.Errorf("user settings: %w", ud.setErr))
+		return
+	}
+	ds, err := o.p.cfg.Store.LoadDomain(d)
+	if errors.Is(err, fs.ErrNotExist) {
+		// An unregistered domain must not silently get the default mode
+		// (M-4, M-5): it is registered when it is created or at the first
+		// installation.
+		o.fail(d, StageSettings, errors.New("domain has no settings file (not registered)"))
+		return
+	}
+	if err != nil {
+		o.fail(d, StageSettings, err)
+		return
+	}
+	eff := model.Resolve(o.srv, ud.settings, ds)
+	r.Mode = eff.Mode.Value
+	in := &render.Domain{
+		Name:     d,
+		Aliases:  sd.Aliases,
+		Kind:     sd.Kind,
+		User:     u,
+		DocRoot:  sd.DocRoot,
+		IPs:      sd.IPs,
+		TLS:      sd.TLS,
+		Settings: eff,
+	}
+	if o.p.cfg.Extras != nil {
+		ex, err := o.p.cfg.Extras.Domain(o.ctx, u, d, eff)
+		if err != nil {
+			o.fail(d, StageExtras, err)
+			return
+		}
+		in.PHPSocket, in.Admin, in.Client = ex.PHPSocket, ex.Admin, ex.Client
+	}
+	o.inputs[d] = in
+}
+
+// staleUnits marks live domains that are no longer in the cPanel data for
+// removal. Only for "all", and only when every account was listed.
+func (o *op) staleUnits() {
+	if !o.complete {
+		if len(o.live) > 0 {
+			o.log.Warn("not removing stale domains: some accounts could not be listed")
+		}
+		return
+	}
+	ids := make([]string, 0, len(o.live))
+	for id := range o.live {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if _, ok := o.results[model.Domain(id)]; !ok {
+			o.removeDomain(model.Domain(id), "")
+		}
+	}
+}
+
+// abort marks every domain that was waiting for the engine as not applied.
+func (o *op) abort(err error) {
+	for _, r := range o.results {
+		if r.Outcome == OutcomeApplied || r.Outcome == OutcomeRemoved {
+			r.Outcome, r.Stage, r.Error = OutcomeNotApplied, StageApply, err.Error()
+		}
+	}
+}
+
+func (o *op) finish(rep *Report) *Report {
+	if rep.Domains != nil {
+		return rep
+	}
+	names := make([]model.Domain, 0, len(o.results))
+	for n := range o.results {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	rep.Domains = make([]DomainResult, 0, len(names))
+	for _, n := range names {
+		rep.Domains = append(rep.Domains, *o.results[n])
+	}
+	rep.UserErrors = o.userErrs
+	return rep
+}
+
+func dedup[T comparable](in []T) []T {
+	seen := make(map[T]bool, len(in))
+	out := make([]T, 0, len(in))
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func newID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
