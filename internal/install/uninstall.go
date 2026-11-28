@@ -107,7 +107,9 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 		}
 		return false, nil
 	})
-	for _, p := range append([]string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt}, in.ownDirs(st)...) {
+	// disable removed the mod_remoteip file; this is for a state file that
+	// was lost.
+	for _, p := range append([]string{in.p.RemoteIP, in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt}, in.ownDirs(st)...) {
 		remove("remove "+p, func(context.Context) (bool, error) {
 			if !exists(in.sys, p) {
 				return false, nil

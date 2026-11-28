@@ -23,6 +23,8 @@
 //   - /etc/userdomains: the account that owns a name.
 //   - /var/cpanel/cpanel.config and /var/cpanel/mainip: where Apache
 //     listens.
+//   - /etc/apache2/conf/httpd.conf: the address families Apache listens
+//     on ("Listen" lines), which nginx takes over.
 //   - "whmapi1 listips": which addresses are dedicated.
 package cpanel
 
@@ -50,6 +52,8 @@ const (
 	tlsDir       = "var/cpanel/ssl/apache_tls"
 	cpanelConfig = "var/cpanel/cpanel.config"
 	mainIPFile   = "var/cpanel/mainip"
+	httpdConf    = "etc/apache2/conf/httpd.conf"
+	ifInet6      = "proc/net/if_inet6"
 	userDomains  = "etc/userdomains"
 )
 

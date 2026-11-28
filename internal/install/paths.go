@@ -48,6 +48,8 @@ type Paths struct {
 	Unit     string
 	TmpFiles string
 	Chkserv  string // /etc/chkserv.d
+	// RemoteIP makes Apache take the visitor address from nginx (M-6).
+	RemoteIP string
 
 	// Files read for the checks.
 	OSRelease     string
@@ -59,6 +61,8 @@ type Paths struct {
 	RebuildHTTPDConf string
 	RestartHTTPD     string
 	RestartChkservd  string
+	// HTTPD is Apache's binary; "httpd -t" checks its configuration.
+	HTTPD string
 }
 
 // DefaultPaths returns the paths of a production server. The layout under
@@ -83,6 +87,10 @@ func DefaultPaths() Paths {
 		Unit:     "/etc/systemd/system/" + UnitName,
 		TmpFiles: "/etc/tmpfiles.d/" + n + ".conf",
 		Chkserv:  "/etc/chkserv.d",
+		// EasyApache 4 documents /etc/apache2/conf.d/ for custom
+		// configuration files (docs/install.md, "Visitor address in
+		// Apache").
+		RemoteIP: "/etc/apache2/conf.d/" + n + "-remoteip.conf",
 
 		OSRelease:     "/etc/os-release",
 		CPanelVersion: "/usr/local/cpanel/version",
@@ -93,6 +101,9 @@ func DefaultPaths() Paths {
 		RebuildHTTPDConf: "/usr/local/cpanel/scripts/rebuildhttpdconf",
 		RestartHTTPD:     "/usr/local/cpanel/scripts/restartsrv_httpd",
 		RestartChkservd:  "/usr/local/cpanel/scripts/restartsrv_chkservd",
+		// Observed on the test server: "httpd -V" names
+		// /etc/apache2/conf/httpd.conf as its configuration.
+		HTTPD: "/usr/sbin/httpd",
 	}
 }
 

@@ -42,8 +42,8 @@ type Config struct {
 	Extras Extras
 	// Renderer generates the configuration. Required.
 	Renderer *render.Renderer
-	// Server is the server input of the generator. Addresses, Dedicated
-	// and, when the source sets it, Apache are replaced with the source
+	// Server is the server input of the generator. Addresses, IPv6,
+	// Dedicated and, when the source sets it, Apache are replaced with the source
 	// data; AppTemplates with Extras.AppTemplates when Extras is set.
 	Server render.Server
 	// Engine validates and applies the result (A-5). Required.
@@ -488,6 +488,7 @@ func (o *op) prepareServer() error {
 	o.rsrv.Cache = srv.Cache // server cache switches and values (C-1, C-2, C-7)
 	o.rsrv.DomainState = srv.DomainState
 	o.rsrv.Addresses = sd.Addresses
+	o.rsrv.IPv6 = sd.IPv6
 	o.rsrv.Dedicated = sd.Dedicated
 	if sd.Apache != nil {
 		a := *sd.Apache
