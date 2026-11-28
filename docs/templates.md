@@ -23,6 +23,8 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `domains/<domain>/https-rewrite.conf` | Admin rewrite rules for HTTPS (T-6). |
 | `domains/<domain>/https-include.conf` | Admin include for HTTPS (T-6). |
 | `domains/<domain>/client.conf` | Client rules (T-7), normalized by `internal/userrules`. |
+| `state/http.conf` | Request limit zones of the domain states (U-14, [domain-state.md](domain-state.md)). Built-in only. |
+| `domains/<domain>/limit.conf` | Request limit of a request-limited domain; one of the firewall includes. |
 
 A per-domain file exists only when its text is not empty. The files of one
 domain form one apply unit, so a broken domain does not block the others
@@ -44,6 +46,9 @@ the nginx documentation; the templates link the pages they rely on.
   included in place of the default `location /`.
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
   `firewall`, `firewall_http`, `includes`, `proxy`.
+- `state/blocked.conf.tmpl`: a blocked domain (U-16) whatever its mode:
+  every name answers 444 ([domain-state.md](domain-state.md)). It cannot be
+  replaced by a custom template.
 
 All modes set `root` to the document root and `disable_symlinks if_not_owner`
 ([disable_symlinks](https://nginx.org/en/docs/http/ngx_http_core_module.html#disable_symlinks)):
@@ -272,7 +277,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].AdminRewrite` | Arg or nil | Include path of the admin rewrite file for this scheme. |
 | `.Servers[].AdminInclude` | Arg or nil | Include path of the admin include file for this scheme. |
 | `.Servers[].ClientRules` | Arg or nil | Include path of the client rules (same file for both schemes). |
-| `.Servers[].Firewall[]` | list of Arg | Firewall include paths for this server block: the common file first, then the domain's own if it turns any feature on (S-6). Use the `firewall` helper. |
+| `.Servers[].Firewall[]` | list of Arg | Firewall include paths for this server block: the common file first, then the domain's own if it turns any feature on (S-6), then the request limit file of a request-limited domain (U-14). Use the `firewall` helper. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |

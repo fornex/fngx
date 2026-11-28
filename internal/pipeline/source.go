@@ -72,6 +72,13 @@ type Domain struct {
 	IPs []netip.Addr
 	// TLS is the installed certificate, nil if there is none.
 	TLS *render.TLS
+	// ServiceName is the cPanel service name of the domain, empty if it has
+	// none or it equals Name. Assumption, to be confirmed by the reader of
+	// the real cPanel data: it is "data.userdata.servername" in the output
+	// of "whmapi1 domainuserdata domain=<domain>" (seen in the customer's
+	// billing task, not in the cPanel documentation). It answers 444 while
+	// the domain is blocked (U-16).
+	ServiceName model.Domain
 }
 
 // Extras provides the generator input that comes neither from cPanel nor

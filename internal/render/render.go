@@ -45,9 +45,10 @@ type Config struct {
 // Renderer turns server and domain input into nginx configuration files
 // for internal/apply (A-4). It is safe for concurrent use.
 type Renderer struct {
-	main   *template.Template
-	vhost  map[model.Mode]*template.Template
-	custom map[model.Mode]bool
+	main    *template.Template
+	vhost   map[model.Mode]*template.Template
+	custom  map[model.Mode]bool
+	blocked *template.Template // U-16
 }
 
 func funcs() template.FuncMap {
@@ -74,7 +75,15 @@ func New(cfg Config) (*Renderer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("render: built-in main.conf.tmpl: %w", err)
 	}
-	r := &Renderer{main: mainTpl, vhost: map[model.Mode]*template.Template{}, custom: map[model.Mode]bool{}}
+	blockedText, err := builtinFS.ReadFile(builtinDir + "/" + blockedTemplate)
+	if err != nil {
+		return nil, err
+	}
+	blockedTpl, err := template.Must(base.Clone()).New(blockedTemplate).Parse(string(blockedText))
+	if err != nil {
+		return nil, fmt.Errorf("render: built-in %s: %w", blockedTemplate, err)
+	}
+	r := &Renderer{main: mainTpl, vhost: map[model.Mode]*template.Template{}, custom: map[model.Mode]bool{}, blocked: blockedTpl}
 
 	customText := map[model.Mode]string{}
 	if cfg.Custom != nil {
@@ -159,6 +168,11 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 		}
 		files = append(files, apply.File{Path: f.path, Data: []byte(text)})
 	}
+	stateText, err := execState("http.conf.tmpl", buildStateHTTP(s))
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, apply.File{Path: stateHTTPFile, Data: []byte(stateText)})
 	for _, p := range []string{proxySnippet, fcgiSnippet} {
 		data, err := builtinFS.ReadFile(builtinDir + "/" + p)
 		if err != nil {
@@ -196,12 +210,20 @@ func (r *Renderer) domain(s *Server, d *Domain, buf *bytes.Buffer) (apply.Unit, 
 	if err := d.Validate(s); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
 	}
+	if buf == nil {
+		buf = new(bytes.Buffer)
+	}
+	buf.Reset()
+	if d.Settings.State.Blocked {
+		// U-16: nothing of the mode, the firewall or the rules is rendered.
+		if err := r.renderBlocked(s, d, buf); err != nil {
+			return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
+		}
+		return apply.Unit{ID: string(d.Name), Files: []apply.File{{Path: vhostPath(d.Name), Data: bytes.Clone(buf.Bytes())}}}, nil
+	}
 	v, extra, err := buildVhost(s, d)
 	if err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
-	}
-	if buf == nil {
-		buf = new(bytes.Buffer)
 	}
 	buf.Reset()
 	if err := r.vhost[d.Settings.Mode.Value].Execute(buf, v); err != nil {
@@ -292,7 +314,11 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 			continue
 		}
 		res.Change.Units = append(res.Change.Units, u)
-		for _, n := range append([]model.Domain{d.Name}, d.Aliases...) {
+		names := append([]model.Domain{d.Name}, d.Aliases...)
+		if d.Settings.State.Blocked {
+			names = append(names, d.ServiceNames...)
+		}
+		for _, n := range names {
 			if prev, ok := owner[n]; ok && prev != d.Name {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("server name %q is used by both %q and %q", n, prev, d.Name))
 				continue

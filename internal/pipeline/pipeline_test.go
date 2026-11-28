@@ -109,6 +109,8 @@ type fxDomain struct {
 	DocRoot   string            `json:"docroot"`
 	PHPSocket string            `json:"php_socket,omitempty"`
 	Admin     map[string]string `json:"admin,omitempty"`
+	// ServiceName is the cPanel service name (U-16).
+	ServiceName string `json:"service_name,omitempty"`
 }
 
 func baseFixture() *fx {

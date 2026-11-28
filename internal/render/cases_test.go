@@ -208,6 +208,43 @@ var cases = []renderCase{
 		})
 		return e.baseServer(), d
 	}},
+	// Domain states (U-14, U-16, decisions 28, 29).
+	{"proxy-blocked-tls", func(t testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.net", model.ModeProxy)
+		d.Aliases = []model.Domain{"www.example.net", "parked.example"}
+		d.ServiceNames = []model.Domain{"example.main.example", "www.example.net"}
+		d.TLS = e.tls("example.net")
+		d.Admin = adminRules
+		d.Client = clientSimpleRules(t)
+		d.Settings.Firewall = firewallFull()
+		d.Settings.State = model.StateEffective{Blocked: true, RequestLimited: true}
+		return e.baseServer(), d
+	}},
+	{"nginx-blocked-dedicated", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.org", model.ModeNginx)
+		d.IPs = []netip.Addr{e.dedicated4}
+		d.PHPSocket = "" // blocking works without the PHP-FPM pool
+		d.Settings.State.Blocked = true
+		return e.baseServer(), d
+	}},
+	{"hybrid-limited-firewall", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.com", model.ModeHybrid)
+		d.TLS = e.tls("example.com")
+		d.ServiceNames = []model.Domain{"example.main.example"} // not served unless blocked
+		d.Settings.Firewall = resolveFirewall(model.FirewallSettings{ReqIP: ptr(true), Scanners: ptr(true)})
+		d.Settings.State.RequestLimited = true
+		return e.baseServer(), d
+	}},
+	{"nginx-limited-custom-profile", func(t testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		s.DomainState = model.ServerDomainState{
+			LimitIPBurst: ptr(3), LimitHostBurst: ptr(1), LimitStatus: ptr(503),
+		}
+		d := e.domain("example.org", model.ModeNginx)
+		d.Client = clientRules(t)
+		d.Settings.State.RequestLimited = true
+		return s, d
+	}},
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -276,6 +313,14 @@ var mainCases = []mainCase{
 	{"main-firewall", func(e *env) Server { // S-5, S-6, U-3
 		s := e.baseServer()
 		s.Firewall = serverFirewallFull()
+		return s
+	}},
+	{"main-state-profile", func(e *env) Server { // U-14, decision 29
+		s := e.baseServer()
+		s.StaticExtensions = nil
+		s.DomainState = model.ServerDomainState{
+			LimitIPRate: ptr(model.Rate("2r/s")), LimitHostRate: ptr(model.Rate("600r/m")), LimitZoneSizeMB: ptr(4),
+		}
 		return s
 	}},
 }

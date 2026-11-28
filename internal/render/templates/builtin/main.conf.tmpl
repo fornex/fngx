@@ -85,5 +85,8 @@ http {
     # Firewall, http level (S-5, S-6).
     include firewall/http.conf;
 
+    # Request limit of the domain states (U-14).
+    include state/http.conf;
+
     include vhosts/*.conf;
 }

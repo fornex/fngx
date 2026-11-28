@@ -243,6 +243,11 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	limitFiles, limitInc, err := buildLimitDomain(s, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, fwServer = append(files, limitFiles...), append(fwServer, limitInc...)
 	v.FirewallHTTP = fwHTTP
 	file := func(name, text string) *Arg {
 		if strings.TrimSpace(text) == "" {

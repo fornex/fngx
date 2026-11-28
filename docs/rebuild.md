@@ -43,6 +43,9 @@ takes `-json`. `-settings` and `-root` must differ: each holds a `.lock`.
 
 All default paths are proposals awaiting a decision.
 
+`fngx domain block|limit on|off DOMAIN` changes a domain state and rebuilds
+the domain the same way; see [domain-state.md](domain-state.md).
+
 ## What one rebuild does
 
 1. Takes the lock `SETTINGS/.lock`, so operations run one at a time and in

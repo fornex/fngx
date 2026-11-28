@@ -18,7 +18,7 @@ func TestFieldRegistry(t *testing.T) {
 	var tags []Field
 	for _, sf := range reflect.VisibleFields(reflect.TypeFor[Settings]()) {
 		if sf.Anonymous {
-			continue // the embedded FirewallSettings; its fields follow
+			continue // the embedded FirewallSettings and DomainState; their fields follow
 		}
 		if sf.Type.Kind() != reflect.Pointer {
 			t.Errorf("field %s must be a pointer so unset is distinguishable", sf.Name)
@@ -29,12 +29,12 @@ func TestFieldRegistry(t *testing.T) {
 	if !slices.Equal(tags, Fields()) {
 		t.Fatalf("Settings JSON keys %v != Fields() %v", tags, Fields())
 	}
-	n := reflect.TypeFor[Effective]().NumField() - 1 + reflect.TypeFor[FirewallEffective]().NumField()
+	n := reflect.TypeFor[Effective]().NumField() - 2 + reflect.TypeFor[FirewallEffective]().NumField() + reflect.TypeFor[StateEffective]().NumField()
 	if n != len(Fields()) {
 		t.Fatalf("Effective has %d fields, want %d", n, len(Fields()))
 	}
 	full := Settings{Mode: ptr(ModeProxy), PHPVersion: ptr(PHPVersion("x")), AppTemplate: ptr(TemplateNone), Cache: ptr(false),
-		FirewallSettings: fullFirewall()}
+		FirewallSettings: fullFirewall(), DomainState: DomainState{Blocked: ptr(false), RequestLimited: ptr(false)}}
 	if d := (Settings{}).Diff(full); !slices.Equal(d, Fields()) {
 		t.Fatalf("Diff does not cover every field: %v", d)
 	}

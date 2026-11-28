@@ -259,6 +259,7 @@ type op struct {
 	// removed as stale.
 	complete bool
 	userErrs []UserError
+	warnings []string
 }
 
 type userData struct {
@@ -276,7 +277,12 @@ type userData struct {
 // target, unreadable server data or settings, or an error of the engine.
 // Per-domain failures are in the report. Every step is written to the
 // journal (N-9).
-func (p *Pipeline) Rebuild(ctx context.Context, t Target) (rep *Report, err error) {
+func (p *Pipeline) Rebuild(ctx context.Context, t Target) (*Report, error) {
+	return p.run(ctx, t, nil)
+}
+
+// run is Rebuild with an optional hook.
+func (p *Pipeline) run(ctx context.Context, t Target, h *hook) (rep *Report, err error) {
 	rep = &Report{ID: newID(), Target: t.String()}
 	log := p.cfg.Logger.With("component", "pipeline", "op", rep.ID)
 	start := time.Now()
@@ -306,6 +312,31 @@ func (p *Pipeline) Rebuild(ctx context.Context, t Target) (rep *Report, err erro
 	}
 	defer func() { _ = unlock() }()
 
+	if h != nil {
+		if err := h.before(log); err != nil {
+			return rep, err
+		}
+		// Runs before the deferred unlock: the hook finishes under the
+		// lock.
+		defer func() { err = h.after(rep, err, log) }()
+	}
+	return p.rebuild(ctx, t, rep, log)
+}
+
+// hook runs code of another operation under the lock of a rebuild, so
+// that a settings change and the rebuild that applies it cannot be
+// interleaved with another operation (A-6).
+type hook struct {
+	// before runs after the lock is taken and before anything is read. An
+	// error stops the operation.
+	before func(log *slog.Logger) error
+	// after runs when the rebuild has finished, still under the lock. It
+	// returns the error of the operation.
+	after func(rep *Report, err error, log *slog.Logger) error
+}
+
+// rebuild is Rebuild after the lock is taken.
+func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog.Logger) (*Report, error) {
 	o := &op{
 		p: p, ctx: ctx, log: log, complete: true,
 		users:   map[model.User]*userData{},
@@ -450,6 +481,7 @@ func (o *op) prepareServer() error {
 		return fmt.Errorf("pipeline: server data: %w", err)
 	}
 	o.rsrv = p.cfg.Server
+	o.rsrv.DomainState = srv.DomainState
 	o.rsrv.Addresses = sd.Addresses
 	o.rsrv.Dedicated = sd.Dedicated
 	if sd.Apache != nil {
@@ -632,6 +664,13 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		TLS:      sd.TLS,
 		Settings: eff,
 	}
+	if eff.State.Blocked {
+		// A blocked domain needs neither PHP-FPM nor rules, so a broken
+		// extra input cannot keep it from being blocked (U-16).
+		in.ServiceNames = o.serviceNames(ud, sd)
+		o.inputs[d] = in
+		return
+	}
 	if o.p.cfg.Extras != nil {
 		ex, err := o.p.cfg.Extras.Domain(o.ctx, u, d, eff)
 		if err != nil {
@@ -695,6 +734,7 @@ func (o *op) finish(rep *Report) *Report {
 		rep.Domains = append(rep.Domains, *o.results[n])
 	}
 	rep.UserErrors = o.userErrs
+	rep.Warnings = append(rep.Warnings, o.warnings...)
 	return rep
 }
 
