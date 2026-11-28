@@ -1,0 +1,7 @@
+*: nobody
+addon.example.com: user1
+example.com: user1
+example.info: user2
+example.net: user1
+example.org: user1
+shop.example.com: user1

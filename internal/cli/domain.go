@@ -55,7 +55,7 @@ func runDomain(args []string, stdout, stderr io.Writer) int {
 	var p paths
 	fs := newCmdFlags("domain", stderr, domainUsage)
 	p.register(fs)
-	source := fs.String("source", "", "cPanel data as a fixture JSON file (required by block and limit until the cPanel reader exists)")
+	source := fs.String("source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
 	templates := fs.String("templates", "", "directory with custom <mode>.conf.tmpl templates (T-3)")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	pos, code, ok := parseInterleaved(fs, args)
@@ -109,9 +109,6 @@ func runDomain(args []string, stdout, stderr io.Writer) int {
 	if field == "" {
 		res, err = domainState(&p, d)
 	} else {
-		if *source == "" {
-			return usageErr(errors.New("-source is required: reading cPanel data directly is not implemented yet"))
-		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		res, err = setDomainState(ctx, &p, *source, *templates, d, field, on)

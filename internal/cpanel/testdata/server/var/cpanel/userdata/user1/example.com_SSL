@@ -1,0 +1,18 @@
+---
+documentroot: /home/user1/public_html
+group: user1
+hascgi: '0'
+homedir: /home/user1
+ip: 192.0.2.10
+ipv6: ~
+owner: root
+phpopenbasedirprotect: ~
+port: '443'
+secruleengineoff: ~
+serveradmin: webmaster@example.com
+serveralias: example.net mail.example.net mail.example.com www.example.net www.example.com
+servername: example.com
+ssl: '1'
+usecanonicalname: 'Off'
+user: user1
+userdirprotect: ''

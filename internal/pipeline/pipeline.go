@@ -641,7 +641,22 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 	}
 	r := o.result(d)
 	r.User = u
+	if sd.Err != nil && sd.DocRoot == "" {
+		// The source could not read this domain; it keeps its live
+		// configuration and the other domains go on (N-4).
+		o.fail(d, StageSource, sd.Err)
+		return
+	}
 	ds, err := o.p.cfg.Store.LoadDomain(d)
+	if sd.Err != nil && err == nil && ds.Blocked != nil && *ds.Blocked {
+		// Only part of the data is missing (an address or the
+		// certificate); blocking needs only the names, and must not wait
+		// for the rest (U-16).
+		o.warn(fmt.Sprintf("domain %q is blocked with incomplete cPanel data: %v", d, sd.Err))
+	} else if sd.Err != nil {
+		o.fail(d, StageSource, sd.Err)
+		return
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		// An unregistered domain must not silently get the default mode
 		// (M-4, M-5): it is registered when it is created or at the first

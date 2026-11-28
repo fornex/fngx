@@ -146,7 +146,4 @@ func TestDomainCommandErrors(t *testing.T) {
 			t.Errorf("%v: %d %q", args, code, out)
 		}
 	}
-	if code, _, errOut := e.run("domain", append(e.args, "block", "on", "b.test")...); code != ExitUsage || !strings.Contains(errOut, "-source") {
-		t.Errorf("without -source: %d %s", code, errOut)
-	}
 }

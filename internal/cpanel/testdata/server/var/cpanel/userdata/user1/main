@@ -1,0 +1,9 @@
+---
+addon_domains:
+  example.org: addon.example.com
+main_domain: example.com
+parked_domains:
+  - example.net
+sub_domains:
+  - shop.example.com
+  - addon.example.com
