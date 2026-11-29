@@ -64,12 +64,14 @@ type SiteDomainData struct {
 // domain's pool. Other accounts' directories are not served (customer,
 // 29.11.2026): their PHP would run in this owner's pool.
 type UserdirData struct {
-	Exact   Arg  // /~<owner>, redirected to Prefix
-	Prefix  Arg  // /~<owner>/, for "location ^~"
-	Alias   Arg  // <public_html>/
-	PHPPass Arg  // fastcgi_pass target
-	Snippet Arg  // FastCGI parameters for alias locations
-	Limit   *Arg // request limit include of a request-limited domain
+	Exact   Arg // /~<owner>, redirected to Prefix
+	Prefix  Arg // /~<owner>/, for "location ^~"
+	Alias   Arg // <public_html>/
+	PHPPass Arg // fastcgi_pass target
+	// ReadTimeout is the domain's fastcgi_read_timeout (PHP-5), or nil.
+	ReadTimeout *Arg
+	Snippet     Arg  // FastCGI parameters for alias locations
+	Limit       *Arg // request limit include of a request-limited domain
 }
 
 // RedirectData is the root of domains/<d>/redirect-<scheme>.conf.
@@ -283,7 +285,7 @@ func buildSiteDomain(s *Server, d *Domain, limit *Arg) (files []includeFile, sit
 		HotlinkVar: siteVar("hotlink"),
 		Autoindex:  e.Autoindex.Value && mode == model.ModeNginx,
 	}
-	if e.Userdir.Value && mode == model.ModeNginx && d.UserDir != "" {
+	if userdirOn(d) {
 		data.Userdir = &UserdirData{
 			Exact:   mustArg("userdir", "/~"+string(d.User)),
 			Prefix:  mustArg("userdir", "/~"+string(d.User)+"/"),
@@ -291,6 +293,9 @@ func buildSiteDomain(s *Server, d *Domain, limit *Arg) (files []includeFile, sit
 			PHPPass: mustArg("php socket", "unix:"+d.PHPSocket),
 			Snippet: mustArg("include", fcgiUserdirSnippet),
 			Limit:   limit,
+		}
+		if t := d.Settings.PHP.FCGIReadTimeout.Value; t > 0 {
+			data.Userdir.ReadTimeout = argPtr(mustArg("fastcgi read timeout", strconv.Itoa(t)+"s"))
 		}
 	}
 	if exts := s.Site.Values().HotlinkExtensions; e.Hotlink.Value && len(exts) > 0 {

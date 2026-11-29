@@ -21,6 +21,7 @@ location ^~ /~alice/ {
         }
         fastcgi_pass unix:/run/php-fpm/example.org.sock;
         include snippets/fastcgi-userdir.conf;
+        fastcgi_read_timeout 300s;
         include domains/example.org/limit.conf;
     }
 }
@@ -57,6 +58,7 @@ server {
     location ~ \.php$ {
         try_files $uri =404;
         fastcgi_pass unix:/run/php-fpm/example.org.sock;
+        fastcgi_read_timeout 300s;
         include snippets/fastcgi.conf;
         include domains/example.org/limit.conf;
     }

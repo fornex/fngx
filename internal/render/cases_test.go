@@ -336,6 +336,7 @@ var cases = []renderCase{
 		d := e.domain("example.org", model.ModeNginx)
 		d.UserDir = e.home + "/alice/public_html"
 		d.Settings.Site = siteEffective(model.SiteSettings{Userdir: ptr(true)})
+		d.Settings.PHP.FCGIReadTimeout.Value = 300
 		d.Settings.State.RequestLimited = true
 		return e.baseServer(), d
 	}},

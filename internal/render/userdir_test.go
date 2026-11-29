@@ -37,6 +37,7 @@ func TestUserdirRender(t *testing.T) {
 	}
 	d := e.domain("example.com", model.ModeNginx)
 	d.UserDir = "/home/alice/public html"
+	d.Settings.Site = siteEffective(model.SiteSettings{Userdir: ptr(true)})
 	if _, err := r.Domain(&s, &d); err == nil {
 		t.Error("unsafe userdir path accepted") // N-6
 	}
@@ -56,5 +57,33 @@ func TestUserdirFastCGI(t *testing.T) {
 	}
 	if _, err := userdirFastCGI([]byte("fastcgi_param X y;\n")); err == nil {
 		t.Error("snippet without SCRIPT_FILENAME accepted")
+	}
+}
+
+// A client location with the userdir's path would fail nginx -t for the
+// domain: refused with a clear message while userdir is rendered (U-5, T-7).
+func TestUserdirClientConflict(t *testing.T) {
+	r := newRenderer(t)
+	e := goldenEnv()
+	s := e.baseServer()
+	for _, rule := range []string{"location /~alice/ { return 204; }", "location ^~ /~alice/ { return 204; }", "location = /~alice { return 204; }"} {
+		d := e.domain("example.com", model.ModeNginx)
+		d.UserDir = "/home/alice/public_html"
+		d.Client = parseClientRules(t, rule+"\n")
+		d.Settings.Site = siteEffective(model.SiteSettings{Userdir: ptr(true)})
+		if _, err := r.Domain(&s, &d); err == nil || !strings.Contains(err.Error(), "defined by the template") {
+			t.Errorf("%s: %v", rule, err)
+		}
+		d.Settings.Site = siteEffective(model.SiteSettings{})
+		if _, err := r.Domain(&s, &d); err != nil {
+			t.Errorf("%s without userdir: %v", rule, err)
+		}
+	}
+	// A home directory the generator cannot print fails only when used.
+	d := e.domain("example.com", model.ModeProxy)
+	d.UserDir = "/home/alice/public html"
+	d.Settings.Site = siteEffective(model.SiteSettings{Userdir: ptr(true)})
+	if _, err := r.Domain(&s, &d); err != nil {
+		t.Errorf("unused userdir path checked: %v", err)
 	}
 }

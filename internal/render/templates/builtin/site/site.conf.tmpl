@@ -55,6 +55,9 @@ location ^~ {{.Prefix}} {
         }
         fastcgi_pass {{.PHPPass}};
         include {{.Snippet}};
+{{- with .ReadTimeout}}
+        fastcgi_read_timeout {{.}};
+{{- end}}
 {{- with .Limit}}
         include {{.}};
 {{- end}}

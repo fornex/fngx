@@ -41,6 +41,7 @@ func TestUserdirLive(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(on.UserDir, "page.html"), "alice's page")
 	writeFile(t, filepath.Join(on.UserDir, "x.php"), "<?php")
+	writeFile(t, filepath.Join(on.UserDir, "sub", "index.php"), "<?php")
 	writeFile(t, filepath.Join(on.UserDir, ".secret"), "secret")
 	writeFile(t, filepath.Join(te.home, "bob", "public_html", "page.html"), "bob's page")
 
@@ -72,6 +73,8 @@ func TestUserdirLive(t *testing.T) {
 	expect(t, c, url("ud.example", "/~alice/page.html"), 200, "alice's page")
 	expect(t, c, url("ud.example", "/~alice/x.php"), 200, "php script="+filepath.Join(on.UserDir, "x.php"))
 	expect(t, c, url("ud.example", "/~alice/missing.php"), 404, "")
+	// The index file reaches the pool through the nested PHP location.
+	expect(t, c, url("ud.example", "/~alice/sub/"), 200, "php script="+filepath.Join(on.UserDir, "sub", "index.php"))
 	expect(t, c, url("ud.example", "/~alice/.secret"), 403, "")
 	expect(t, c, url("ud.example", "/~bob/page.html"), 404, "")
 	expect(t, c, url("noud.example", "/~alice/page.html"), 404, "")
