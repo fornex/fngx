@@ -251,6 +251,9 @@ func (r *Renderer) domain(s *Server, d *Domain, buf *bytes.Buffer) (apply.Unit, 
 	if err := checkLimitIncluded(buf.Bytes(), v); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
 	}
+	if err := checkSiteIncluded(buf.Bytes(), v); err != nil {
+		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
+	}
 	u := apply.Unit{ID: string(d.Name), Files: make([]apply.File, 0, 1+len(extra))}
 	u.Files = append(u.Files, apply.File{Path: vhostPath(d.Name), Data: bytes.Clone(buf.Bytes())})
 	for _, f := range extra {

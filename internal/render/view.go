@@ -47,6 +47,9 @@ type VhostData struct {
 	// CacheHTTP is the include path of the domain's http-level cache file,
 	// or nil (C-1, C-6). It must be included outside the server blocks.
 	CacheHTTP *Arg
+	// Media lists the MP4 and FLV pseudo-streaming locations (U-5), or nil;
+	// set in hybrid and nginx mode. Use the "media" helper.
+	Media *MediaData
 }
 
 // ServerData is one server block: HTTP or HTTPS.
@@ -87,6 +90,12 @@ type ServerData struct {
 	// or nil when the domain has neither the cache nor a browser expiry
 	// (C-1 to C-9).
 	Cache *Arg
+	// Redirect is the include path of the block's redirect file (HTTP to
+	// HTTPS, www), or nil (U-8). Site is the include path of the domain's
+	// hotlink protection and listing file, or nil (U-5). Use the "site"
+	// helper.
+	Redirect *Arg
+	Site     *Arg
 }
 
 // ApacheData describes the backend (M-6).
@@ -274,6 +283,12 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	}
 	files = append(files, cacheFiles...)
 	v.CacheHTTP = cacheHTTP
+	siteFiles, siteInc, httpRedirect, httpsRedirect, media, err := buildSiteDomain(s, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	files = append(files, siteFiles...)
+	v.Media = media
 	file := func(name, text string) *Arg {
 		if strings.TrimSpace(text) == "" {
 			return nil
@@ -299,6 +314,8 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		Firewall:     fwServer,
 		Limit:        limitInc,
 		Cache:        cacheServer,
+		Redirect:     httpRedirect,
+		Site:         siteInc,
 	}
 	if v.Apache != nil {
 		httpSrv.Backend = &v.Apache.HTTP
@@ -320,6 +337,8 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			Firewall:     fwServer,
 			Limit:        limitInc,
 			Cache:        cacheServer,
+			Redirect:     httpsRedirect,
+			Site:         siteInc,
 		}
 		if s.HTTP3 {
 			tlsSrv.QUIC = tlsSrv.Listen

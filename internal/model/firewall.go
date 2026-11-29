@@ -39,6 +39,7 @@ const (
 	FieldFwSQLi         Field = "fw_sqli"           // row 22
 	FieldFwFileInj      Field = "fw_file_injection" // row 22
 	FieldFwFrameOptions Field = "fw_frame_options"  // row 23
+	FieldFwXSSHeader    Field = "fw_xss_header"     // row 22: X-XSS-Protection header
 	FieldFwRefererSpam  Field = "fw_referer_spam"   // row 24
 	FieldFwDeny         Field = "fw_deny"           // row 26, U-3
 )
@@ -48,7 +49,7 @@ func firewallFields() []Field {
 		FieldFwReqIP, FieldFwReqIPBurst, FieldFwReqHost, FieldFwReqHostBurst,
 		FieldFwConnIP, FieldFwConnHost, FieldFwRate, FieldFwMaxRanges,
 		FieldFwMethods, FieldFwBadUA, FieldFwScanners, FieldFwXSS, FieldFwSQLi,
-		FieldFwFileInj, FieldFwRefererSpam, FieldFwFrameOptions, FieldFwDeny,
+		FieldFwFileInj, FieldFwRefererSpam, FieldFwFrameOptions, FieldFwXSSHeader, FieldFwDeny,
 	}
 }
 
@@ -268,6 +269,9 @@ type FirewallSettings struct {
 	RefererSpam *bool `json:"fw_referer_spam,omitempty"`
 	// FrameOptions sets the X-Frame-Options header.
 	FrameOptions *FrameOptions `json:"fw_frame_options,omitempty"`
+	// XSSHeader sends "X-XSS-Protection: 1; mode=block" unless the
+	// backend sent the header (Cpnginx's XSS_PROTECTION).
+	XSSHeader *bool `json:"fw_xss_header,omitempty"`
 	// Deny lists addresses blocked on this domain, in addition to the
 	// server list.
 	Deny *[]IPBlock `json:"fw_deny,omitempty"`
@@ -353,6 +357,7 @@ func (s FirewallSettings) diff(o FirewallSettings) []Field {
 	add(FieldFwFileInj, eqPtr(s.FileInj, o.FileInj))
 	add(FieldFwRefererSpam, eqPtr(s.RefererSpam, o.RefererSpam))
 	add(FieldFwFrameOptions, eqPtr(s.FrameOptions, o.FrameOptions))
+	add(FieldFwXSSHeader, eqPtr(s.XSSHeader, o.XSSHeader))
 	add(FieldFwDeny, eqList(s.Deny, o.Deny))
 	return out
 }
@@ -382,6 +387,7 @@ type FirewallEffective struct {
 	SQLi         Resolved[bool]
 	FileInj      Resolved[bool]
 	FrameOptions Resolved[FrameOptions]
+	XSSHeader    Resolved[bool]
 	RefererSpam  Resolved[bool]
 	Deny         Resolved[[]IPBlock]
 }
@@ -405,6 +411,7 @@ func resolveFirewall(srv Server, u, d FirewallSettings) FirewallEffective {
 		SQLi:         pick(a(FieldFwSQLi), false, s.SQLi, u.SQLi, d.SQLi),
 		FileInj:      pick(a(FieldFwFileInj), false, s.FileInj, u.FileInj, d.FileInj),
 		FrameOptions: pick(a(FieldFwFrameOptions), FrameOff, s.FrameOptions, u.FrameOptions, d.FrameOptions),
+		XSSHeader:    pick(a(FieldFwXSSHeader), false, s.XSSHeader, u.XSSHeader, d.XSSHeader),
 		RefererSpam:  pick(a(FieldFwRefererSpam), false, s.RefererSpam, u.RefererSpam, d.RefererSpam),
 		Deny:         pick(a(FieldFwDeny), nil, s.Deny, u.Deny, d.Deny),
 	}

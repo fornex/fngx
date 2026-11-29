@@ -18,7 +18,7 @@ func fullFirewall() FirewallSettings {
 		ReqIP: ptr(true), ReqIPBurst: ptr(5), ReqHost: ptr(true), ReqHostBurst: ptr(50),
 		ConnIP: ptr(10), ConnHost: ptr(100), Rate: ptr(512), MaxRanges: ptr(5),
 		Methods: ptr([]Method{"GET", "HEAD", "POST"}), BadUA: ptr(true), Scanners: ptr(true),
-		XSS: ptr(true), SQLi: ptr(true), FileInj: ptr(true), FrameOptions: ptr(FrameSameOrigin),
+		XSS: ptr(true), SQLi: ptr(true), FileInj: ptr(true), FrameOptions: ptr(FrameSameOrigin), XSSHeader: ptr(true),
 		RefererSpam: ptr(true), Deny: ptr([]IPBlock{"192.0.2.0/24", "2001:db8::1"}),
 	}
 }

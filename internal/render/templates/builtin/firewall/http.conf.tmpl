@@ -112,3 +112,10 @@ map $upstream_http_x_frame_options {{.Names.FrameDeny}} {
     default "";
     "" DENY;
 }
+
+# X-XSS-Protection (row 22, Cpnginx's XSS_PROTECTION), likewise only when
+# the response does not carry it already.
+map $upstream_http_x_xss_protection {{.Names.XSSHeader}} {
+    default "";
+    "" "1; mode=block";
+}

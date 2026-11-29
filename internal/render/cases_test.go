@@ -286,9 +286,45 @@ var cases = []renderCase{
 		withCache(&d, s.Cache, model.Settings{Cache: ptr(true), CacheSettings: model.CacheSettings{StaticExpires: ptr(model.Expiry("30d"))}})
 		return s, d
 	}},
+	// Site features (U-5, U-8): redirects, hotlink protection, listing,
+	// streaming, and the X-XSS-Protection header of the firewall.
+	{"hybrid-site-redirects", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.com", model.ModeHybrid)
+		d.Aliases = []model.Domain{"www.example.com", "parked.example", "www.parked.example", "mail.example.com"}
+		d.TLS = e.tls("example.com")
+		d.Settings.Site = siteEffective(model.SiteSettings{
+			HTTPSRedirect: ptr(true), WWWRedirect: ptr(model.WWWToBare), Hotlink: ptr(true), FLV: ptr(true),
+		})
+		d.Settings.Firewall = resolveFirewall(model.FirewallSettings{XSSHeader: ptr(true)})
+		return e.baseServer(), d
+	}},
+	{"nginx-site-to-www", func(t testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		s.Site = model.ServerSite{HotlinkExtensions: &[]model.Extension{"png", "jpg"}}
+		d := e.domain("example.org", model.ModeNginx)
+		d.Aliases = []model.Domain{"www.example.org"}
+		d.TLS = e.tls("example.org")
+		d.Client = clientRules(t)
+		d.Settings.Site = siteEffective(model.SiteSettings{
+			WWWRedirect: ptr(model.WWWToWWW), Hotlink: ptr(true), Autoindex: ptr(true),
+		})
+		return s, d
+	}},
+	{"proxy-site-https-only", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.net", model.ModeProxy)
+		d.TLS = e.tls("example.net")
+		// Listing and streaming do nothing in proxy mode: Apache serves.
+		d.Settings.Site = siteEffective(model.SiteSettings{HTTPSRedirect: ptr(true), Autoindex: ptr(true), FLV: ptr(true)})
+		return e.baseServer(), d
+	}},
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// siteEffective resolves site settings on a domain layer.
+func siteEffective(s model.SiteSettings) model.SiteEffective {
+	return model.Resolve(model.Server{}, model.Settings{}, model.Settings{SiteSettings: s}).Site
+}
 
 // withCache resolves a domain layer's cache settings against a server
 // whose cache switches are c, with the domain's mode.

@@ -138,6 +138,9 @@ Cpnginx, even while the migration reads it. So (N-6):
 | `CLIENT_HEADER_TIMEOUT`, `CLIENT_BODY_TIMEOUT`, `KEEPALIVE_TIMEOUT`, `KEEPALIVE_REQUEST` | The server's timeouts and keep-alive. |
 | `USER_AGENT_ATTACK_PROTECTION`, `SCANNER_ATTACK_PROTECTION`, `PROTECT_SQL_INJECTION`, `PROTECT_FILE_INJECT`, `REFERRER_SPAM_PROTECHTION` | `fw_bad_ua`, `fw_scanners`, `fw_sqli`, `fw_file_injection`, `fw_referer_spam`. The plugin's own signature lists are used. |
 | `XFRAME_ATTACK_PROTECTION` | `fw_frame_options` `sameorigin` (Cpnginx sends `X-Frame-Options: SAMEORIGIN`) or `off`. |
+| `XSS_PROTECTION` | `fw_xss_header` (Cpnginx sends `X-XSS-Protection: 1; mode=block`). |
+| `DIRECTORY_LIST`, `HOT_LINK_PROTECTION`, `MOD_MP4`, `MOD_FLV`, `HTTPS_REDIRECTION` | `autoindex`, `hotlink`, `mp4`, `flv`, `https_redirect` ([templates.md](templates.md#site-features-u-5-u-8)). Hotlink protection is reported once with the plugin's extension list: Cpnginx's list is not documented. |
+| `WWW_REDIRECTION` | `www_redirect`: `none` moves; only that value has been observed, so the other two values of Cpnginx's form are reported as errors (warnings in a client's file) and must be set by hand (`to_bare` or `to_www`). |
 | `deny.json` | The server's `deny` list. |
 
 Server values become the server defaults; a domain's switch is written into
@@ -145,10 +148,9 @@ the domain only when it differs from the server, so later changes on the
 server still reach it.
 
 Reported and not moved, because the plugin has no equivalent yet:
-`XSS_PROTECTION` (a response header in Cpnginx), `PROTECT_COMMON_EXPLOITS`,
+`PROTECT_COMMON_EXPLOITS`,
 `RANGE_PROTECTION` and `HTTP_METHOD_ENABLE` (Cpnginx's limits are not
-documented), `SLOWLORIS_DOS`, `SYMLINK_ATTACK`, directory listing, hotlink
-protection, userdir, MP4/FLV streaming, HTTPS and www redirects,
+documented), `SLOWLORIS_DOS`, `SYMLINK_ATTACK`, userdir,
 ModSecurity, proxy tuning, body sizes, `SSL_PROTOCOLS` with TLS 1.0/1.1,
 the list of static extensions of hybrid mode. PageSpeed is not migrated
 (SPEC section 8).

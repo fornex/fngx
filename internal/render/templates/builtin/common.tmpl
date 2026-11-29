@@ -10,6 +10,8 @@ Directive references:
     https://nginx.org/en/docs/http/ngx_http_v3_module.html#example
   ssl_certificate: https://nginx.org/en/docs/http/ngx_http_ssl_module.html
   proxy_pass, proxy_ssl_*: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+  mp4: https://nginx.org/en/docs/http/ngx_http_mp4_module.html
+  flv: https://nginx.org/en/docs/http/ngx_http_flv_module.html
 */ -}}
 
 {{- define "listen"}}
@@ -74,6 +76,41 @@ the cache or a browser expiry.
 {{- define "cache_http"}}
 {{- with .CacheHTTP}}
 include {{.}};
+{{- end}}
+{{- end}}
+
+{{- /*
+Site features (U-5, U-8, docs/templates.md). "site" goes into every server
+block, after the cache and before the admin and client includes: first the
+redirects of the block, then hotlink protection and directory listing. It is
+called with a ServerData value. A template that leaves it out is refused
+while the domain uses a redirect, hotlink protection or listing.
+
+"media" adds the MP4 and FLV pseudo-streaming locations (U-5); it is called
+with the VhostData value, inside a server block. The built-in templates
+place it after the admin and client includes and the application template,
+so their own locations for .mp4 and .flv files win, and before the static
+location of hybrid mode, which it must precede.
+*/ -}}
+{{- define "site"}}
+{{- with .Redirect}}
+    include {{.}};
+{{- end}}
+{{- with .Site}}
+    include {{.}};
+{{- end}}
+{{- end}}
+
+{{- define "media"}}
+{{- with .Media}}
+{{- $fallback := .Fallback}}
+{{- range .Locations}}
+
+    location ~* {{.Regex}} {
+        {{.Directive}};
+        try_files $uri {{$fallback}};
+    }
+{{- end}}
 {{- end}}
 {{- end}}
 

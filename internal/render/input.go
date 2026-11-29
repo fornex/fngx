@@ -91,6 +91,9 @@ type Server struct {
 	// DomainState holds the request limit profile of the domain states
 	// (U-14); the zero value uses the built-in values.
 	DomainState model.ServerDomainState
+	// Site holds the server-wide site settings (U-5): the extensions that
+	// hotlink protection guards. The zero value uses the built-in list.
+	Site model.ServerSite
 
 	// AppTemplates maps an application template name (T-2) to its text.
 	// Each becomes the common file apps/<name>.conf, included by
@@ -389,6 +392,7 @@ func (s *Server) Validate() error {
 		add(checkPath("cache dir", s.CacheDir))
 	}
 	add(s.DomainState.Validate())
+	add(s.Site.Validate())
 	return errors.Join(errs...)
 }
 
@@ -508,6 +512,7 @@ func (d *Domain) Validate(s *Server) error {
 		add(fmt.Errorf("client rules in %s mode: %w", mode, err))
 	}
 	add(checkFirewall(d.Settings.Firewall))
+	add(checkSite(d.Settings.Site))
 	add(checkCache(s, d))
 	add(checkAdminText("admin HTTP rewrite", d.Admin.HTTPRewrite))
 	add(checkAdminText("admin HTTP include", d.Admin.HTTPInclude))

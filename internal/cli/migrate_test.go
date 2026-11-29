@@ -16,7 +16,7 @@ func TestMigrateCpnginx(t *testing.T) {
 	dir := t.TempDir()
 	from := filepath.Join(dir, "server")
 	files := map[string]string{
-		"etc/cpnginx/data/settings.json":       `{"WEB_SERVER":["hybrid"],"PROXY_CACHE":["1"],"DIRECTORY_LIST":["1"]}`,
+		"etc/cpnginx/data/settings.json":       `{"WEB_SERVER":["hybrid"],"PROXY_CACHE":["1"],"USERDIR_STATUS":["1"]}`,
 		"etc/cpnginx/data/firewall.json":       `{"USER_AGENT_ATTACK_PROTECTION":["1"]}`,
 		"home/alice/.cpnginx/example.com.json": `{"WEB_SERVER":["proxy"],"PROXY_CACHE":["1"]}`,
 	}
@@ -39,7 +39,7 @@ func TestMigrateCpnginx(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code := Run(append(append([]string{"migrate"}, base...), "-dry-run", "cpnginx"), &out, &errOut)
-	if code != ExitOK || !strings.Contains(out.String(), "1 domains mapped") || !strings.Contains(out.String(), "DIRECTORY_LIST") {
+	if code != ExitOK || !strings.Contains(out.String(), "1 domains mapped") || !strings.Contains(out.String(), "USERDIR_STATUS") {
 		t.Fatalf("dry run: %d\n%s%s", code, out.String(), errOut.String())
 	}
 	if _, err := os.Stat(filepath.Join(settings, "domains", "example.com")); !os.IsNotExist(err) {

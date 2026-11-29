@@ -29,6 +29,7 @@ merged.
 | `fw_xss`, `fw_sqli`, `fw_file_injection` | bool `false` | 22 | 403 when the URI with arguments matches the server's signature list. |
 | `fw_referer_spam` | bool `false` | 24 | 403 when the Referer host is in the server's `referer_spam` list (subdomains included). |
 | `fw_frame_options` | `off`, `sameorigin`, `deny` | 23 | Default `X-Frame-Options`, unless the response already has one. The site can override it (see below). |
+| `fw_xss_header` | bool `false` | 22 | Sends `X-XSS-Protection: 1; mode=block`, unless the response already has the header; on the same terms as `fw_frame_options`. Cpnginx's `XSS_PROTECTION` is this header ([behaviour](discovery/cpnginx-behaviour.md)), not a request filter. |
 | `fw_deny` | list of addresses and networks | 26 | 403 for these visitors on this domain. |
 
 **Server settings** go in the `firewall` object of `server.json`. nginx accepts
@@ -108,7 +109,7 @@ leaving it out keeps the built-in list.
 
 | File | Context | Content |
 | --- | --- | --- |
-| `firewall/http.conf` | http, common | `limit_req_zone`, `limit_conn_zone`, 429 statuses, timeouts, a `geo` for the server `deny` list, a `map` per signature list and for `X-Frame-Options`. |
+| `firewall/http.conf` | http, common | `limit_req_zone`, `limit_conn_zone`, 429 statuses, timeouts, a `geo` for the server `deny` list, a `map` per signature list and for `X-Frame-Options` and `X-XSS-Protection`. |
 | `firewall/server.conf` | server, common | `if ($<product>_deny) { return 403; }`. Included in every server block and in the HTTP default server. |
 | `domains/<d>/firewall.conf` | server, per domain | The domain's checks and limits. Written only when a feature is on. |
 | `domains/<d>/firewall-http.conf` | http, per domain | `geo` of `fw_deny`. Written only when the list is not empty. |

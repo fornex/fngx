@@ -20,6 +20,7 @@ server {
     disable_symlinks if_not_owner;
 {{- template "firewall" .}}
 {{- template "cache" .}}
+{{- template "site" .}}
 {{- template "includes" .}}
 
     location / {

@@ -872,3 +872,28 @@ func TestServerIPv6FromSource(t *testing.T) {
 		t.Errorf("no IPv6 listen with the flag:\n%s", got)
 	}
 }
+
+// The server-only firewall and site settings reach the generator (S-6,
+// U-3, U-5): the blocked address list and the hotlink extensions of the
+// server file appear in the live configuration.
+func TestServerSettingsReachGenerator(t *testing.T) {
+	e := newEnv(t)
+	deny := []model.IPBlock{"192.0.2.0/24"}
+	exts := []model.Extension{"zzz"}
+	on := true
+	srv := model.Server{
+		Defaults: model.Settings{SiteSettings: model.SiteSettings{Hotlink: &on}},
+		Firewall: model.ServerFirewall{Deny: &deny},
+		Site:     model.ServerSite{HotlinkExtensions: &exts},
+	}
+	if err := e.store.SaveServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	if fw := e.liveFile("firewall/http.conf"); !strings.Contains(fw, "192.0.2.0/24") {
+		t.Errorf("server deny list not in firewall/http.conf:\n%s", fw)
+	}
+	if site := e.liveFile("domains/b.test/site.conf"); !strings.Contains(site, `"\.(?:zzz)$"`) {
+		t.Errorf("server hotlink extensions not in site.conf:\n%s", site)
+	}
+}

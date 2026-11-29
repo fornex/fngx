@@ -42,6 +42,14 @@
 // only accepts in the http context. cache.go has their code; docs/cache.md
 // describes them.
 //
+// # Site features
+//
+// Directory listing, hotlink protection, the HTTPS and www redirects and
+// MP4/FLV streaming (U-5, U-8) are the embedded [SiteSettings]; the
+// extensions hotlink protection guards are [ServerSite], the "site" object
+// of the server file. site.go has their code; docs/templates.md describes
+// them.
+//
 // # Safety
 //
 // Values are checked against narrow character sets so they are safe to
