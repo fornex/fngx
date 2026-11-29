@@ -93,8 +93,8 @@ func (in *Installer) guardTools() ([]string, error) {
 	return []string{in.p.IPTables, in.p.IP6Tables}, nil
 }
 
-// guardFlags make "guard apply" use the paths of this installation.
-func guardFlags(p Paths) string {
+// GuardFlags make "guard apply" use the paths of this installation.
+func GuardFlags(p Paths) string {
 	return "-root " + p.Config + " -state " + p.State
 }
 
@@ -333,7 +333,7 @@ func (in *Installer) csfPostFile() (string, bool) {
 // csfPostBlock is the plugin's block. A failure is printed and ignored, so
 // it never stops the rest of the administrator's csfpost.sh.
 func (in *Installer) csfPostBlock() string {
-	return guardBegin + "\n" + in.p.Program + " guard " + guardFlags(in.p) + " apply || true\n" + guardEnd + "\n"
+	return guardBegin + "\n" + in.p.Program + " guard " + GuardFlags(in.p) + " apply || true\n" + guardEnd + "\n"
 }
 
 // csfPostShebang starts a csfpost.sh the plugin creates.

@@ -51,7 +51,7 @@ LimitNOFILE=131072
 
 [Install]
 WantedBy=multi-user.target
-`, product.Name, product.FullName, p.PIDFile, p.Nginx, conf, p.Program, guardFlags(p))
+`, product.Name, product.FullName, p.PIDFile, p.Nginx, conf, p.Program, GuardFlags(p))
 }
 
 // tmpfilesText creates the PID directory at boot. /run is a tmpfs

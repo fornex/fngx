@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/fornex/fngx/internal/apply"
@@ -249,6 +250,7 @@ func runGuard(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(w, "Usage:\n  %s guard [options] apply|remove\n\n%s\nOptions:\n", product.Name, guardText)
 	})
 	p.register(fs)
+	stateDir := fs.String("state", install.DefaultPaths().State, "installer state directory")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -262,7 +264,12 @@ func runGuard(args []string, stdout, stderr io.Writer) int {
 	if err := p.check(); err != nil {
 		return fail(ExitUsage, err)
 	}
-	in, err := install.New(install.Config{Sys: install.Host{}, Paths: installPaths(&p), Out: stdout})
+	if !filepath.IsAbs(*stateDir) {
+		return fail(ExitUsage, fmt.Errorf("-state: %q is not an absolute path", *stateDir))
+	}
+	ip := installPaths(&p)
+	ip.State = *stateDir
+	in, err := install.New(install.Config{Sys: install.Host{}, Paths: ip, Out: stdout})
 	if err != nil {
 		return fail(ExitUsage, err)
 	}
