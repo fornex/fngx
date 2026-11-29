@@ -69,6 +69,13 @@ jobs:
           cd internal/render
           sudo -E "$RUNNER_TEMP/render.test" -test.run 'TestIntegrationLive' -test.v 2>&1 | tee "$RUNNER_TEMP/live.log"
           ! grep -q 'ownership check skipped' "$RUNNER_TEMP/live.log"
+      # The firewall rule for Apache's internal ports (M-6) in the real
+      # iptables and ip6tables; it changes the runner's firewall and needs
+      # root.
+      - name: Firewall rule live test as root
+        run: |
+          go test -c -o "$RUNNER_TEMP/install.test" ./internal/install
+          sudo FNGX_GUARD_LIVE=1 "$RUNNER_TEMP/install.test" -test.run 'TestGuardLive' -test.v
       - name: Build for Linux x86_64
         run: make build-linux
 

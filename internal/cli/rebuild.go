@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -278,6 +279,12 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 	}
 	srv := render.DefaultServer()
 	srv.PIDFile = p.pid // must match what the engine signals
+	if !userExists(srv.User) {
+		// "enable" creates the account (M-6). Until then the workers run
+		// as "nobody", as they did before it existed, so a rebuild does
+		// not fail on a server that has not been enabled again since.
+		srv.User, srv.Group = render.NginxGroup, ""
+	}
 	logger := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if ex, ok := extras.(serverExtras); ok {
 		ex.php.SetLogger(logger)
@@ -564,4 +571,11 @@ func (e serverExtras) Prepare(ctx context.Context, domains []pipeline.ServiceDom
 
 func (e serverExtras) Cleanup(ctx context.Context, c pipeline.Cleanup) []string {
 	return e.php.Cleanup(ctx, c)
+}
+
+// userExists reports whether the system has the account; tests replace
+// it.
+var userExists = func(name string) bool {
+	_, err := user.Lookup(name)
+	return err == nil
 }

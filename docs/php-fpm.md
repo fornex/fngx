@@ -168,7 +168,8 @@ Anything else goes into a custom pool template.
 The built-in template is `internal/phpfpm/pool.conf.tmpl`. It runs the pool
 as the domain owner with the owner's primary group (PHP-6; cPanel's own
 pools use the group `nobody`), gives the socket to the group of nginx's
-worker processes (`nobody`) with mode 0660, and uses `pm = ondemand`.
+worker processes (`nobody`, the group of the account `fngx-nginx`) with
+mode 0660, and uses `pm = ondemand`.
 
 To replace it, put a Go [text/template](https://pkg.go.dev/text/template)
 in `/etc/fngx/php-fpm/pool.conf.tmpl` and run `fngx rebuild all`. Its data:

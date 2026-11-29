@@ -38,6 +38,7 @@ func commands() []command {
 		{name: "enable", summary: "Put nginx in front of Apache (I-6)", run: runEnable},
 		{name: "disable", summary: "Serve the sites with Apache alone (I-6)", run: runDisable},
 		{name: "migrate", summary: "Move the settings of Cpnginx into the plugin (U-12)", run: runMigrate},
+		{name: "guard", summary: "Apply or remove the firewall rule for Apache's internal ports (M-6)", run: runGuard},
 		{name: "uninstall", summary: "Remove the plugin, keeping a backup of its settings (I-7)", run: runUninstall},
 	}
 }

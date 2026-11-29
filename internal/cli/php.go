@@ -212,7 +212,7 @@ func printPHPList(w io.Writer, list []phpfpm.VersionStatus, asJSON bool) {
 var newPHPManager = func(root string) (*phpfpm.Manager, error) {
 	cfg := phpfpm.DefaultConfig()
 	cfg.Root = root
-	cfg.ListenGroup = render.DefaultServer().User
+	cfg.ListenGroup = render.DefaultServer().Group
 	cfg.Run = phpfpm.ExecRunner{}
 	cfg.Versions = phpfpm.WHMVersions{Run: cfg.Run}
 	return phpfpm.New(cfg)

@@ -23,8 +23,7 @@ import (
 type Server struct {
 	// User is the account nginx worker processes run as ("user"
 	// directive, https://nginx.org/en/docs/ngx_core_module.html#user).
-	// Empty omits the directive. Default: "nobody" (assumption: the
-	// account that has read access to cPanel document roots).
+	// Empty omits the directive. Default: NginxUser.
 	User string
 	// Group is the group of the worker processes, the second argument of
 	// "user". Empty leaves nginx's default: the group named like User.
@@ -122,12 +121,24 @@ type Apache struct {
 	HTTPS netip.AddrPort
 }
 
+// The account and group of nginx's worker processes in production (M-6).
+// The workers have an account of their own so that the firewall rule of
+// the installer can tell them from Apache and the programs of the accounts,
+// which may run as "nobody" (internal/install/guard.go). The group is
+// "nobody": cPanel gives it read access to the document roots, and the
+// PHP-FPM sockets belong to it (PHP-2).
+const (
+	NginxUser  = product.Name + "-nginx"
+	NginxGroup = "nobody"
+)
+
 // DefaultServer returns a Server with production defaults. Paths follow
 // the installed layout of build/nginx (docs/build.md) and the PID file of
 // internal/apply; all of them are assumptions until the installer exists.
 func DefaultServer() Server {
 	return Server{
-		User:              "nobody",
+		User:              NginxUser,
+		Group:             NginxGroup,
 		PIDFile:           apply.DefaultPIDFile,
 		ErrorLog:          "/var/log/" + product.Name + "/nginx/error.log",
 		AccessLog:         "/var/log/" + product.Name + "/nginx/access.log",

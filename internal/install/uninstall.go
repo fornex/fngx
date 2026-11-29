@@ -115,6 +115,17 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 		}
 		return false, nil
 	})
+	// disable removed these; this is for a state file that was lost.
+	remove("remove the block of csfpost.sh", func(ctx context.Context) (bool, error) {
+		undo, err := in.removeCSFPost(ctx)
+		return undo != nil, err
+	})
+	remove("remove the firewall rule for Apache's internal ports", func(ctx context.Context) (bool, error) {
+		return true, in.GuardRemove(ctx)
+	})
+	remove("remove the account of nginx's workers", func(ctx context.Context) (bool, error) {
+		return in.removeNginxUser(ctx, st)
+	})
 	remove("stop the PHP-FPM masters", func(ctx context.Context) (bool, error) {
 		return in.removePHPFPM(ctx)
 	})

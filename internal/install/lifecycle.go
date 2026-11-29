@@ -23,6 +23,7 @@ import (
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/render"
 )
 
 // Config configures an Installer.
@@ -188,6 +189,7 @@ func (in *Installer) Check(ctx context.Context) (Findings, State, error) {
 	if h, s, err := in.portsFor(st); err == nil {
 		f = append(f, checkFirewall(ctx, in.sys, in.p, h, s)...)
 	}
+	f = append(f, in.checkGuard(ctx, st)...)
 	return f, st, nil
 }
 
@@ -547,11 +549,30 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	if err != nil {
 		return err
 	}
+	// The account first: rebuild renders "user" with it once it exists.
+	if err := t.step(ctx, "create the account of nginx's workers ("+render.NginxUser+")", func(ctx context.Context) (undoFunc, error) {
+		undo, err := in.ensureNginxUser(ctx, st)
+		if err != nil || undo == nil {
+			return undo, err
+		}
+		// Recorded at once: the account stays on a rollback, and
+		// uninstall must still know it is the plugin's.
+		return undo, saveState(in.sys, in.p, *st, in.cfg.Now())
+	}); err != nil {
+		return err
+	}
 	// The configuration is built first, before Apache is touched: on a
 	// large server it takes long, and Apache serves the sites meanwhile
 	// even if a Tweak Settings change restarted it (not verified).
 	if err := t.step(ctx, "rebuild the nginx configuration of all sites", func(ctx context.Context) (undoFunc, error) {
 		return noUndo, in.firstRebuild(ctx, internal)
+	}); err != nil {
+		return err
+	}
+	// After the rebuild, which reloads a running nginx with the new
+	// account: the workers that ran as "nobody" are gone by then.
+	if err := t.step(ctx, "give "+in.p.Cache+" to "+render.NginxUser, func(ctx context.Context) (undoFunc, error) {
+		return noUndo, in.chownCache(ctx)
 	}); err != nil {
 		return err
 	}
@@ -596,6 +617,22 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	}
 	if err := t.step(ctx, "start "+UnitName+" on ports 80 and 443", func(ctx context.Context) (undoFunc, error) {
 		return in.startNginx(ctx, t, st, unitChanged)
+	}); err != nil {
+		return err
+	}
+	// nginx runs with its own account now, so the rule does not refuse it.
+	if err := t.step(ctx, "let only nginx and root connect to Apache's internal ports (firewall, M-6)", func(ctx context.Context) (undoFunc, error) {
+		h, s, err := internal.ports()
+		if err != nil {
+			return nil, err
+		}
+		undo := func(ctx context.Context) error { return in.GuardRemove(ctx) }
+		return undo, in.applyGuard(ctx, []uint16{h, s})
+	}); err != nil {
+		return err
+	}
+	if err := t.step(ctx, "keep that rule after \"csf -r\" (csfpost.sh)", func(ctx context.Context) (undoFunc, error) {
+		return in.writeCSFPost(ctx)
 	}); err != nil {
 		return err
 	}
@@ -984,6 +1021,21 @@ func (in *Installer) disable(ctx context.Context) error {
 				return undo, err
 			}
 			return undo, nil
+		}); err != nil {
+			return err
+		}
+		if err := t.step(ctx, "stop keeping the rule for Apache's internal ports (csfpost.sh)", func(ctx context.Context) (undoFunc, error) {
+			return in.removeCSFPost(ctx)
+		}); err != nil {
+			return err
+		}
+		if err := t.step(ctx, "remove the firewall rule for Apache's internal ports", func(ctx context.Context) (undoFunc, error) {
+			ports, err := guardPorts(st)
+			if err != nil || ports == nil {
+				return nil, err
+			}
+			undo := func(ctx context.Context) error { return in.applyGuard(ctx, ports) }
+			return undo, in.GuardRemove(ctx)
 		}); err != nil {
 			return err
 		}

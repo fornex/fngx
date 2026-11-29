@@ -15,6 +15,7 @@ import (
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
+	"github.com/fornex/fngx/internal/render"
 )
 
 type cliEnv struct {
@@ -121,6 +122,32 @@ func TestRebuildCommand(t *testing.T) {
 	for _, want := range []string{`"component":"pipeline"`, `"msg":"rebuild done"`, `"component":"apply"`} {
 		if !strings.Contains(string(journal), want) {
 			t.Errorf("journal lacks %s", want)
+		}
+	}
+}
+
+// M-6: nginx's workers run as their own account once enable has created
+// it, as "nobody" before.
+func TestRebuildWorkerUser(t *testing.T) {
+	for _, exists := range []bool{false, true} {
+		e := newCLIEnv(t, strings.Replace(cliFixture, "%s", "", 1))
+		old := userExists
+		userExists = func(name string) bool { return exists && name == render.NginxUser }
+		code, out, errOut := e.run("rebuild", "all")
+		userExists = old
+		if code != ExitOK {
+			t.Fatalf("rebuild: %d\n%s%s", code, out, errOut)
+		}
+		conf, err := os.ReadFile(filepath.Join(e.dir, "root", "live", "nginx.conf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "\nuser nobody;\n"
+		if exists {
+			want = "\nuser " + render.NginxUser + " " + render.NginxGroup + ";\n"
+		}
+		if !strings.Contains(string(conf), want) {
+			t.Errorf("account exists %t: nginx.conf lacks %q", exists, want)
 		}
 	}
 }

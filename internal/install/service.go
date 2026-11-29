@@ -24,7 +24,9 @@ import (
 // Restart=on-failure restarts nginx after a crash; cPanel's chkservd
 // watches it as well and notifies the administrator. LimitNOFILE is a
 // proposal of the developer (Cpnginx's unit on the test server set
-// 128000).
+// 128000). "guard apply" puts back the firewall rule for Apache's
+// internal ports after a reboot (guard.go); its failure ("-") does not
+// keep nginx from starting.
 func unitText(p Paths) string {
 	conf := path.Join(p.Config, "live", apply.DefaultMainFile)
 	return fmt.Sprintf(`# Managed by %[1]s. Removed by "%[1]s uninstall"; do not edit.
@@ -38,6 +40,7 @@ Wants=network-online.target
 Type=forking
 PIDFile=%[3]s
 ExecStartPre=%[4]s -t -q -c %[5]s
+ExecStartPre=-%[6]s guard apply
 ExecStart=%[4]s -c %[5]s
 ExecReload=/bin/kill -s HUP $MAINPID
 ExecStop=/bin/kill -s QUIT $MAINPID
@@ -48,7 +51,7 @@ LimitNOFILE=131072
 
 [Install]
 WantedBy=multi-user.target
-`, product.Name, product.FullName, p.PIDFile, p.Nginx, conf)
+`, product.Name, product.FullName, p.PIDFile, p.Nginx, conf, p.Program)
 }
 
 // tmpfilesText creates the PID directory at boot. /run is a tmpfs

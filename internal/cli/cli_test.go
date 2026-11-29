@@ -87,6 +87,9 @@ func TestLifecycleUsage(t *testing.T) {
 		{[]string{"install", "-check", "-apache-http-port", "80"}, "nginx needs it"},
 		{[]string{"install", "-check", "-apache-http-port", "70000"}, "out of range"},
 		{[]string{"install", "-check", "-settings", "relative"}, "not an absolute path"},
+		{[]string{"guard"}, `want "apply" or "remove"`},
+		{[]string{"guard", "on"}, `want "apply" or "remove"`},
+		{[]string{"guard", "-root", "relative", "apply"}, "not an absolute path"},
 	} {
 		var out, errOut bytes.Buffer
 		if code := Run(tc.args, &out, &errOut); code != ExitUsage || !strings.Contains(errOut.String(), tc.want) {
