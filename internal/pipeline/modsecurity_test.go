@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/render"
 )
@@ -68,5 +69,64 @@ func TestRebuildModSecurity_S2(t *testing.T) {
 				t.Errorf("warnings %q lack %q", rep.Warnings, c.warning)
 			}
 		})
+	}
+}
+
+// TestChange covers Change: a change is applied with its rebuild, undone
+// when the rebuild does not apply, and refused for an unknown domain.
+func TestChange(t *testing.T) {
+	on := true
+	switchOn := func(st *store.Store) (func(*store.Store) error, error) {
+		before, err := st.LoadDomain("b.test")
+		if err != nil {
+			return nil, err
+		}
+		next := before
+		next.ModSecSettings.On = &on
+		if err := st.SaveDomain("b.test", next); err != nil {
+			return nil, err
+		}
+		return func(st *store.Store) error { return st.SaveDomain("b.test", before) }, nil
+	}
+	e := newEnv(t)
+	e.modsec = func(context.Context) (*render.ModSecInput, error) {
+		return &render.ModSecInput{
+			Module: "/opt/fngx/nginx/modules/" + render.ModSecModuleName, CRS: "/opt/fngx/crs/4.25.2",
+			CRSVersion: "4.25.2", AuditLog: "/var/log/fngx/modsecurity/audit.log",
+		}, nil
+	}
+	if err := e.store.SaveServer(model.Server{ModSecurity: model.ServerModSecurity{Enabled: &on}}); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	p := e.pipeline(baseFixture().source(t), nil)
+
+	e.nginx.running = true
+	e.nginx.reloadErr = errors.New("master did not start new workers")
+	e.nginx.failReloads = 1 // the rollback reload succeeds
+	res, err := p.Change(context.Background(), pipeline.Target{Domains: []model.Domain{"b.test"}}, switchOn)
+	if !errors.Is(err, pipeline.ErrNotApplied) || !res.Changed || !res.Reverted {
+		t.Fatalf("failed reload: %+v %v", res, err)
+	}
+	if s, _ := e.store.LoadDomain("b.test"); s.ModSecSettings.On != nil {
+		t.Fatal("change not undone")
+	}
+
+	e.nginx.reloadErr = nil
+	res, err = p.Change(context.Background(), pipeline.Target{Domains: []model.Domain{"b.test"}}, switchOn)
+	if err != nil || !res.Changed || res.Reverted || !res.Rebuild.Applied {
+		t.Fatalf("change: %+v %v", res, err)
+	}
+	if s, _ := e.store.LoadDomain("b.test"); s.ModSecSettings.On == nil || !*s.ModSecSettings.On {
+		t.Fatal("change not stored")
+	}
+
+	called := false
+	_, err = p.Change(context.Background(), pipeline.Target{Domains: []model.Domain{"nope.test"}}, func(*store.Store) (func(*store.Store) error, error) {
+		called = true
+		return nil, nil
+	})
+	if !errors.Is(err, pipeline.ErrUnknownDomain) || called {
+		t.Fatalf("unknown domain: %v, change called %t", err, called)
 	}
 }
