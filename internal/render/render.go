@@ -189,6 +189,13 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 			return nil, err
 		}
 		files = append(files, apply.File{Path: p, Data: data})
+		if p == fcgiSnippet {
+			u, err := userdirFastCGI(data)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, apply.File{Path: fcgiUserdirSnippet, Data: u})
+		}
 	}
 	names := make([]model.TemplateName, 0, len(s.AppTemplates))
 	for n := range s.AppTemplates {

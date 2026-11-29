@@ -21,6 +21,7 @@
 //	      "aliases": ["www.example.com"],
 //	      "kind": "main",
 //	      "docroot": "/home/alice/public_html",
+//	      "homedir": "/home/alice",
 //	      "ips": [],
 //	      "tls": {"cert": "/path/cert.pem", "key": "/path/key.pem"},
 //	      "service_name": "example.main.example",
@@ -81,6 +82,7 @@ type fileDomain struct {
 	Aliases     []string     `json:"aliases"`
 	Kind        string       `json:"kind"`
 	DocRoot     string       `json:"docroot"`
+	HomeDir     string       `json:"homedir"`
 	IPs         []netip.Addr `json:"ips"`
 	TLS         *render.TLS  `json:"tls"`
 	ServiceName string       `json:"service_name"`
@@ -204,6 +206,7 @@ func Parse(data []byte) (*Source, error) {
 				Name:    model.Domain(fd.Name),
 				Kind:    render.Kind(fd.Kind),
 				DocRoot: fd.DocRoot,
+				HomeDir: fd.HomeDir,
 				IPs:     fd.IPs,
 				TLS:     fd.TLS,
 				// The cPanel service name (U-16).

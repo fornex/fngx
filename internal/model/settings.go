@@ -152,6 +152,9 @@ func builtinAccess(f Field) Access {
 	if a, ok := tuningAccess(f); ok {
 		return a
 	}
+	if a, ok := siteAccess(f); ok {
+		return a
+	}
 	if isStateField(f) {
 		return AccessAdmin
 	}

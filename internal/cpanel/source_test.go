@@ -117,18 +117,18 @@ func TestAccountA1(t *testing.T) {
 	}
 	want := pipeline.Account{User: "user1", Domains: []pipeline.Domain{
 		{
-			Name: "example.com", Kind: render.KindMain, DocRoot: "/home/user1/public_html",
+			Name: "example.com", Kind: render.KindMain, DocRoot: "/home/user1/public_html", HomeDir: "/home/user1",
 			Aliases: doms("example.net", "mail.example.net", "mail.example.com", "www.example.net", "www.example.com"),
 			TLS:     tls("example.com"),
 		},
 		{
-			Name: "example.org", Kind: render.KindAddon, DocRoot: "/home/user1/public_html/example.org",
+			Name: "example.org", Kind: render.KindAddon, DocRoot: "/home/user1/public_html/example.org", HomeDir: "/home/user1",
 			Aliases:     doms("mail.example.org", "www.example.org", "www.addon.example.com"),
 			ServiceName: "addon.example.com",
 			TLS:         tls("addon.example.com"),
 		},
 		{
-			Name: "shop.example.com", Kind: render.KindSub, DocRoot: "/home/user1/public_html/shop",
+			Name: "shop.example.com", Kind: render.KindSub, DocRoot: "/home/user1/public_html/shop", HomeDir: "/home/user1",
 			Aliases: doms("www.shop.example.com"),
 			TLS:     tls("shop.example.com"),
 		},

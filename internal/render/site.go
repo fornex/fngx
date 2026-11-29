@@ -55,6 +55,21 @@ type SiteDomainData struct {
 	HotlinkVar Arg
 	// Autoindex lists directories without an index file (nginx mode).
 	Autoindex bool
+	// Userdir is the owner's /~<user>/ location (nginx mode), or nil.
+	Userdir *UserdirData
+}
+
+// UserdirData describes the userdir location of a domain in nginx mode
+// (U-5): /~<owner>/ served from the owner's public_html, PHP through the
+// domain's pool. Other accounts' directories are not served (customer,
+// 29.11.2026): their PHP would run in this owner's pool.
+type UserdirData struct {
+	Exact   Arg  // /~<owner>, redirected to Prefix
+	Prefix  Arg  // /~<owner>/, for "location ^~"
+	Alias   Arg  // <public_html>/
+	PHPPass Arg  // fastcgi_pass target
+	Snippet Arg  // FastCGI parameters for alias locations
+	Limit   *Arg // request limit include of a request-limited domain
 }
 
 // RedirectData is the root of domains/<d>/redirect-<scheme>.conf.
@@ -215,6 +230,22 @@ func redirectName(from model.Domain, scheme string, to model.Domain, suffix stri
 	}
 }
 
+// userdirFastCGI derives the FastCGI parameters of userdir locations from
+// the built-in ones: the script is $request_filename, the file the alias
+// maps the URI to; $document_root$fastcgi_script_name would put the
+// /~<user> prefix into the path.
+func userdirFastCGI(fcgi []byte) ([]byte, error) {
+	const from = "fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;"
+	const to = "fastcgi_param SCRIPT_FILENAME $request_filename;"
+	if strings.Count(string(fcgi), from) != 1 {
+		return nil, fmt.Errorf("render: %s: no single SCRIPT_FILENAME line to adapt for userdir", fcgiSnippet)
+	}
+	out := strings.Replace(string(fcgi), from, to, 1)
+	out = strings.Replace(out, "# Generated. FastCGI parameters for PHP-FPM in nginx mode (M-9).",
+		"# Generated. FastCGI parameters for userdir locations (U-5), which map the\n# URI with alias; otherwise as snippets/fastcgi.conf (M-9).", 1)
+	return []byte(out), nil
+}
+
 // certOK reports whether the domain's certificate is valid for n, or its
 // names are not known.
 func certOK(d *Domain, n model.Domain) bool {
@@ -242,7 +273,7 @@ func certCovers(names []model.Domain, n model.Domain) bool {
 // of the shared server-level file (or nil), the include paths of the
 // redirect files of the HTTP and HTTPS server (or nil), and the streaming
 // locations (or nil).
-func buildSiteDomain(s *Server, d *Domain) (files []includeFile, site, httpRedirect, httpsRedirect *Arg, media *MediaData, err error) {
+func buildSiteDomain(s *Server, d *Domain, limit *Arg) (files []includeFile, site, httpRedirect, httpsRedirect *Arg, media *MediaData, err error) {
 	e := d.Settings.Site
 	mode := d.Settings.Mode.Value
 	data := &SiteDomainData{
@@ -252,10 +283,20 @@ func buildSiteDomain(s *Server, d *Domain) (files []includeFile, site, httpRedir
 		HotlinkVar: siteVar("hotlink"),
 		Autoindex:  e.Autoindex.Value && mode == model.ModeNginx,
 	}
+	if e.Userdir.Value && mode == model.ModeNginx && d.UserDir != "" {
+		data.Userdir = &UserdirData{
+			Exact:   mustArg("userdir", "/~"+string(d.User)),
+			Prefix:  mustArg("userdir", "/~"+string(d.User)+"/"),
+			Alias:   mustArg("userdir", d.UserDir+"/"),
+			PHPPass: mustArg("php socket", "unix:"+d.PHPSocket),
+			Snippet: mustArg("include", fcgiUserdirSnippet),
+			Limit:   limit,
+		}
+	}
 	if exts := s.Site.Values().HotlinkExtensions; e.Hotlink.Value && len(exts) > 0 {
 		data.Hotlink = argPtr(extRegex(exts))
 	}
-	if data.Hotlink != nil || data.Autoindex {
+	if data.Hotlink != nil || data.Autoindex || data.Userdir != nil {
 		text, err := execSite("site.conf.tmpl", data)
 		if err != nil {
 			return nil, nil, nil, nil, nil, err

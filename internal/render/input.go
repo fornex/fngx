@@ -187,6 +187,9 @@ type Domain struct {
 	// PHPSocket is the PHP-FPM socket of the domain's pool; required in
 	// nginx mode (M-9). Pools are created elsewhere (PHP-4).
 	PHPSocket string
+	// UserDir is the owner's public_html, served under /~<owner>/ when the
+	// setting userdir is on (nginx mode, U-5). Empty: no userdir.
+	UserDir string
 	// Admin holds the admin's own rewrite rules and includes (T-6).
 	Admin AdminRules
 	// Client holds the client's rules (T-7). Only text produced by
@@ -489,6 +492,9 @@ func (d *Domain) Validate(s *Server) error {
 		}
 	}
 	add(checkServiceNames(d.ServiceNames))
+	if d.UserDir != "" {
+		add(checkPath("userdir", d.UserDir))
+	}
 	mode := d.Settings.Mode.Value
 	add(mode.Validate())
 	if d.Settings.State.Blocked {

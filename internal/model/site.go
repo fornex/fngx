@@ -26,15 +26,24 @@ const (
 	FieldWWWRedirect   Field = "www_redirect"   // U-8, row 39
 	FieldMP4           Field = "mp4"            // U-5, row 8
 	FieldFLV           Field = "flv"            // U-5, row 8
+	FieldUserdir       Field = "userdir"        // U-5, row 5
 )
 
 func siteFields() []Field {
-	return []Field{FieldAutoindex, FieldHotlink, FieldHTTPSRedirect, FieldWWWRedirect, FieldMP4, FieldFLV}
+	return []Field{FieldAutoindex, FieldHotlink, FieldHTTPSRedirect, FieldWWWRedirect, FieldMP4, FieldFLV, FieldUserdir}
 }
 
-// The site fields are open to the client (the built-in access of
-// builtinAccess): Cpnginx keeps all of them in the client's own settings
-// file and offers them in cPanel (docs/discovery/cpnginx-settings.md).
+// siteAccess: the site fields are open to the client (the built-in access
+// of builtinAccess), as Cpnginx keeps them in the client's own settings
+// file and offers them in cPanel (docs/discovery/cpnginx-settings.md);
+// userdir is the admin's, as it is in Cpnginx's admin file. ok is false
+// for other fields.
+func siteAccess(f Field) (a Access, ok bool) {
+	if f == FieldUserdir {
+		return AccessAdmin, true
+	}
+	return "", false
+}
 
 // WWWRedirect says whether the www and bare names of a domain redirect to
 // each other (U-8).
@@ -99,6 +108,10 @@ type SiteSettings struct {
 	// nginx serves (hybrid and nginx mode).
 	MP4 *bool `json:"mp4,omitempty"`
 	FLV *bool `json:"flv,omitempty"`
+	// Userdir serves /~<owner>/ from the owner's public_html in nginx mode
+	// (in proxy and hybrid mode Apache's mod_userdir decides); only the
+	// domain owner's own directory (customer, 29.11.2026).
+	Userdir *bool `json:"userdir,omitempty"`
 }
 
 func (s SiteSettings) validate() error {
@@ -121,6 +134,7 @@ func (s SiteSettings) diff(o SiteSettings) []Field {
 	add(FieldWWWRedirect, eqPtr(s.WWWRedirect, o.WWWRedirect))
 	add(FieldMP4, eqPtr(s.MP4, o.MP4))
 	add(FieldFLV, eqPtr(s.FLV, o.FLV))
+	add(FieldUserdir, eqPtr(s.Userdir, o.Userdir))
 	return out
 }
 
@@ -134,6 +148,7 @@ const (
 	BuiltinWWWRedirect   = WWWNone
 	BuiltinMP4           = true
 	BuiltinFLV           = false
+	BuiltinUserdir       = false
 )
 
 // SiteEffective is the resolved site features of a domain.
@@ -144,6 +159,7 @@ type SiteEffective struct {
 	WWWRedirect   Resolved[WWWRedirect]
 	MP4           Resolved[bool]
 	FLV           Resolved[bool]
+	Userdir       Resolved[bool]
 }
 
 func resolveSite(srv Server, u, d SiteSettings) SiteEffective {
@@ -156,6 +172,7 @@ func resolveSite(srv Server, u, d SiteSettings) SiteEffective {
 		WWWRedirect:   pick(a(FieldWWWRedirect), BuiltinWWWRedirect, s.WWWRedirect, u.WWWRedirect, d.WWWRedirect),
 		MP4:           pick(a(FieldMP4), BuiltinMP4, s.MP4, u.MP4, d.MP4),
 		FLV:           pick(a(FieldFLV), BuiltinFLV, s.FLV, u.FLV, d.FLV),
+		Userdir:       pick(a(FieldUserdir), BuiltinUserdir, s.Userdir, u.Userdir, d.Userdir),
 	}
 }
 

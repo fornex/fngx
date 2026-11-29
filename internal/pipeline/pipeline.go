@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -793,6 +794,7 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		Kind:     sd.Kind,
 		User:     u,
 		DocRoot:  sd.DocRoot,
+		UserDir:  userDir(sd.HomeDir),
 		IPs:      sd.IPs,
 		TLS:      sd.TLS,
 		Settings: eff,
@@ -901,4 +903,14 @@ func newID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// userDir is the directory cPanel's Apache serves under /~<user>/: the
+// public_html of the home directory (UserDir public_html, as cPanel sets
+// it up). Empty when the home directory is not known.
+func userDir(home string) string {
+	if home == "" {
+		return ""
+	}
+	return path.Join(home, "public_html")
 }

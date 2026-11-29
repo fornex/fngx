@@ -44,6 +44,7 @@ type vhostFile struct {
 	ServerName   string `yaml:"servername"`
 	ServerAlias  string `yaml:"serveralias"` // names separated by spaces
 	DocumentRoot string `yaml:"documentroot"`
+	HomeDir      string `yaml:"homedir"`
 	IP           string `yaml:"ip"`
 	User         string `yaml:"user"`
 }
@@ -220,6 +221,11 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 		return fail(fmt.Errorf("%s: documentroot %q: not a clean absolute path", where, root))
 	}
 	d.DocRoot = root
+	// The home directory is only used for userdir (U-5); a bad value turns
+	// userdir off for the domain instead of failing it.
+	if h := vh.HomeDir; h != "" && path.IsAbs(h) && path.Clean(h) == h {
+		d.HomeDir = h
+	}
 
 	// From here on, an error keeps the names.
 	if vh.IP != "" {
