@@ -104,9 +104,11 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
   [cache.md](cache.md)). Rendering fails for a domain whose cache or browser
   expiry is on if either is missing.
 - Likewise `{{template "site" .}}` in every server block, after `cache` and
-  before the admin and client includes (U-5, U-8). Rendering fails for a
-  domain with a redirect, hotlink protection or listing if a server block
-  lacks it. `{{template "media" $}}` (server level, hybrid) or
+  before the admin and client includes (U-5, U-8, U-2). Rendering fails for
+  a domain with a redirect, hotlink protection or listing, or with body
+  limit or proxy values that differ from the server's (migrated Cpnginx
+  domains with their own values in its admin file, for example), if a
+  server block lacks it. `{{template "media" $}}` (server level, hybrid) or
   `{{template "media_nested" $}}` (inside `location /`, nginx mode) adds
   the MP4 and FLV streaming locations; it is not enforced, because without it the files are still
   served, only without seeking.
