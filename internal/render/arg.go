@@ -5,6 +5,7 @@ package render
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -126,4 +127,16 @@ func joinFunc(args []Arg, sep string) string {
 		parts[i] = a.String()
 	}
 	return strings.Join(parts, sep)
+}
+
+// burstFunc is the "burst" template function: the burst parameter of a
+// limit_req directive, with its leading space, or nothing for a burst of
+// 0. nginx refuses "burst=0" ("invalid burst value"; nginx 1.30.8 on the
+// test server), and leaving the parameter out is how nginx spells a limit
+// without a burst (S-6, row 15).
+func burstFunc(n *int) string {
+	if n == nil || *n <= 0 {
+		return ""
+	}
+	return " burst=" + strconv.Itoa(*n)
 }

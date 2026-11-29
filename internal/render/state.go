@@ -36,7 +36,7 @@ func limitDomainPath(d model.Domain) string { return domainDir(d) + "/limit.conf
 
 // stateTemplates are the built-in request limit templates. The blocked
 // template needs the helpers of common.tmpl and is parsed in New.
-var stateTemplates = template.Must(template.New("state").Option("missingkey=error").
+var stateTemplates = template.Must(template.New("state").Funcs(funcs()).Option("missingkey=error").
 	ParseFS(builtinFS, builtinDir+"/state/http.conf.tmpl", builtinDir+"/state/limit.conf.tmpl"))
 
 const blockedTemplate = "state/blocked.conf.tmpl"
