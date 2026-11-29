@@ -149,12 +149,23 @@ func TestModSecurityLive(t *testing.T) {
 	expect(t, h, u("off.example", xss), 200, "apache off.example got 0 bytes")
 
 	// A body that cannot be parsed is refused (REQBODY_ERROR).
-	if code, _ := do(t, h, http.MethodPost, u("on.example", "/api"), "application/json", []byte(`{"a":`)); code != 400 {
-		t.Errorf("malformed JSON: got %d, want 400", code)
+	if code, _ := do(t, h, http.MethodPost, u("on.example", "/api"), "application/xml", []byte(`<a><b></a>`)); code != 400 {
+		t.Errorf("malformed XML: got %d, want 400", code)
 	}
-	// An attack inside a JSON body.
-	if code, _ := do(t, h, http.MethodPost, u("on.example", "/api"), "application/json", []byte(`{"q":"<script>alert(1)</script>"}`)); code != 403 {
-		t.Errorf("XSS in JSON body: got %d, want 403", code)
+	// An attack inside a form and a JSON body. libmodsecurity parses JSON
+	// only when built with YAJL, which EL10 lacks (docs/build.md).
+	if code, _ := do(t, h, http.MethodPost, u("on.example", "/form"), "application/x-www-form-urlencoded", []byte(`q=%3Cscript%3Ealert(1)%3C%2Fscript%3E`)); code != 403 {
+		t.Errorf("XSS in form body: got %d, want 403", code)
+	}
+	if hasYAJL(t, module) {
+		if code, _ := do(t, h, http.MethodPost, u("on.example", "/api"), "application/json", []byte(`{"a":`)); code != 400 {
+			t.Errorf("malformed JSON: got %d, want 400", code)
+		}
+		if code, _ := do(t, h, http.MethodPost, u("on.example", "/api"), "application/json", []byte(`{"q":"<script>alert(1)</script>"}`)); code != 403 {
+			t.Errorf("XSS in JSON body: got %d, want 403", code)
+		}
+	} else {
+		t.Log("libmodsecurity without YAJL: JSON bodies NOT tested")
 	}
 	// A 20 MB file upload is above the inspection limit and still passes
 	// (SecRequestBodyLimitAction ProcessPartial).
@@ -207,6 +218,27 @@ func TestModSecurityLive(t *testing.T) {
 		t.Error("module loaded with the server switch off")
 	}
 	expect(t, h, u("on.example", "/?q=1%27%20OR%20%271%27%3D%271"), 200, "apache on.example got 0 bytes")
+}
+
+// hasYAJL reports whether the libmodsecurity the module uses links YAJL.
+func hasYAJL(t *testing.T, module string) bool {
+	t.Helper()
+	out, err := exec.Command("ldd", module).Output()
+	if err != nil {
+		t.Fatalf("ldd %s: %v", module, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 3 && strings.HasPrefix(f[0], "libmodsecurity.so") {
+			lib, err := exec.Command("ldd", f[2]).Output() //nolint:gosec // path from ldd
+			if err != nil {
+				t.Fatalf("ldd %s: %v", f[2], err)
+			}
+			return strings.Contains(string(lib), "libyajl")
+		}
+	}
+	t.Fatalf("the module does not link libmodsecurity:\n%s", out)
+	return false
 }
 
 // TestModSecCheckConfigLive checks the configuration that "crs install"
