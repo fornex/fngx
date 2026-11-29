@@ -249,7 +249,8 @@ func TestMediaNotWithLocations(t *testing.T) {
 			t.Errorf("%s: streaming next to a location:\n%s", name, v)
 		}
 	}
-	if !adminHasLocation(AdminRules{HTTPRewrite: "rewrite ^ /x;location = /a { return 204; }"}) || adminHasLocation(AdminRules{HTTPInclude: "add_header X-Location 1;"}) {
+	if !adminHasLocation(AdminRules{HTTPRewrite: "rewrite ^ /x;location = /a { return 204; }"}) || adminHasLocation(AdminRules{HTTPInclude: "add_header X-Location 1;"}) ||
+		!adminHasLocation(AdminRules{HTTPSInclude: "include /etc/extra.conf;"}) {
 		t.Error("adminHasLocation")
 	}
 }

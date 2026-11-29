@@ -192,9 +192,10 @@ func buildRedirect(s *Server, d *Domain, scheme string, toHTTPS bool) *RedirectD
 }
 
 // adminLocation finds a location block in admin text, conservatively: a
-// "location" word at the start of a statement, comments included. A false
-// match only leaves the streaming locations out.
-var adminLocation = regexp.MustCompile(`(?m)(^|[;{}])\s*location\b`)
+// "location" or "include" word (an included file may hold locations) at
+// the start of a statement. A false match only leaves the streaming
+// locations out.
+var adminLocation = regexp.MustCompile(`(?m)(^|[;{}])\s*(location|include)\b`)
 
 func adminHasLocation(a AdminRules) bool {
 	for _, t := range []string{a.HTTPRewrite, a.HTTPInclude, a.HTTPSRewrite, a.HTTPSInclude} {
