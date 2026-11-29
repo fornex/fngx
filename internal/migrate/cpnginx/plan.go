@@ -300,6 +300,9 @@ func (p *Plan) mapServer(d *Data) {
 	// Body limit and proxy values (U-2), SSL protocols (M-1).
 	p.tuningKeys(st, "", &srv.Defaults.TuningSettings)
 	p.checkTuning("", model.Resolve(*srv, model.Settings{}, model.Settings{}).Tuning)
+	if b := srv.Defaults.ProxyBuffering; b != nil && !*b && srv.Cache.Proxy != nil && *srv.Cache.Proxy {
+		p.note(LevelWarning, "", "PROXY_BUFFERING", "off: nginx does not use the proxy cache without buffering, so the cache stays off for domains that keep this value")
+	}
 	p.sslProtocols(st, &srv.TLS)
 	p.unsupported(st, fw, "")
 }
@@ -385,6 +388,13 @@ func (p *Plan) siteSwitches(v Values, dom string, ss *model.SiteSettings) {
 			p.note(LevelError, dom, "WWW_REDIRECTION", "value %q is not known to the migration; not moved, set www_redirect (to_bare or to_www) by hand", short(s))
 		}
 	}
+}
+
+// tuningKeyNames are the Cpnginx keys of the body limit and proxy values.
+var tuningKeyNames = []string{
+	"MAX_BODY_SIZE", "BODY_BUFFER_SIZE", "PROXY_BUFFERING", "PROXY_CONNECT_TIMEOUT", "PROXY_SEND_TIMEOUT",
+	"PROXY_READ_TIMEOUT", "PROXY_BUFFER_SIZE", "PROXY_BUFFERS", "PROXY_BUSY_BUFFERS_SIZE",
+	"PROXY_TEMP_FILE_WRITE_SIZE", "PROXY_HTTP_VERSION",
 }
 
 // tuningKeys maps the body limit and proxy values of v into ts (U-2).
@@ -663,6 +673,14 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 		}
 	}
 
+	// Tuning values are the admin's (U-2): in the client's file they are
+	// ignored, and reported, since Cpnginx does not write them there.
+	for _, k := range tuningKeyNames {
+		if _, ok := client.get(k); ok {
+			p.note(LevelWarning, n, k, "found in the client's own file, where Cpnginx does not keep it; ignored")
+		}
+	}
+
 	// Firewall switches: only those that differ from the server defaults.
 	var fs model.FirewallSettings
 	p.firewallSwitches(client, n, &fs, d.Firewall)
@@ -682,7 +700,11 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 		p.tuningKeys(diff, n, &st.TuningSettings)
 		p.unsupported(diff, Values{}, n)
 		if st.TuningSettings != (model.TuningSettings{}) {
-			p.checkTuning(n, model.Resolve(p.Server, model.Settings{}, st).Tuning)
+			eff := model.Resolve(p.Server, model.Settings{}, st)
+			p.checkTuning(n, eff.Tuning)
+			if eff.Cache.Value && !eff.Tuning.ProxyBuffering.Value && *st.Mode != model.ModeNginx {
+				p.note(LevelWarning, n, "PROXY_BUFFERING", "off for a domain with the proxy cache on: nginx does not use the cache without buffering")
+			}
 		}
 	}
 

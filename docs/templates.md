@@ -273,13 +273,20 @@ customer decided on 29.11.2026: a body size of 2000m and proxy timeouts of
 The server's values are written once, in the `http` block of the main
 file; `proxy_http_version` moved there from `snippets/proxy.conf` so that a
 domain can override it. A domain whose value differs gets the directive at
-server level in its `site.conf`; locations inherit it. The buffer sizes
-must fit together as nginx requires (`proxy_busy_buffers_size` at least
-`proxy_buffer_size` and one buffer, less than all buffers minus one;
-`proxy_temp_file_write_size` at least `proxy_buffer_size` and one buffer).
-The model checks this between the values that are set; when one of them is
-left at the nginx default, which depends on the platform, `nginx -t`
-checks it (T-9). nginx's own default body size of 1m would refuse uploads
+server level in its `site.conf`; locations inherit it. A directive the
+admin's rules (T-6) already set at server level is left out of
+`site.conf`, since nginx refuses a directive twice in one block; the
+admin's value applies. The buffer sizes must fit together as nginx
+requires (`proxy_busy_buffers_size` at least `proxy_buffer_size` and one
+buffer, at most all buffers minus one; `proxy_temp_file_write_size` at
+least `proxy_buffer_size` and one buffer; a buffer at most
+`proxy_max_temp_file_size`, 1024m). The model checks this on the resolved
+values, taking nginx's defaults for the values that are not set (8 buffers
+of 4k, the busy and temp-file sizes twice the larger buffer): setting only
+`proxy_buffer_size 64k` is refused, because nginx would refuse it. A single
+buffer is limited to 16m, since nginx allocates the buffers for every
+request. `proxy_buffering off` also turns the proxy cache off; the
+migration warns about it. nginx's own default body size of 1m would refuse uploads
 that Apache accepts.
 
 ## Protocols (M-1)

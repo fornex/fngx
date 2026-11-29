@@ -232,7 +232,9 @@ const (
 )
 
 // TuningEffective is the resolved tuning of a domain. An empty size or
-// buffers value means the nginx default.
+// buffers value means the nginx default. It comes from Resolve: in the zero
+// value ProxyBuffering is false, which the generator reads as "inherit
+// the server's" for a domain (render.domainTuning).
 type TuningEffective struct {
 	MaxBodySize       Resolved[Size]
 	BodyBufferSize    Resolved[Size]
@@ -267,11 +269,8 @@ func resolveTuning(srv Server, u, d TuningSettings) TuningEffective {
 
 // Validate checks resolved values, for consumers that receive an Effective
 // from elsewhere, and the relations between the buffer sizes that nginx
-// enforces when it reads the configuration
-// (https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_busy_buffers_size):
-// checked only between values that are set, since the defaults of the
-// others depend on the platform. The zero TuningEffective is accepted and
-// leaves every nginx default.
+// enforces when it reads the configuration (checkBuffers). The zero
+// TuningEffective is accepted.
 func (e TuningEffective) Validate() error {
 	var t TuningSettings
 	str := func(s Size) *Size {
@@ -303,33 +302,71 @@ func (e TuningEffective) Validate() error {
 	return checkBuffers(t)
 }
 
+// Defaults nginx uses for the proxy buffers when they are not set
+// (https://nginx.org/en/docs/http/ngx_http_proxy_module.html): one memory
+// page for proxy_buffer_size and 8 pages for proxy_buffers. A page is 4k
+// on x86_64; a larger page only makes the defaults larger and the checks
+// below easier to pass, so 4k is the safe assumption.
+const (
+	nginxPage           = int64(4 << 10)
+	nginxBufferCount    = 8
+	nginxMaxTempFileMax = int64(1024 << 20) // proxy_max_temp_file_size
+	// maxProxyBufferBytes bounds one proxy buffer: nginx allocates the
+	// buffers for every request.
+	maxProxyBufferBytes = int64(16 << 20)
+)
+
 // checkBuffers checks the relations nginx enforces between the buffer
-// sizes that are set.
+// sizes when it reads the configuration (ngx_http_proxy_module, the merge
+// of the proxy settings), with nginx's defaults for the values that are
+// not set: busy and temp-file-write size default to twice the larger of
+// proxy_buffer_size and one buffer.
 func checkBuffers(t TuningSettings) error {
-	bytes := func(s *Size) int64 {
+	bytes := func(s *Size, def int64) int64 {
 		if s == nil {
-			return -1
+			return def
 		}
 		n, _ := s.Bytes()
 		return n
 	}
-	bufSize, busy, temp := bytes(t.ProxyBufferSize), bytes(t.ProxyBusyBuffers), bytes(t.ProxyTempFileSize)
-	var count int
-	one := int64(-1)
+	count, one := nginxBufferCount, nginxPage
 	if t.ProxyBuffers != nil {
 		c, sz, _ := t.ProxyBuffers.Parse()
-		count, one = c, bytes(&sz)
+		count, one = c, bytes(&sz, 0)
 	}
+	bufSize := bytes(t.ProxyBufferSize, nginxPage)
 	largest := max(bufSize, one)
+	busy := bytes(t.ProxyBusyBuffers, 2*largest)
+	temp := bytes(t.ProxyTempFileSize, 2*largest)
 	var errs []error
-	if busy >= 0 && largest >= 0 && busy < largest {
-		errs = append(errs, invalid(string(FieldProxyBusyBuffers), string(*t.ProxyBusyBuffers), "must be at least proxy_buffer_size and one of proxy_buffers"))
+	for _, v := range []struct {
+		f Field
+		n int64
+	}{{FieldProxyBufferSize, bufSize}, {FieldProxyBuffers, one}} {
+		if v.n > maxProxyBufferBytes {
+			errs = append(errs, invalid(string(v.f), strconv.FormatInt(v.n, 10), "a buffer may be at most 16m"))
+		}
 	}
-	if busy >= 0 && one >= 0 && busy > int64(count-1)*one {
-		errs = append(errs, invalid(string(FieldProxyBusyBuffers), string(*t.ProxyBusyBuffers), "must be less than the size of proxy_buffers minus one buffer"))
+	// What nginx checks; the messages name the setting that was set, or the
+	// value nginx derives when it was not.
+	name := func(f Field, set bool) string {
+		if set {
+			return string(f)
+		}
+		return string(f) + " (nginx default: twice the larger of proxy_buffer_size and one of proxy_buffers)"
 	}
-	if temp >= 0 && largest >= 0 && temp < largest {
-		errs = append(errs, invalid(string(FieldProxyTempFileSize), string(*t.ProxyTempFileSize), "must be at least proxy_buffer_size and one of proxy_buffers"))
+	if busy < largest {
+		errs = append(errs, invalid(name(FieldProxyBusyBuffers, t.ProxyBusyBuffers != nil), strconv.FormatInt(busy, 10), "must be at least proxy_buffer_size and one of proxy_buffers"))
+	}
+	if busy > int64(count-1)*one {
+		errs = append(errs, invalid(name(FieldProxyBusyBuffers, t.ProxyBusyBuffers != nil), strconv.FormatInt(busy, 10),
+			fmt.Sprintf("must be at most the size of proxy_buffers minus one buffer (%d bytes with proxy_buffers %d x %d)", int64(count-1)*one, count, one)))
+	}
+	if temp < largest {
+		errs = append(errs, invalid(name(FieldProxyTempFileSize, t.ProxyTempFileSize != nil), strconv.FormatInt(temp, 10), "must be at least proxy_buffer_size and one of proxy_buffers"))
+	}
+	if largest > nginxMaxTempFileMax {
+		errs = append(errs, invalid(string(FieldProxyBufferSize), strconv.FormatInt(largest, 10), "must be at most proxy_max_temp_file_size (1024m)"))
 	}
 	return errors.Join(errs...)
 }

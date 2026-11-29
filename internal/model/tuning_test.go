@@ -105,9 +105,28 @@ func TestTuningBuffers(t *testing.T) {
 			t.Errorf("%+v accepted", ts)
 		}
 	}
-	// Unset neighbours: left to nginx.
-	if err := res(TuningSettings{ProxyBusyBuffers: sz("8k")}); err != nil {
-		t.Errorf("lone busy size refused: %v", err)
+	// Unset values take nginx's defaults (proxy_buffers 8 4k, the busy and
+	// temp-file sizes twice the larger buffer): these fail nginx -t.
+	two := Buffers("2 8k")
+	for _, ts := range []TuningSettings{
+		{ProxyBufferSize: sz("64k")},
+		{ProxyBuffers: &two},
+		{ProxyBusyBuffers: sz("64k")},
+		{ProxyBufferSize: sz("32m"), ProxyBuffers: ptr(Buffers("4 32m"))},
+	} {
+		if err := res(ts); err == nil {
+			t.Errorf("%+v accepted", ts)
+		}
+	}
+	for _, ts := range []TuningSettings{
+		{ProxyBusyBuffers: sz("8k")},
+		{ProxyBufferSize: sz("8k")},
+		{ProxyBuffers: ptr(Buffers("32 64k"))},
+		{ProxyBufferSize: sz("64k"), ProxyBuffers: ptr(Buffers("4 64k"))},
+	} {
+		if err := res(ts); err != nil {
+			t.Errorf("%+v refused: %v", ts, err)
+		}
 	}
 }
 

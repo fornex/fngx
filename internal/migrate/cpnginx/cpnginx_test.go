@@ -572,3 +572,21 @@ func TestMapTuningBadValues(t *testing.T) {
 		t.Errorf("buffer relation: %+v", n)
 	}
 }
+
+// U-2: tuning keys in a client's file are ignored and reported; buffering
+// off with the proxy cache on is reported.
+func TestMapTuningWarnings(t *testing.T) {
+	fsys := serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = file(client("proxy", `,"MAX_BODY_SIZE":["9g"]`))
+	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"PROXY_BUFFERING":["off"]}`)
+	p := mustPlan(t, fsys)
+	if n := notes(p, "example.com", "MAX_BODY_SIZE"); len(n) != 1 || n[0].Level != LevelWarning {
+		t.Errorf("client tuning key: %+v", n)
+	}
+	if st := p.Domains["example.com"]; st.MaxBodySize != nil || st.ProxyBuffering == nil || *st.ProxyBuffering {
+		t.Errorf("tuning: %+v", st.TuningSettings)
+	}
+	if n := notes(p, "example.com", "PROXY_BUFFERING"); len(n) != 1 || !strings.Contains(n[0].Msg, "cache") {
+		t.Errorf("buffering with cache: %+v", n)
+	}
+}

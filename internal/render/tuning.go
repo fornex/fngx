@@ -92,10 +92,34 @@ func domainTuning(s *Server, d *Domain) []Directive {
 	for _, dir := range tuningDirectives(s.Tuning) {
 		srv[dir.Name.String()] = dir.key()
 	}
+	admin := adminServerDirectives(d.Admin)
 	var out []Directive
 	for _, dir := range tuningDirectives(d.Settings.Tuning) {
-		if srv[dir.Name.String()] != dir.key() {
+		if srv[dir.Name.String()] != dir.key() && !admin[dir.Name.String()] {
 			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+// adminServerDirectives returns the names of the directives the admin's
+// rules (T-6) set at server level. A tuning directive the admin sets there
+// is left out of the domain's site.conf: both are at server level, and
+// nginx refuses a directive set twice in one block. The admin's value then
+// applies, as it did before the setting existed (Cpnginx's admin includes
+// often set client_max_body_size, for example). Text that does not parse is
+// left to nginx -t.
+func adminServerDirectives(a AdminRules) map[string]bool {
+	out := map[string]bool{}
+	for _, text := range []string{a.HTTPRewrite, a.HTTPInclude, a.HTTPSRewrite, a.HTTPSInclude} {
+		stmts, _, err := scanConf(text)
+		if err != nil {
+			continue
+		}
+		for _, st := range stmts {
+			if st.depth == 0 && len(st.words) > 0 {
+				out[st.words[0]] = true
+			}
 		}
 	}
 	return out
