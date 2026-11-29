@@ -30,7 +30,7 @@ build/nginx/run-in-container.sh almalinux:9
 | `versions.env` | Pinned versions, SHA-256 checksums, download URLs and allowed PGP key fingerprints. |
 | `keys/` | Public PGP keys of the nginx, OpenSSL and OWASP ModSecurity release signers. |
 | `smoke-test.sh` | Checks run after each build (see [Smoke tests](#smoke-tests)). |
-| `run-in-container.sh` | Runs `build.sh` and `smoke-test.sh` in a clean `almalinux:8/9/10` or `ubuntu:22.04/24.04` container. |
+| `run-in-container.sh` | Runs `build.sh` and `smoke-test.sh` in a clean `almalinux:8/9/10` or `ubuntu:22.04/24.04` container; with `GO_TESTS` also the ModSecurity live tests ([modsecurity.md](modsecurity.md#testing)). |
 | [`.github/workflows/nginx-build.yml`](../.github/workflows/nginx-build.yml) | CI: shellcheck, then the container build for each image. Runs on changes to `build/nginx/**` and on manual dispatch (with an optional nginx version). |
 
 `build.sh` options: `--nginx-version`, `--product`, `--jobs`, `--workdir`
@@ -52,7 +52,7 @@ Versions pinned in `versions.env` on 26 November 2026.
 | OpenSSL | 3.5.9 | 3.5 is the current LTS branch; nginx recommends 3.5.1 or later for QUIC (see below). | [OpenSSL downloads](https://openssl-library.org/source/), [GitHub releases](https://github.com/openssl/openssl/releases/tag/openssl-3.5.9) |
 | libmodsecurity (ModSecurity v3) | 3.0.17 | Latest v3 release (29 September 2026). It fixes several published advisories (GHSA-…) listed in its release notes. | [release v3.0.17](https://github.com/owasp-modsecurity/ModSecurity/releases/tag/v3.0.17) |
 | ModSecurity-nginx connector | 1.0.4 | Latest release (21 May 2025). | [release v1.0.4](https://github.com/owasp-modsecurity/ModSecurity-nginx/releases/tag/v1.0.4) |
-| OWASP CRS | 4.31.0 (not downloaded by the build) | Latest release (23 November 2026). CRS is installed by a separate CLI command (S-1), which is not part of this change. | [CRS releases](https://github.com/coreruleset/coreruleset/releases) |
+| OWASP CRS | 4.25.2 and 4.31.0 (not downloaded by the build) | Installed by `fngx modsecurity crs install` (S-1); pins and verification in [modsecurity.md](modsecurity.md#the-rule-set). | [CRS releases](https://github.com/coreruleset/coreruleset/releases) |
 
 ### TLS library for HTTP/3
 
@@ -151,9 +151,10 @@ the keys and pins, so they must be reviewed like code.
 `./configure --prefix=/opt/<product>/modsecurity` with PCRE2, YAJL and
 libxml2. Shared library only. Turned off to reduce dependencies and attack
 surface: libcurl (`SecRemoteRules`), GeoIP/MaxMind, LMDB, Lua, ssdeep. Without
-LMDB, persistent collections are kept in memory. **Assumption**: OWASP CRS
-does not need any of the disabled features in its default configuration;
-this is to be checked when the CRS command is implemented.
+LMDB, persistent collections are kept in memory. OWASP CRS loads and blocks
+attacks without the disabled features: the ModSecurity live tests run
+against this build in the nginx build workflow
+([modsecurity.md](modsecurity.md#testing)).
 
 YAJL is listed as a mandatory dependency in the
 [ModSecurity README](https://github.com/owasp-modsecurity/ModSecurity#dependencies)

@@ -109,6 +109,7 @@ func Fields() []Field {
 	out = append(out, phpFields()...)
 	out = append(out, siteFields()...)
 	out = append(out, tuningFields()...)
+	out = append(out, modsecFields()...)
 	return append(out, stateFields()...)
 }
 
@@ -155,6 +156,9 @@ func builtinAccess(f Field) Access {
 	if a, ok := siteAccess(f); ok {
 		return a
 	}
+	if a, ok := modsecAccess(f); ok {
+		return a
+	}
 	if isStateField(f) {
 		return AccessAdmin
 	}
@@ -180,6 +184,8 @@ type Settings struct {
 	SiteSettings
 	// TuningSettings is embedded the same way (U-2, body sizes).
 	TuningSettings
+	// ModSecSettings is embedded the same way (S-2, S-4).
+	ModSecSettings
 	// DomainState holds the domain states (U-14); domain layer only.
 	DomainState
 }
@@ -196,7 +202,7 @@ func (s Settings) Validate() error {
 	if s.AppTemplate != nil {
 		errs = append(errs, s.AppTemplate.Validate())
 	}
-	errs = append(errs, s.FirewallSettings.validate(), s.CacheSettings.validate(), s.PHPSettings.validate(), s.SiteSettings.validate(), s.TuningSettings.validate())
+	errs = append(errs, s.FirewallSettings.validate(), s.CacheSettings.validate(), s.PHPSettings.validate(), s.SiteSettings.validate(), s.TuningSettings.validate(), s.ModSecSettings.validate())
 	return errors.Join(errs...)
 }
 
@@ -231,6 +237,7 @@ func (s Settings) Diff(o Settings) []Field {
 	out = append(out, s.PHPSettings.diff(o.PHPSettings)...)
 	out = append(out, s.SiteSettings.diff(o.SiteSettings)...)
 	out = append(out, s.TuningSettings.diff(o.TuningSettings)...)
+	out = append(out, s.ModSecSettings.diff(o.ModSecSettings)...)
 	return append(out, s.diffState(o.DomainState)...)
 }
 
@@ -255,11 +262,14 @@ type Server struct {
 	Site ServerSite `json:"site,omitzero"`
 	// TLS holds the SSL protocols of the server (M-1).
 	TLS ServerTLS `json:"tls,omitzero"`
+	// ModSecurity holds the ModSecurity settings that exist only on the
+	// server (S-1 to S-4).
+	ModSecurity ServerModSecurity `json:"modsecurity,omitzero"`
 }
 
 // Validate checks the defaults and the access table.
 func (s Server) Validate() error {
-	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), s.PHP.Validate(), s.Site.Validate(), s.TLS.Validate(), checkPHPAccess(s), checkServerState(s)}
+	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), s.PHP.Validate(), s.Site.Validate(), s.TLS.Validate(), s.ModSecurity.Validate(), checkPHPAccess(s), checkServerState(s)}
 	for f, a := range s.Access {
 		errs = append(errs, f.Validate(), a.Validate())
 	}
@@ -294,6 +304,7 @@ type Effective struct {
 	PHP         PHPEffective
 	Site        SiteEffective
 	Tuning      TuningEffective
+	ModSecurity ModSecEffective
 	State       StateEffective
 }
 
@@ -331,6 +342,7 @@ func Resolve(srv Server, user, domain Settings) Effective {
 		PHP:         resolvePHP(srv, user.PHPSettings, domain.PHPSettings),
 		Site:        resolveSite(srv, user.SiteSettings, domain.SiteSettings),
 		Tuning:      resolveTuning(srv, user.TuningSettings, domain.TuningSettings),
+		ModSecurity: resolveModSec(srv, user.ModSecSettings, domain.ModSecSettings),
 		State:       resolveState(domain.DomainState),
 	}
 }
@@ -368,7 +380,8 @@ var ErrNotPermitted = errors.New("not permitted")
 // CheckClientChange checks a change of a domain layer requested by the
 // client from cPanel (U-8). Every changed field must have client access,
 // and the new layer must be valid; switching the cache on also needs the
-// server to allow a cache kind (C-2). The client may replace the mode but not
+// server to allow a cache kind (C-2), and switching ModSecurity on needs the
+// server to allow it (decision 42). The client may replace the mode but not
 // remove it, which would make the domain follow later changes of the
 // default mode (M-4). Changes made by the admin do not go through this
 // check. before must be the stored layer, not a value from the client.
@@ -381,7 +394,7 @@ func CheckClientChange(srv Server, before, after Settings) error {
 	}
 	var denied []string
 	for _, f := range before.Diff(after) {
-		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) || !clientMayChangePHP(srv, f, after) {
+		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) || !clientMayChangePHP(srv, f, after) || !clientMayChangeModSec(srv, f, before, after) {
 			denied = append(denied, string(f))
 		}
 	}

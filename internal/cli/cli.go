@@ -34,6 +34,7 @@ func commands() []command {
 		{name: "hook", summary: "Apply cPanel account and domain changes (A-2)", run: runHook},
 		{name: "php", summary: "Set up PHP versions for nginx mode (PHP-2)", run: runPHP},
 		{name: "cache", summary: "Purge the nginx cache of domains (C-8)", run: runCache},
+		{name: "modsecurity", summary: "Manage ModSecurity and the OWASP CRS (S-1 to S-4)", run: runModSec},
 		{name: "install", summary: "Check the server, install and enable nginx (I-1, I-4, I-5)", run: runInstall},
 		{name: "enable", summary: "Put nginx in front of Apache (I-6)", run: runEnable},
 		{name: "disable", summary: "Serve the sites with Apache alone (I-6)", run: runDisable},
@@ -69,7 +70,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 func usage(w io.Writer) {
 	fmt.Fprintf(w, "Usage: %s <command> [arguments]\n\nCommands:\n", product.Name)
 	for _, c := range commands() {
-		fmt.Fprintf(w, "  %-10s %s\n", c.name, c.summary)
+		fmt.Fprintf(w, "  %-12s %s\n", c.name, c.summary)
 	}
 }
 

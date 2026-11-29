@@ -110,6 +110,15 @@ type Server struct {
 	// hotlink protection guards. The zero value uses the built-in list.
 	Site model.ServerSite
 
+	// ModSecurity holds the server-wide ModSecurity settings (S-2 to S-4);
+	// the zero value does not allow ModSecurity (S-3).
+	ModSecurity model.ServerModSecurity
+	// ModSec says where the module, the active OWASP CRS release and the
+	// audit log are (S-1). nil means ModSecurity is not available: nothing
+	// of it is generated, and domains that switched it on render without
+	// it.
+	ModSec *ModSecInput
+
 	// AppTemplates maps an application template name (T-2) to its text.
 	// Each becomes the common file apps/<name>.conf, included by
 	// nginx-mode domains that select it. The text is trusted admin input.
@@ -445,6 +454,8 @@ func (s *Server) Validate() error {
 	}
 	add(s.DomainState.Validate())
 	add(s.Site.Validate())
+	add(s.ModSecurity.Validate())
+	add(s.ModSec.validate())
 	return errors.Join(errs...)
 }
 
@@ -587,6 +598,7 @@ func (d *Domain) Validate(s *Server) error {
 	add(checkFirewall(d.Settings.Firewall))
 	add(checkSite(d.Settings.Site))
 	add(checkTuning("tuning", d.Settings.Tuning))
+	add(d.Settings.ModSecurity.Validate())
 	add(checkCache(s, d))
 	add(checkAdminText("admin HTTP rewrite", d.Admin.HTTPRewrite))
 	add(checkAdminText("admin HTTP include", d.Admin.HTTPInclude))

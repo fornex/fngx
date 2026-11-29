@@ -30,8 +30,12 @@ Apache and its logs see the visitor's real address, also behind
 Cloudflare, and scripts of other accounts on the same server cannot
 pass off another one.
 
-Planned features: ModSecurity 3 with the OWASP
-Core Rule Set, request limits and blocking, proxy and FastCGI caching,
+ModSecurity 3 with the [OWASP Core Rule Set](https://coreruleset.org/)
+can be switched on per domain; it is off after installation, and the rule
+set is downloaded and verified by `fngx modsecurity crs install`
+([docs/modsecurity.md](docs/modsecurity.md)).
+
+Planned features: request limits and blocking, proxy and FastCGI caching,
 WHM and cPanel interfaces, a command-line tool, and automatic migration
 from Cpnginx.
 

@@ -11,6 +11,10 @@
 #   PLATFORM  container platform (default: linux/amd64, the target arch)
 #   ENGINE    container engine (default: docker; podman also works)
 #   PRODUCT   product name passed to build.sh and smoke-test.sh
+#   GO_TESTS  directory with a Linux render test binary, render.test (built
+#             with "go test -c ./internal/render"); after the smoke tests it
+#             runs the ModSecurity live tests against the built nginx (S-1
+#             to S-4). They download the pinned OWASP CRS releases.
 #
 # CloudLinux images are not freely available: CloudLinux must be checked on
 # a real server.
@@ -47,8 +51,18 @@ env_args=()
 if [ -n "${PRODUCT:-}" ]; then
 	env_args=(-e "PRODUCT=$PRODUCT")
 fi
-"$ENGINE" run --rm --platform "$PLATFORM" ${env_args[@]+"${env_args[@]}"} \
+test_args=()
+script='/src/build.sh "$@" && /src/smoke-test.sh'
+if [ -n "${GO_TESTS:-}" ]; then
+	[ -x "$GO_TESTS/render.test" ] || { echo "error: $GO_TESTS/render.test not found" >&2; exit 2; }
+	product="${PRODUCT:-fngx}"
+	test_args=(-v "$(cd "$GO_TESTS" && pwd):/tests:ro"
+		-e NGINX_TEST_MODSECURITY=1 -e NGINX_TEST_REQUIRED=1 -e NGINX_TEST_REQUIRE_HTTP3=1
+		-e "NGINX_TEST_BINARY=/opt/$product/nginx/sbin/nginx")
+	script="$script"' && cd /tmp && /tests/render.test -test.run "ModSec.*Live" -test.v'
+fi
+"$ENGINE" run --rm --platform "$PLATFORM" ${env_args[@]+"${env_args[@]}"} ${test_args[@]+"${test_args[@]}"} \
 	-v "$snapshot:/src:ro" \
 	"$IMAGE" \
-	bash -c '/src/build.sh "$@" && /src/smoke-test.sh' run-in-container "$@"
+	bash -c "$script" run-in-container "$@"
 echo "==> $IMAGE: total $(($(date +%s) - started)) s"
