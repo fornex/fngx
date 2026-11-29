@@ -108,6 +108,7 @@ func Fields() []Field {
 	out = append(out, cacheFields()...)
 	out = append(out, phpFields()...)
 	out = append(out, siteFields()...)
+	out = append(out, tuningFields()...)
 	return append(out, stateFields()...)
 }
 
@@ -148,6 +149,9 @@ func builtinAccess(f Field) Access {
 	if a, ok := phpAccess(f); ok {
 		return a
 	}
+	if a, ok := tuningAccess(f); ok {
+		return a
+	}
 	if isStateField(f) {
 		return AccessAdmin
 	}
@@ -171,6 +175,8 @@ type Settings struct {
 	PHPSettings
 	// SiteSettings is embedded the same way (U-5, U-8).
 	SiteSettings
+	// TuningSettings is embedded the same way (U-2, body sizes).
+	TuningSettings
 	// DomainState holds the domain states (U-14); domain layer only.
 	DomainState
 }
@@ -187,7 +193,7 @@ func (s Settings) Validate() error {
 	if s.AppTemplate != nil {
 		errs = append(errs, s.AppTemplate.Validate())
 	}
-	errs = append(errs, s.FirewallSettings.validate(), s.CacheSettings.validate(), s.PHPSettings.validate(), s.SiteSettings.validate())
+	errs = append(errs, s.FirewallSettings.validate(), s.CacheSettings.validate(), s.PHPSettings.validate(), s.SiteSettings.validate(), s.TuningSettings.validate())
 	return errors.Join(errs...)
 }
 
@@ -221,6 +227,7 @@ func (s Settings) Diff(o Settings) []Field {
 	out = append(out, s.CacheSettings.diff(o.CacheSettings)...)
 	out = append(out, s.PHPSettings.diff(o.PHPSettings)...)
 	out = append(out, s.SiteSettings.diff(o.SiteSettings)...)
+	out = append(out, s.TuningSettings.diff(o.TuningSettings)...)
 	return append(out, s.diffState(o.DomainState)...)
 }
 
@@ -243,11 +250,13 @@ type Server struct {
 	PHP ServerPHP `json:"php,omitzero"`
 	// Site holds the site settings that exist only on the server (U-5).
 	Site ServerSite `json:"site,omitzero"`
+	// TLS holds the SSL protocols of the server (M-1).
+	TLS ServerTLS `json:"tls,omitzero"`
 }
 
 // Validate checks the defaults and the access table.
 func (s Server) Validate() error {
-	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), s.PHP.Validate(), s.Site.Validate(), checkPHPAccess(s), checkServerState(s)}
+	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), s.PHP.Validate(), s.Site.Validate(), s.TLS.Validate(), checkPHPAccess(s), checkServerState(s)}
 	for f, a := range s.Access {
 		errs = append(errs, f.Validate(), a.Validate())
 	}
@@ -281,6 +290,7 @@ type Effective struct {
 	Firewall    FirewallEffective
 	PHP         PHPEffective
 	Site        SiteEffective
+	Tuning      TuningEffective
 	State       StateEffective
 }
 
@@ -317,6 +327,7 @@ func Resolve(srv Server, user, domain Settings) Effective {
 		Firewall:    resolveFirewall(srv, user.FirewallSettings, domain.FirewallSettings),
 		PHP:         resolvePHP(srv, user.PHPSettings, domain.PHPSettings),
 		Site:        resolveSite(srv, user.SiteSettings, domain.SiteSettings),
+		Tuning:      resolveTuning(srv, user.TuningSettings, domain.TuningSettings),
 		State:       resolveState(domain.DomainState),
 	}
 }

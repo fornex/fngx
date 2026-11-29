@@ -131,8 +131,16 @@ func TestMapServer(t *testing.T) {
 	if s.Defaults.Mode != nil {
 		t.Errorf("default mode set: %v", *s.Defaults.Mode)
 	}
-	if n := notes(p, "", "MAX_BODY_SIZE"); len(n) != 1 || n[0].Level != LevelWarning {
-		t.Errorf("2000m body size: %+v", n)
+	// U-2, M-1: body limit, proxy values and protocols move.
+	ts := s.Defaults.TuningSettings
+	if *ts.MaxBodySize != "2000m" || len(notes(p, "", "MAX_BODY_SIZE")) != 0 {
+		t.Errorf("body size: %v %+v", ts.MaxBodySize, notes(p, "", "MAX_BODY_SIZE"))
+	}
+	if s.TLS.Protocols == nil || !slices.Equal(*s.TLS.Protocols, []model.TLSProtocol{model.TLSv1, model.TLSv11, model.TLSv12, model.TLSv13}) {
+		t.Errorf("protocols: %v", s.TLS.Protocols)
+	}
+	if n := notes(p, "", "SSL_PROTOCOLS"); len(n) != 1 || n[0].Level != LevelWarning || !strings.Contains(n[0].Msg, "security level 0") {
+		t.Errorf("legacy TLS note: %+v", n)
 	}
 	// U-5, U-8, S-6 row 22: the site features and the XSS header move.
 	ss := s.Defaults.SiteSettings
@@ -449,15 +457,19 @@ func TestReportIsClean(t *testing.T) {
 	}
 }
 
-// Values the admin changed for one domain in Cpnginx are reported (I-10).
+// Values the admin changed for one domain in Cpnginx move when the plugin
+// has them (U-2) and are reported otherwise (I-10).
 func TestAdminFileDifferences(t *testing.T) {
 	fsys := serverFS()
-	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"MAX_BODY_SIZE":["4g"],"PROXY_READ_TIMEOUT":["600s"],"HTTP2":["0"],"MOD_MP4":["1"]}`)
+	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"MAX_BODY_SIZE":["4g"],"PROXY_READ_TIMEOUT":["600s"],"PROXY_BUFFERING":["on"],"HTTP2":["0"],"MOD_MP4":["1"]}`)
 	p := mustPlan(t, fsys)
-	for _, key := range []string{"MAX_BODY_SIZE", "PROXY_READ_TIMEOUT", "HTTP2"} {
-		if len(notes(p, "example.com", key)) != 1 {
-			t.Errorf("%s not reported for the domain: %+v", key, notes(p, "example.com", ""))
-		}
+	ts := p.Domains["example.com"].TuningSettings
+	if ts.MaxBodySize == nil || *ts.MaxBodySize != "4g" || ts.ProxyReadTimeout == nil || *ts.ProxyReadTimeout != 600 ||
+		ts.ProxyBuffering == nil || !*ts.ProxyBuffering { // not in the server file: kept
+		t.Errorf("admin tuning: %+v", ts)
+	}
+	if len(notes(p, "example.com", "HTTP2")) != 1 || len(notes(p, "example.com", "MAX_BODY_SIZE")) != 0 {
+		t.Errorf("admin notes: %+v", notes(p, "example.com", ""))
 	}
 	// Equal to the server value: not reported again for the domain.
 	if len(notes(p, "example.com", "MOD_MP4")) != 0 {
@@ -531,5 +543,50 @@ func TestMapSiteFeatures(t *testing.T) {
 	}
 	if len(notes(p, "example.com", "HOT_LINK_PROTECTION")) != 0 {
 		t.Error("hotlink note repeated for a domain with the server's value")
+	}
+}
+
+// U-2, M-1: bad tuning values and protocols are reported, not moved; buffer
+// sizes that nginx would refuse together are reported.
+func TestMapTuningBadValues(t *testing.T) {
+	fsys := serverFS()
+	bad := strings.Replace(settingsJSON, `"MAX_BODY_SIZE":["2000m"]`,
+		`"MAX_BODY_SIZE":["2 GB"],"PROXY_BUFFERS":["32   64K"],"PROXY_READ_TIMEOUT":["0s"],"PROXY_HTTP_VERSION":["2.0"],"PROXY_BUSY_BUFFERS_SIZE":["8k"]`, 1)
+	bad = strings.Replace(bad, `"SSL_PROTOCOLS":["TLSv1 TLSv1.1 TLSv1.2 TLSv1.3"]`, `"SSL_PROTOCOLS":["TLSv1.2 SSLv3"]`, 1)
+	fsys["etc/cpnginx/data/settings.json"] = file(bad)
+	p := mustPlan(t, fsys)
+	ts := p.Server.Defaults.TuningSettings
+	if ts.MaxBodySize != nil || ts.ProxyReadTimeout != nil || ts.ProxyHTTPVersion != nil || p.Server.TLS.Protocols != nil {
+		t.Errorf("bad values moved: %+v %v", ts, p.Server.TLS.Protocols)
+	}
+	if ts.ProxyBuffers == nil || *ts.ProxyBuffers != "32 64k" {
+		t.Errorf("buffers not normalised: %v", ts.ProxyBuffers)
+	}
+	for _, key := range []string{"MAX_BODY_SIZE", "PROXY_READ_TIMEOUT", "PROXY_HTTP_VERSION", "SSL_PROTOCOLS"} {
+		if n := notes(p, "", key); len(n) != 1 || n[0].Level != LevelError {
+			t.Errorf("%s: %+v", key, n)
+		}
+	}
+	// 8k busy buffers with 64k buffers: nginx -t would refuse it.
+	if n := notes(p, "", "PROXY_BUFFERS"); len(n) != 1 || !strings.Contains(n[0].Msg, "do not fit") {
+		t.Errorf("buffer relation: %+v", n)
+	}
+}
+
+// U-2: tuning keys in a client's file are ignored and reported; buffering
+// off with the proxy cache on is reported.
+func TestMapTuningWarnings(t *testing.T) {
+	fsys := serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = file(client("proxy", `,"MAX_BODY_SIZE":["9g"]`))
+	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"PROXY_BUFFERING":["off"]}`)
+	p := mustPlan(t, fsys)
+	if n := notes(p, "example.com", "MAX_BODY_SIZE"); len(n) != 1 || n[0].Level != LevelWarning {
+		t.Errorf("client tuning key: %+v", n)
+	}
+	if st := p.Domains["example.com"]; st.MaxBodySize != nil || st.ProxyBuffering == nil || *st.ProxyBuffering {
+		t.Errorf("tuning: %+v", st.TuningSettings)
+	}
+	if n := notes(p, "example.com", "PROXY_BUFFERING"); len(n) != 1 || !strings.Contains(n[0].Msg, "cache") {
+		t.Errorf("buffering with cache: %+v", n)
 	}
 }

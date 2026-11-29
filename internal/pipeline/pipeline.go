@@ -576,6 +576,18 @@ func (o *op) prepareServer() error {
 	o.rsrv.DomainState = srv.DomainState
 	o.rsrv.Firewall = srv.Firewall // server lists, rates and timeouts (S-5, S-6, U-3)
 	o.rsrv.Site = srv.Site         // hotlink extensions (U-5)
+	// Body limit and proxy values of the server layer (U-2), and the SSL
+	// protocols (M-1). HTTP/3 needs TLSv1.3: without it in the list, the
+	// QUIC listeners are left out rather than failing every domain.
+	o.rsrv.Tuning = model.Resolve(srv, model.Settings{}, model.Settings{}).Tuning
+	o.rsrv.SSLProtocols = nil
+	for _, pr := range srv.TLS.ProtocolList() {
+		o.rsrv.SSLProtocols = append(o.rsrv.SSLProtocols, string(pr))
+	}
+	if o.rsrv.HTTP3 && !slices.Contains(srv.TLS.ProtocolList(), model.TLSv13) {
+		o.rsrv.HTTP3 = false
+		o.log.Warn("HTTP/3 is off: the server's TLS protocols do not include TLSv1.3")
+	}
 	o.rsrv.Addresses = sd.Addresses
 	o.rsrv.IPv6 = sd.IPv6
 	o.rsrv.Dedicated = sd.Dedicated

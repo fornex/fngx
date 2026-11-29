@@ -27,6 +27,7 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `domains/<domain>/limit.conf` | Request limit of a request-limited domain, included in every location that passes requests to Apache or PHP-FPM. |
 | `domains/<domain>/redirect-http.conf`, `redirect-https.conf` | Redirects of the HTTP and HTTPS server: HTTP to HTTPS, www (U-8). See [Site features](#site-features-u-5-u-8). |
 | `domains/<domain>/site.conf` | Hotlink protection and directory listing of the domain (U-5). |
+| `domains/<domain>/tuning-http.conf`, `tuning-https.conf` | Body limit and proxy values of the HTTP and HTTPS server where they differ from the server's (U-2). |
 
 A per-domain file exists only when its text is not empty. The files of one
 domain form one apply unit, so a broken domain does not block the others
@@ -103,9 +104,11 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
   [cache.md](cache.md)). Rendering fails for a domain whose cache or browser
   expiry is on if either is missing.
 - Likewise `{{template "site" .}}` in every server block, after `cache` and
-  before the admin and client includes (U-5, U-8). Rendering fails for a
-  domain with a redirect, hotlink protection or listing if a server block
-  lacks it. `{{template "media" $}}` (server level, hybrid) or
+  before the admin and client includes (U-5, U-8, U-2). Rendering fails for
+  a domain with a redirect, hotlink protection or listing, or with body
+  limit or proxy values that differ from the server's (migrated Cpnginx
+  domains with their own values in its admin file, for example), if a
+  server block lacks it. `{{template "media" $}}` (server level, hybrid) or
   `{{template "media_nested" $}}` (inside `location /`, nginx mode) adds
   the MP4 and FLV streaming locations; it is not enforced, because without it the files are still
   served, only without seeking.
@@ -253,8 +256,43 @@ Applications that force HTTPS then redirect in a loop unless Apache sets
 `HTTPS=on` from that header. With `Apache.HTTPS` set, nginx connects to
 Apache over TLS with the requested name in SNI.
 
-The main file sets `client_max_body_size` from the server setting (default
-`1g`); nginx's own default of 1m would refuse uploads that Apache accepts.
+### Body limit and proxy tuning (U-2)
+
+Settings with admin access, on the server, user and domain layers (Cpnginx
+keeps them in the admin's file of the domain). Built-in values as the
+customer decided on 29.11.2026: a body size of 2000m and proxy timeouts of
+300 seconds, as in Cpnginx; the buffers keep the nginx defaults.
+
+| Setting | Directive | Built-in |
+| --- | --- | --- |
+| `max_body_size` | [`client_max_body_size`](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size); larger bodies get 413, `0` is no limit | `2000m` |
+| `body_buffer_size` | [`client_body_buffer_size`](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_body_buffer_size) | nginx default |
+| `proxy_buffering` | [`proxy_buffering`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering); off also turns the proxy cache off | on |
+| `proxy_connect_timeout`, `proxy_send_timeout`, `proxy_read_timeout` | seconds | 300 |
+| `proxy_buffer_size`, `proxy_busy_buffers_size`, `proxy_temp_file_write_size` | sizes such as `64k` | nginx default |
+| `proxy_buffers` | count and size, `"32 64k"` | nginx default |
+| `proxy_http_version` | `1.0` or `1.1`; WebSocket needs `1.1` | `1.1` |
+
+The server's values are written once, in the `http` block of the main
+file; `proxy_http_version` moved there from `snippets/proxy.conf` so that a
+domain can override it. A domain whose value differs gets the directive at
+server level in `domains/<domain>/tuning-http.conf` and
+`tuning-https.conf`, one per server block, included by the `site` helper;
+locations inherit it. A directive the admin's rules (T-6) of that block
+already set at server level is left out of the block's file, since nginx
+refuses a directive twice in one block; the admin's value applies there.
+The admin's rules are per scheme, so the two files can differ. The buffer sizes must fit together as nginx
+requires (`proxy_busy_buffers_size` at least `proxy_buffer_size` and one
+buffer, at most all buffers minus one; `proxy_temp_file_write_size` at
+least `proxy_buffer_size` and one buffer; a buffer at most
+`proxy_max_temp_file_size`, 1024m). The model checks this on the resolved
+values, taking nginx's defaults for the values that are not set (8 buffers
+of 4k, the page size on x86_64; the busy and temp-file sizes twice the
+larger buffer): setting only `proxy_buffer_size 64k` is refused, because
+nginx would refuse it. A buffer is limited to 16m and all of
+`proxy_buffers` to 256m, since nginx allocates them for every request. `proxy_buffering off` also turns the proxy cache off; the
+migration warns about it. nginx's own default body size of 1m would refuse uploads
+that Apache accepts.
 
 ## Protocols (M-1)
 
@@ -266,7 +304,20 @@ The main file sets `client_max_body_size` from the server setting (default
   responses), as in the
   [HTTP/3 module example](https://nginx.org/en/docs/http/ngx_http_v3_module.html#example).
   HTTP/3 needs nginx built with `--with-http_v3_module` and TLSv1.3.
-- `ssl_protocols` is set once in the `http` block from the server setting.
+- `ssl_protocols` is set once in the `http` block from the server setting
+  `tls.protocols` (built-in TLSv1.2 and TLSv1.3). With TLS 1.0 and 1.1 the
+  server file can only be one list for every domain: nginx chooses the
+  protocols by the default server of the address, before it knows the name.
+- TLS 1.0 and 1.1: OpenSSL 3 refuses them at security level 1 and above
+  ([SSL_CTX_set_security_level](https://docs.openssl.org/3.5/man3/SSL_CTX_set_security_level/)),
+  so with either in the list the main file also sets
+  `ssl_ciphers "HIGH:!aNULL:!MD5:@SECLEVEL=0"`: nginx's default cipher list
+  at level 0 (checked with OpenSSL 3.3: a TLS 1.0 handshake fails without
+  `@SECLEVEL=0` and succeeds with it). Level 0 also allows weaker keys and
+  SHA-1 signatures for every protocol; the customer accepted this on
+  29.11.2026.
+- Without TLSv1.3 in the list HTTP/3 is left out (it needs TLSv1.3), with a
+  warning in the journal.
 
 ## Site features (U-5, U-8)
 
@@ -349,6 +400,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].Limit` | Arg or nil | Include path of the request limit file of a request-limited domain (U-14). Use the `limit` helper in every location that passes requests to a backend. |
 | `.Servers[].Redirect` | Arg or nil | Include path of this server block's redirect file (U-8). Use the `site` helper. |
 | `.Servers[].Site` | Arg or nil | Include path of the domain's hotlink protection and listing file (U-5). Use the `site` helper. |
+| `.Servers[].Tuning` | Arg or nil | Include path of this block's body limit and proxy values that differ from the server's (U-2). Use the `site` helper. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |
@@ -389,8 +441,11 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Temp.SCGI` | Arg | `scgi_temp_path`. |
 | `.WorkerConnections` | int | `worker_connections`. |
 | `.WorkerNoFile` | int | `worker_rlimit_nofile`, twice the connections. |
-| `.ClientMaxBodySize` | Arg | `client_max_body_size`. |
+| `.Tuning[]` | list | The server's body limit and proxy directives (U-2), in a fixed order; a value left at the nginx default has none. |
+| `.Tuning[].Name` | Arg | Directive name, such as `proxy_read_timeout`. |
+| `.Tuning[].Args[]` | list of Arg | Its parameters. |
 | `.SSLProtocols[]` | list of Arg | `ssl_protocols`. |
+| `.SSLCiphers` | Arg or nil | `ssl_ciphers` with security level 0, when the protocols include TLSv1 or TLSv1.1. |
 | `.Defaults[]` | list | One default server per address and scheme. |
 | `.Defaults[].TLS` | bool | HTTPS default server. |
 | `.Defaults[].Listen` | Arg | `address:port`. |

@@ -82,9 +82,11 @@ include {{.}};
 {{- /*
 Site features (U-5, U-8, docs/templates.md). "site" goes into every server
 block, after the cache and before the admin and client includes: first the
-redirects of the block, then hotlink protection and directory listing. It is
+redirects of the block, then hotlink protection and directory listing, then
+the block's body limit and proxy values that differ from the server's. It is
 called with a ServerData value. A template that leaves it out is refused
-while the domain uses a redirect, hotlink protection or listing.
+while the domain uses a redirect, hotlink protection or listing, or has body
+limit or proxy values that differ from the server's.
 
 "media" and "media_nested" add the MP4 and FLV pseudo-streaming locations
 (U-5); both are called with the VhostData value.
@@ -105,6 +107,9 @@ while the domain uses a redirect, hotlink protection or listing.
     include {{.}};
 {{- end}}
 {{- with .Site}}
+    include {{.}};
+{{- end}}
+{{- with .Tuning}}
     include {{.}};
 {{- end}}
 {{- end}}

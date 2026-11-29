@@ -21,6 +21,8 @@ import (
 //	domains/<d>/redirect-http.conf   redirects of the HTTP server
 //	domains/<d>/redirect-https.conf  redirects of the HTTPS server
 //	domains/<d>/site.conf            hotlink protection and listing
+//	domains/<d>/tuning-http.conf     body limit and proxy values that
+//	domains/<d>/tuning-https.conf    differ from the server's (U-2)
 //
 // each written only when the domain needs it and included in the server
 // block by the "site" helper. The streaming locations come from the
@@ -341,7 +343,7 @@ func checkSite(e model.SiteEffective) error {
 func checkSiteIncluded(out []byte, v *VhostData) error {
 	need := false
 	for _, srv := range v.Servers {
-		need = need || srv.Site != nil || srv.Redirect != nil
+		need = need || srv.Site != nil || srv.Redirect != nil || srv.Tuning != nil
 	}
 	if !need {
 		return nil
@@ -354,7 +356,7 @@ func checkSiteIncluded(out []byte, v *VhostData) error {
 		return fmt.Errorf("%d server blocks, want %d (one per scheme)", servers, len(v.Servers))
 	}
 	for b, srv := range v.Servers {
-		for _, inc := range []*Arg{srv.Redirect, srv.Site} {
+		for _, inc := range []*Arg{srv.Redirect, srv.Site, srv.Tuning} {
 			if inc == nil {
 				continue
 			}

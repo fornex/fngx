@@ -18,7 +18,7 @@ func TestFieldRegistry(t *testing.T) {
 	var tags []Field
 	for _, sf := range reflect.VisibleFields(reflect.TypeFor[Settings]()) {
 		if sf.Anonymous {
-			continue // the embedded FirewallSettings, CacheSettings, PHPSettings, SiteSettings and DomainState; their fields follow
+			continue // the embedded FirewallSettings, CacheSettings, PHPSettings, SiteSettings, TuningSettings and DomainState; their fields follow
 		}
 		if sf.Type.Kind() != reflect.Pointer {
 			t.Errorf("field %s must be a pointer so unset is distinguishable", sf.Name)
@@ -29,15 +29,15 @@ func TestFieldRegistry(t *testing.T) {
 	if !slices.Equal(tags, Fields()) {
 		t.Fatalf("Settings JSON keys %v != Fields() %v", tags, Fields())
 	}
-	n := reflect.TypeFor[Effective]().NumField() - 5 + reflect.TypeFor[FirewallEffective]().NumField() +
+	n := reflect.TypeFor[Effective]().NumField() - 6 + reflect.TypeFor[FirewallEffective]().NumField() +
 		reflect.TypeFor[CacheEffective]().NumField() + reflect.TypeFor[PHPEffective]().NumField() +
-		reflect.TypeFor[SiteEffective]().NumField() +
+		reflect.TypeFor[SiteEffective]().NumField() + reflect.TypeFor[TuningEffective]().NumField() +
 		reflect.TypeFor[StateEffective]().NumField()
 	if n != len(Fields()) {
 		t.Fatalf("Effective has %d fields, want %d", n, len(Fields()))
 	}
 	full := Settings{Mode: ptr(ModeProxy), PHPVersion: ptr(PHPVersion("x")), AppTemplate: ptr(TemplateNone), Cache: ptr(false),
-		FirewallSettings: fullFirewall(), CacheSettings: fullCache(), PHPSettings: fullPHP(), SiteSettings: fullSite(),
+		FirewallSettings: fullFirewall(), CacheSettings: fullCache(), PHPSettings: fullPHP(), SiteSettings: fullSite(), TuningSettings: fullTuning(),
 		DomainState: DomainState{Blocked: ptr(false), RequestLimited: ptr(false)}}
 	if d := (Settings{}).Diff(full); !slices.Equal(d, Fields()) {
 		t.Fatalf("Diff does not cover every field: %v", d)
@@ -213,6 +213,7 @@ func TestResolve_A3(t *testing.T) {
 			got.CacheTuning = CacheEffective{} // TestResolveCache_C5
 			got.PHP = PHPEffective{}           // TestResolvePHP_PHP3
 			got.Site = SiteEffective{}         // TestResolveSite_U5
+			got.Tuning = TuningEffective{}     // TestResolveTuning_U2
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got  %+v\nwant %+v", got, tt.want)
 			}
