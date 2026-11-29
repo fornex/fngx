@@ -134,7 +134,23 @@ func TestMapServer(t *testing.T) {
 	if n := notes(p, "", "MAX_BODY_SIZE"); len(n) != 1 || n[0].Level != LevelWarning {
 		t.Errorf("2000m body size: %+v", n)
 	}
-	for _, key := range []string{"XSS_PROTECTION", "RANGE_PROTECTION", "HTTP_METHOD_ENABLE", "DIRECTORY_LIST", "HOT_LINK_PROTECTION", "SSL_PROTOCOLS"} {
+	// U-5, U-8, S-6 row 22: the site features and the XSS header move.
+	ss := s.Defaults.SiteSettings
+	if !*ss.Autoindex || !*ss.Hotlink || *ss.HTTPSRedirect || *ss.WWWRedirect != model.WWWNone || !*ss.MP4 || *ss.FLV {
+		t.Errorf("site defaults: %+v", ss)
+	}
+	if fw.XSSHeader == nil || !*fw.XSSHeader {
+		t.Errorf("XSS header: %v", fw.XSSHeader)
+	}
+	if n := notes(p, "", "HOT_LINK_PROTECTION"); len(n) != 1 || n[0].Level != LevelInfo {
+		t.Errorf("hotlink note: %+v", n)
+	}
+	for _, key := range []string{"XSS_PROTECTION", "DIRECTORY_LIST", "MOD_MP4", "HTTPS_REDIRECTION", "WWW_REDIRECTION"} {
+		if n := notes(p, "", key); len(n) != 0 {
+			t.Errorf("%s moved but reported: %+v", key, n)
+		}
+	}
+	for _, key := range []string{"RANGE_PROTECTION", "HTTP_METHOD_ENABLE", "SSL_PROTOCOLS"} {
 		if len(notes(p, "", key)) == 0 {
 			t.Errorf("no report line for %s", key)
 		}
@@ -482,5 +498,38 @@ func tarNames(t *testing.T, name string) []string {
 			t.Fatal(err)
 		}
 		out = append(out, h.Name)
+	}
+}
+
+// U-5, U-8, I-11: site features of a client file move when they differ
+// from the server's; an unknown www redirect value is reported, not
+// guessed.
+func TestMapSiteFeatures(t *testing.T) {
+	fsys := serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = file(client("proxy",
+		`,"DIRECTORY_LIST":["0"],"HTTPS_REDIRECTION":["1"],"MOD_FLV":["1"],"XSS_PROTECTION":["0"]`))
+	fsys["home/user2/.cpnginx/odd.example.org.json"] = file(client("hybrid", `,"WWW_REDIRECTION":["nonwww"],"HOT_LINK_PROTECTION":["0"]`))
+	p := mustPlan(t, fsys)
+	st := p.Domains["example.com"]
+	if st.Autoindex == nil || *st.Autoindex || st.HTTPSRedirect == nil || !*st.HTTPSRedirect ||
+		st.FLV == nil || !*st.FLV || st.Hotlink != nil || st.MP4 != nil || st.WWWRedirect != nil {
+		t.Errorf("example.com site: %+v", st.SiteSettings)
+	}
+	if st.XSSHeader == nil || *st.XSSHeader {
+		t.Errorf("example.com XSS header: %v", st.XSSHeader)
+	}
+	odd := p.Domains["odd.example.org"]
+	if odd.WWWRedirect != nil || odd.Hotlink == nil || *odd.Hotlink {
+		t.Errorf("odd site: %+v", odd.SiteSettings)
+	}
+	if n := notes(p, "odd.example.org", "WWW_REDIRECTION"); len(n) != 1 || n[0].Level != LevelWarning {
+		t.Errorf("unknown www value: %+v", n)
+	}
+	// Domains with the server's values get none of their own.
+	if s := p.Domains["limited.example.com"].SiteSettings; s != (model.SiteSettings{}) {
+		t.Errorf("limited: %+v", s)
+	}
+	if len(notes(p, "example.com", "HOT_LINK_PROTECTION")) != 0 {
+		t.Error("hotlink note repeated for a domain with the server's value")
 	}
 }

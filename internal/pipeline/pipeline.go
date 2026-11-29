@@ -574,6 +574,8 @@ func (o *op) prepareServer() error {
 	o.rsrv = p.cfg.Server
 	o.rsrv.Cache = srv.Cache // server cache switches and values (C-1, C-2, C-7)
 	o.rsrv.DomainState = srv.DomainState
+	o.rsrv.Firewall = srv.Firewall // server lists, rates and timeouts (S-5, S-6, U-3)
+	o.rsrv.Site = srv.Site         // hotlink extensions (U-5)
 	o.rsrv.Addresses = sd.Addresses
 	o.rsrv.IPv6 = sd.IPv6
 	o.rsrv.Dedicated = sd.Dedicated

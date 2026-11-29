@@ -294,6 +294,9 @@ func (p *Plan) mapServer(d *Data) {
 
 	// Firewall switches: server defaults of the domain settings.
 	p.firewallSwitches(fw, "", &srv.Defaults.FirewallSettings, fw)
+	// Site features (U-5, U-8): server defaults of the domain settings.
+	p.siteSwitches(st, "", &srv.Defaults.SiteSettings)
+	p.hotlinkNote("", srv.Defaults.Hotlink)
 	p.unsupported(st, fw, "")
 }
 
@@ -346,6 +349,9 @@ func (p *Plan) firewallSwitches(v Values, dom string, fs *model.FirewallSettings
 	p.boolKey(v, dom, "PROTECT_SQL_INJECTION", &fs.SQLi)
 	p.boolKey(v, dom, "PROTECT_FILE_INJECT", &fs.FileInj)
 	p.boolKey(v, dom, "REFERRER_SPAM_PROTECHTION", &fs.RefererSpam) // spelled so by Cpnginx
+	// Cpnginx sends "X-XSS-Protection: 1; mode=block" when it is on
+	// (docs/discovery/cpnginx-behaviour.md).
+	p.boolKey(v, dom, "XSS_PROTECTION", &fs.XSSHeader)
 	var frame *bool
 	if p.boolKey(v, dom, "XFRAME_ATTACK_PROTECTION", &frame) {
 		// Cpnginx sends "X-Frame-Options: SAMEORIGIN" when it is on
@@ -358,6 +364,58 @@ func (p *Plan) firewallSwitches(v Values, dom string, fs *model.FirewallSettings
 	}
 }
 
+// siteSwitches maps the site features of v into ss (U-5, U-8).
+func (p *Plan) siteSwitches(v Values, dom string, ss *model.SiteSettings) {
+	p.boolKey(v, dom, "DIRECTORY_LIST", &ss.Autoindex)
+	p.boolKey(v, dom, "HOT_LINK_PROTECTION", &ss.Hotlink)
+	p.boolKey(v, dom, "HTTPS_REDIRECTION", &ss.HTTPSRedirect)
+	p.boolKey(v, dom, "MOD_MP4", &ss.MP4)
+	p.boolKey(v, dom, "MOD_FLV", &ss.FLV)
+	if s, ok := v.get("WWW_REDIRECTION"); ok {
+		// Only "none" has been observed (docs/discovery/cpnginx-settings.md);
+		// the spelling of the other two values of the form is not known, so
+		// they are reported instead of guessed.
+		if sameSetting(strings.TrimSpace(strings.ToLower(s)), "none") || s == "" {
+			ss.WWWRedirect = ptr(model.WWWNone)
+		} else {
+			p.note(LevelError, dom, "WWW_REDIRECTION", "value %q is not known to the migration; not moved, set www_redirect (to_bare or to_www) by hand", short(s))
+		}
+	}
+}
+
+// hotlinkNote says which files the plugin's hotlink protection guards:
+// Cpnginx's list is not documented.
+func (p *Plan) hotlinkNote(dom string, on *bool) {
+	if on == nil || !*on {
+		return
+	}
+	exts := p.Server.Site.Values().HotlinkExtensions
+	list := make([]string, len(exts))
+	for i, e := range exts {
+		list[i] = string(e)
+	}
+	p.note(LevelInfo, dom, "HOT_LINK_PROTECTION", "moved; the plugin guards files with the extensions %s (site.hotlink_extensions in the server file); Cpnginx's list is not documented", strings.Join(list, ", "))
+}
+
+// diffSite keeps the values of ss that differ from the defaults def.
+func diffSite(def, ss model.SiteSettings) model.SiteSettings {
+	var out model.SiteSettings
+	setIf := func(d, v *bool, dst **bool) {
+		if v != nil && (d == nil || *d != *v) {
+			*dst = v
+		}
+	}
+	setIf(def.Autoindex, ss.Autoindex, &out.Autoindex)
+	setIf(def.Hotlink, ss.Hotlink, &out.Hotlink)
+	setIf(def.HTTPSRedirect, ss.HTTPSRedirect, &out.HTTPSRedirect)
+	setIf(def.MP4, ss.MP4, &out.MP4)
+	setIf(def.FLV, ss.FLV, &out.FLV)
+	if ss.WWWRedirect != nil && (def.WWWRedirect == nil || *def.WWWRedirect != *ss.WWWRedirect) {
+		out.WWWRedirect = ss.WWWRedirect
+	}
+	return out
+}
+
 func get(v Values, key string) string {
 	s, _ := v.get(key)
 	return s
@@ -365,7 +423,6 @@ func get(v Values, key string) string {
 
 // Cpnginx switches without an equivalent in the plugin. Reported when on.
 var noEquivalent = map[string]string{
-	"XSS_PROTECTION":          `Cpnginx adds "X-XSS-Protection: 1; mode=block"; the plugin does not send this header (its fw_xss is a request filter, not this header)`,
 	"PROTECT_COMMON_EXPLOITS": "no equivalent filter in the plugin",
 	"RANGE_PROTECTION":        "Cpnginx's limit is not documented; set fw_max_ranges by hand if needed",
 	"HTTP_METHOD_ENABLE":      "Cpnginx's method list is not documented; set fw_methods by hand if needed",
@@ -379,13 +436,7 @@ var notYet = []struct {
 	key, off, why string
 	level         Level
 }{
-	{"DIRECTORY_LIST", "0", "directory listing (U-5) is not implemented: directories without an index file answer 403", LevelWarning},
-	{"HOT_LINK_PROTECTION", "0", "hotlink protection (U-5) is not implemented", LevelWarning},
 	{"USERDIR_STATUS", "0", "userdir (U-5) is not implemented", LevelWarning},
-	{"MOD_MP4", "0", "MP4 pseudo-streaming (U-5) is not configured; files are still served", LevelInfo},
-	{"MOD_FLV", "0", "FLV pseudo-streaming (U-5) is not configured; files are still served", LevelInfo},
-	{"HTTPS_REDIRECTION", "0", "HTTP to HTTPS redirect (U-8) is not implemented", LevelWarning},
-	{"WWW_REDIRECTION", "none", "www redirect (U-8) is not implemented", LevelWarning},
 	{"MOD_SECURITY", "0", "ModSecurity rules (S-1, S-2) are not installed by the plugin yet", LevelWarning},
 }
 
@@ -531,6 +582,11 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 	var fs model.FirewallSettings
 	p.firewallSwitches(client, n, &fs, d.Firewall)
 	st.FirewallSettings = diffFirewall(p.Server.Defaults.FirewallSettings, fs)
+	// Site features: likewise.
+	var ss model.SiteSettings
+	p.siteSwitches(client, n, &ss)
+	st.SiteSettings = diffSite(p.Server.Defaults.SiteSettings, ss)
+	p.hotlinkNote(n, st.Hotlink)
 	p.unsupported(diffValues(client, d.Settings, d.Firewall), diffValues(client, d.Settings, d.Firewall), n)
 	p.client = false
 
@@ -622,6 +678,7 @@ func diffFirewall(def, fs model.FirewallSettings) model.FirewallSettings {
 	setIf(def.SQLi, fs.SQLi, &out.SQLi)
 	setIf(def.FileInj, fs.FileInj, &out.FileInj)
 	setIf(def.RefererSpam, fs.RefererSpam, &out.RefererSpam)
+	setIf(def.XSSHeader, fs.XSSHeader, &out.XSSHeader)
 	if fs.FrameOptions != nil && (def.FrameOptions == nil || *def.FrameOptions != *fs.FrameOptions) {
 		out.FrameOptions = fs.FrameOptions
 	}

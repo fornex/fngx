@@ -91,6 +91,9 @@ type Server struct {
 	// DomainState holds the request limit profile of the domain states
 	// (U-14); the zero value uses the built-in values.
 	DomainState model.ServerDomainState
+	// Site holds the server-wide site settings (U-5): the extensions that
+	// hotlink protection guards. The zero value uses the built-in list.
+	Site model.ServerSite
 
 	// AppTemplates maps an application template name (T-2) to its text.
 	// Each becomes the common file apps/<name>.conf, included by
@@ -199,6 +202,14 @@ type Domain struct {
 type TLS struct {
 	Cert string // certificate chain, PEM
 	Key  string // private key, PEM
+	// Names are the names the certificate is valid for (its subject
+	// alternative names), when the caller knows them. The HTTPS redirect
+	// (U-8) then sends only these names to HTTPS, so a name the
+	// certificate lacks (for example a parked domain that failed AutoSSL)
+	// keeps working over HTTP; a www redirect over HTTPS also only goes
+	// to a covered name. nil sends every name. The caller lower-cases the
+	// names and removes a trailing dot; "*.<name>" is a wildcard.
+	Names []model.Domain
 	// Version identifies the content of the files, for example a hash.
 	// nginx reads the certificate only when it starts or reloads, and a
 	// new certificate in the same file leaves the configuration text as
@@ -389,6 +400,7 @@ func (s *Server) Validate() error {
 		add(checkPath("cache dir", s.CacheDir))
 	}
 	add(s.DomainState.Validate())
+	add(s.Site.Validate())
 	return errors.Join(errs...)
 }
 
@@ -473,6 +485,13 @@ func (d *Domain) Validate(s *Server) error {
 		add(checkPath("certificate", d.TLS.Cert))
 		add(checkPath("certificate key", d.TLS.Key))
 		add(checkCertVersion(d.TLS.Version))
+		if len(d.TLS.Names) > 2*maxAliases {
+			add(fmt.Errorf("certificate names: more than %d", 2*maxAliases))
+		}
+		for _, n := range d.TLS.Names {
+			// A wildcard name is only compared, never printed.
+			add(model.Domain(strings.TrimPrefix(string(n), "*.")).Validate())
+		}
 	}
 	add(checkServiceNames(d.ServiceNames))
 	mode := d.Settings.Mode.Value
@@ -508,6 +527,7 @@ func (d *Domain) Validate(s *Server) error {
 		add(fmt.Errorf("client rules in %s mode: %w", mode, err))
 	}
 	add(checkFirewall(d.Settings.Firewall))
+	add(checkSite(d.Settings.Site))
 	add(checkCache(s, d))
 	add(checkAdminText("admin HTTP rewrite", d.Admin.HTTPRewrite))
 	add(checkAdminText("admin HTTP include", d.Admin.HTTPInclude))

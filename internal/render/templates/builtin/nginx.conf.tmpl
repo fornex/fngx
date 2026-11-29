@@ -6,7 +6,10 @@ apply (M-8).
 Location order matters only among regex locations, which are checked in
 order of appearance (ngx_http_core_module.html#location):
   - the PHP location comes after the includes, so a client may refine it for
-    own paths (shadowing it affects only the client's own site).
+    own paths (shadowing it affects only the client's own site);
+  - the streaming locations (U-5) are nested in the default "location /";
+    they are rendered only without an application template and without
+    client or admin location blocks, which they could otherwise override.
 try_files $uri =404 in the PHP location stops a request for a script that
 does not exist from reaching PHP-FPM.
 */ -}}
@@ -24,6 +27,7 @@ server {
     disable_symlinks if_not_owner;
 {{- template "firewall" .}}
 {{- template "cache" .}}
+{{- template "site" .}}
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,
@@ -42,6 +46,7 @@ server {
 
     location / {
         try_files $uri $uri/ =404;
+{{- template "media_nested" $}}
     }
 {{- end}}
 
