@@ -308,6 +308,8 @@ func TestUninstall(t *testing.T) {
 	s.write("/etc/fngx/php-fpm/ea-php83/php-fpm.conf", "[global]")
 	s.write(DefaultPaths().PHPUnit, "[Unit]")
 	s.write(DefaultPaths().PHPLogrotate, "rotate")
+	s.write(DefaultPaths().ModSecLogrotate, "rotate")
+	s.write("/opt/fngx/crs/4.25.2/rules/REQUEST-901-INITIALIZATION.conf", "x")
 	php := &fakeUnit{loaded: true, enabled: true, active: true}
 	s.units["fngx-php-fpm@ea-php83.service"] = php
 	// Enabled, but its configuration is already gone: found by the link.
@@ -323,7 +325,7 @@ func TestUninstall(t *testing.T) {
 	if php.active || php.enabled || alt.active || alt.enabled {
 		t.Errorf("PHP-FPM master left running: %+v %+v", php, alt)
 	}
-	for _, f := range []string{p.Unit, p.PHPUnit, p.PHPLogrotate, p.TmpFiles, p.Etc, p.Opt, p.Cache, p.State, "/etc/chkserv.d/fngx-nginx"} {
+	for _, f := range []string{p.Unit, p.PHPUnit, p.PHPLogrotate, p.ModSecLogrotate, "/opt/fngx/crs", p.TmpFiles, p.Etc, p.Opt, p.Cache, p.State, "/etc/chkserv.d/fngx-nginx"} {
 		if s.has(f) {
 			t.Errorf("%s left behind", f)
 		}

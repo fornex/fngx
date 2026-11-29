@@ -141,7 +141,7 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 		_, err := in.sys.Run(ctx, in.p.RestartHTTPD)
 		return true, err
 	})
-	for _, p := range append([]string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt}, in.ownDirs(st)...) {
+	for _, p := range append([]string{in.p.TmpFiles, in.p.RunDir, in.p.Cache, in.p.Opt, in.p.ModSecLogrotate}, in.ownDirs(st)...) {
 		remove("remove "+p, func(context.Context) (bool, error) {
 			if !exists(in.sys, p) {
 				return false, nil

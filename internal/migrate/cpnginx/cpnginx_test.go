@@ -596,3 +596,45 @@ func TestMapTuningWarnings(t *testing.T) {
 		t.Errorf("buffering with cache: %+v", n)
 	}
 }
+
+// S-2, decision 42: ModSecurity on in Cpnginx moves as the server switch
+// and default, or as the domain's own value; the rule set itself does not.
+func TestMapModSecurity(t *testing.T) {
+	// Off everywhere, as observed: nothing is set.
+	p := mustPlan(t, serverFS())
+	if p.Server.ModSecurity.Allowed() || len(notes(p, "", "MOD_SECURITY")) != 0 {
+		t.Errorf("off in Cpnginx: %+v %+v", p.Server.ModSecurity, notes(p, "", "MOD_SECURITY"))
+	}
+
+	// On for one domain only.
+	fsys := serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = file(strings.Replace(client("proxy", ""), `"MOD_SECURITY":["0"]`, `"MOD_SECURITY":["1"]`, 1))
+	p = mustPlan(t, fsys)
+	if !p.Server.ModSecurity.Allowed() || p.Server.Defaults.ModSecSettings.On == nil || *p.Server.Defaults.ModSecSettings.On {
+		t.Errorf("server after a domain with ModSecurity: %+v %v", p.Server.ModSecurity, p.Server.Defaults.ModSecSettings.On)
+	}
+	if on := p.Domains["example.com"].ModSecSettings.On; on == nil || !*on {
+		t.Errorf("example.com: %v", on)
+	}
+	if on := p.Domains["shop.example.com"].ModSecSettings.On; on != nil {
+		t.Errorf("shop.example.com got a value of its own: %v", *on)
+	}
+	if n := notes(p, "example.com", "MOD_SECURITY"); len(n) != 1 || !strings.Contains(n[0].Msg, "crs install") {
+		t.Errorf("notes: %+v", n)
+	}
+
+	// On on the server, off for one domain.
+	fsys = serverFS()
+	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"MOD_SECURITY":["0"]`, `"MOD_SECURITY":["1"]`, 1))
+	fsys["home/user1/.cpnginx/shop.example.com.json"] = file(strings.Replace(client("wordpress", ""), `"MOD_SECURITY":["0"]`, `"MOD_SECURITY":["1"]`, 1))
+	p = mustPlan(t, fsys)
+	if !p.Server.ModSecurity.Allowed() || !*p.Server.Defaults.ModSecSettings.On {
+		t.Errorf("server on: %+v", p.Server.ModSecurity)
+	}
+	if on := p.Domains["example.com"].ModSecSettings.On; on == nil || *on {
+		t.Errorf("example.com off: %v", on)
+	}
+	if on := p.Domains["shop.example.com"].ModSecSettings.On; on != nil {
+		t.Errorf("shop.example.com like the server: %v", *on)
+	}
+}
