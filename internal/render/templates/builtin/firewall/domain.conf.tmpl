@@ -111,3 +111,8 @@ limit_rate {{.Rate}}k;
 # the backend is kept.
 add_header X-Frame-Options {{.}} always;
 {{- end}}
+{{- with .XSSHeader}}
+
+# X-XSS-Protection (row 22), on the same terms as X-Frame-Options.
+add_header X-XSS-Protection {{.}} always;
+{{- end}}

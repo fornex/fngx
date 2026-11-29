@@ -286,9 +286,68 @@ var cases = []renderCase{
 		withCache(&d, s.Cache, model.Settings{Cache: ptr(true), CacheSettings: model.CacheSettings{StaticExpires: ptr(model.Expiry("30d"))}})
 		return s, d
 	}},
+	// Site features (U-5, U-8): redirects, hotlink protection, listing,
+	// streaming, and the X-XSS-Protection header of the firewall.
+	{"hybrid-site-redirects", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.com", model.ModeHybrid)
+		d.Aliases = []model.Domain{"www.example.com", "parked.example", "www.parked.example", "mail.example.com"}
+		d.TLS = e.tls("example.com")
+		d.Settings.Site = siteEffective(model.SiteSettings{
+			HTTPSRedirect: ptr(true), WWWRedirect: ptr(model.WWWToBare), Hotlink: ptr(true), FLV: ptr(true),
+		})
+		d.Settings.Firewall = resolveFirewall(model.FirewallSettings{XSSHeader: ptr(true)})
+		return e.baseServer(), d
+	}},
+	{"nginx-site-to-www", func(t testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		s.Site = model.ServerSite{HotlinkExtensions: &[]model.Extension{"png", "jpg"}}
+		d := e.domain("example.org", model.ModeNginx)
+		d.Aliases = []model.Domain{"www.example.org"}
+		d.TLS = e.tls("example.org")
+		d.Client = clientRules(t)
+		d.Settings.Site = siteEffective(model.SiteSettings{
+			WWWRedirect: ptr(model.WWWToWWW), Hotlink: ptr(true), Autoindex: ptr(true),
+		})
+		return s, d
+	}},
+	{"proxy-site-https-only", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.net", model.ModeProxy)
+		d.TLS = e.tls("example.net")
+		// Listing and streaming do nothing in proxy mode: Apache serves.
+		d.Settings.Site = siteEffective(model.SiteSettings{HTTPSRedirect: ptr(true), Autoindex: ptr(true), FLV: ptr(true)})
+		return e.baseServer(), d
+	}},
+	// U-2: a domain whose body limit and proxy values differ from the
+	// server's gets its own; the values equal to the server's are left out.
+	{"proxy-tuning", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		srv := model.Server{Defaults: model.Settings{TuningSettings: cpnginxTuning()}}
+		s.Tuning = tuningEffective(srv, model.TuningSettings{})
+		d := e.domain("example.com", model.ModeProxy)
+		d.Settings.Tuning = tuningEffective(srv, model.TuningSettings{
+			MaxBodySize: ptr(model.Size("10m")), ProxyBuffering: ptr(false), ProxyReadTimeout: ptr(900),
+			ProxyHTTPVersion: ptr(model.HTTP10), ProxyBuffers: ptr(model.Buffers("16 64k")),
+		})
+		return s, d
+	}},
+	// U-5: userdir in nginx mode, with the request limit in its PHP
+	// location.
+	{"nginx-userdir-limited", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.org", model.ModeNginx)
+		d.UserDir = e.home + "/alice/public_html"
+		d.Settings.Site = siteEffective(model.SiteSettings{Userdir: ptr(true)})
+		d.Settings.PHP.FCGIReadTimeout.Value = 300
+		d.Settings.State.RequestLimited = true
+		return e.baseServer(), d
+	}},
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// siteEffective resolves site settings on a domain layer.
+func siteEffective(s model.SiteSettings) model.SiteEffective {
+	return model.Resolve(model.Server{}, model.Settings{}, model.Settings{SiteSettings: s}).Site
+}
 
 // withCache resolves a domain layer's cache settings against a server
 // whose cache switches are c, with the domain's mode.
@@ -396,4 +455,27 @@ var mainCases = []mainCase{
 		s.StaticExtensions = nil
 		return s
 	}},
+	{"main-tls-legacy-tuning", func(e *env) Server { // M-1, U-2, customer 29.11.2026
+		s := e.baseServer()
+		s.SSLProtocols = []string{"TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"}
+		s.Tuning = tuningEffective(model.Server{}, cpnginxTuning())
+		return s
+	}},
+}
+
+// cpnginxTuning is the tuning observed in Cpnginx's settings.json
+// (docs/discovery/cpnginx-settings.md).
+func cpnginxTuning() model.TuningSettings {
+	b := model.Buffers("32 64k")
+	return model.TuningSettings{
+		MaxBodySize: ptr(model.Size("2000m")), BodyBufferSize: ptr(model.Size("512k")), ProxyBuffering: ptr(true),
+		ProxyConnTimeout: ptr(300), ProxySendTimeout: ptr(300), ProxyReadTimeout: ptr(300),
+		ProxyBufferSize: ptr(model.Size("64k")), ProxyBuffers: &b, ProxyBusyBuffers: ptr(model.Size("128k")),
+		ProxyTempFileSize: ptr(model.Size("128k")),
+	}
+}
+
+// tuningEffective resolves tuning set on a domain layer below srv.
+func tuningEffective(srv model.Server, dom model.TuningSettings) model.TuningEffective {
+	return model.Resolve(srv, model.Settings{}, model.Settings{TuningSettings: dom}).Tuning
 }

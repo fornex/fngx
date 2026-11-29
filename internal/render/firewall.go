@@ -56,6 +56,7 @@ type FirewallNames struct {
 	RefererSpam     Arg // map: Referer host in the referrer spam list
 	FrameSameOrigin Arg // map: "SAMEORIGIN" unless the backend sent X-Frame-Options
 	FrameDeny       Arg // map: "DENY" unless the backend sent X-Frame-Options
+	XSSHeader       Arg // map: "1; mode=block" unless the backend sent X-XSS-Protection
 	ReqIP           Arg // limit_req zone: per address and domain
 	ReqHost         Arg // limit_req zone: per domain
 	ConnIP          Arg // limit_conn zone: per address and domain
@@ -68,7 +69,7 @@ func fwNames() FirewallNames {
 	return FirewallNames{
 		Deny: v("deny"), BadUA: v("bad_ua"), Scanner: v("scanner"), XSS: v("xss"),
 		SQLi: v("sqli"), FileInj: v("file_inj"), RefererSpam: v("referer_spam"),
-		FrameSameOrigin: v("frame_sameorigin"), FrameDeny: v("frame_deny"),
+		FrameSameOrigin: v("frame_sameorigin"), FrameDeny: v("frame_deny"), XSSHeader: v("xss_header"),
 		ReqIP: z("req_ip"), ReqHost: z("req_host"), ConnIP: z("conn_ip"), ConnHost: z("conn_host"),
 	}
 }
@@ -120,6 +121,9 @@ type FirewallDomainData struct {
 	ConnIP, ConnHost, Rate int
 	// Frame is the variable holding the X-Frame-Options value, or nil.
 	Frame *Arg
+	// XSSHeader is the variable holding the X-XSS-Protection value, or nil
+	// (row 22).
+	XSSHeader *Arg
 }
 
 // FirewallDomainHTTPData is the root of domains/<d>/firewall-http.conf.
@@ -255,6 +259,9 @@ func buildFirewallDomain(d *Domain) (files []includeFile, httpInc *Arg, serverIn
 	case model.FrameDeny:
 		data.Frame = &data.Names.FrameDeny
 	}
+	if f.XSSHeader.Value {
+		data.XSSHeader = &data.Names.XSSHeader
+	}
 	if !data.any() {
 		return files, httpInc, serverInc, nil
 	}
@@ -271,7 +278,7 @@ func buildFirewallDomain(d *Domain) (files []includeFile, httpInc *Arg, serverIn
 func (d *FirewallDomainData) any() bool {
 	return d.Deny != nil || d.Methods != nil || d.BadUA || d.Scanners || d.XSS || d.SQLi ||
 		d.FileInj || d.RefererSpam || d.Ranges != nil || d.ReqIP != nil || d.ReqHost != nil ||
-		d.ConnIP > 0 || d.ConnHost > 0 || d.Rate > 0 || d.Frame != nil
+		d.ConnIP > 0 || d.ConnHost > 0 || d.Rate > 0 || d.Frame != nil || d.XSSHeader != nil
 }
 
 func execFirewall(name string, data any) (string, error) {

@@ -17,6 +17,7 @@ server {
     disable_symlinks if_not_owner;
 {{- template "firewall" .}}
 {{- template "cache" .}}
+{{- template "site" .}}
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,
@@ -31,6 +32,7 @@ server {
     location / {
 {{- template "proxy" .}}
     }
+{{- template "media" $}}
 {{- with $.Static}}
 
     location ~* {{.Regex}} {

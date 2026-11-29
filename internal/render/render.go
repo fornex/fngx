@@ -189,6 +189,13 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 			return nil, err
 		}
 		files = append(files, apply.File{Path: p, Data: data})
+		if p == fcgiSnippet {
+			u, err := userdirFastCGI(data)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, apply.File{Path: fcgiUserdirSnippet, Data: u})
+		}
 	}
 	names := make([]model.TemplateName, 0, len(s.AppTemplates))
 	for n := range s.AppTemplates {
@@ -249,6 +256,9 @@ func (r *Renderer) domain(s *Server, d *Domain, buf *bytes.Buffer) (apply.Unit, 
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
 	}
 	if err := checkLimitIncluded(buf.Bytes(), v); err != nil {
+		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
+	}
+	if err := checkSiteIncluded(buf.Bytes(), v); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
 	}
 	u := apply.Unit{ID: string(d.Name), Files: make([]apply.File, 0, 1+len(extra))}

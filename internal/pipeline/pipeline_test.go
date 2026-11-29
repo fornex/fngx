@@ -872,3 +872,58 @@ func TestServerIPv6FromSource(t *testing.T) {
 		t.Errorf("no IPv6 listen with the flag:\n%s", got)
 	}
 }
+
+// The server-only firewall and site settings reach the generator (S-6,
+// U-3, U-5): the blocked address list and the hotlink extensions of the
+// server file appear in the live configuration.
+func TestServerSettingsReachGenerator(t *testing.T) {
+	e := newEnv(t)
+	deny := []model.IPBlock{"192.0.2.0/24"}
+	exts := []model.Extension{"zzz"}
+	on := true
+	srv := model.Server{
+		Defaults: model.Settings{SiteSettings: model.SiteSettings{Hotlink: &on}},
+		Firewall: model.ServerFirewall{Deny: &deny},
+		Site:     model.ServerSite{HotlinkExtensions: &exts},
+	}
+	if err := e.store.SaveServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	if fw := e.liveFile("firewall/http.conf"); !strings.Contains(fw, "192.0.2.0/24") {
+		t.Errorf("server deny list not in firewall/http.conf:\n%s", fw)
+	}
+	if site := e.liveFile("domains/b.test/site.conf"); !strings.Contains(site, `"\.(?:zzz)$"`) {
+		t.Errorf("server hotlink extensions not in site.conf:\n%s", site)
+	}
+}
+
+// U-2, M-1: the server's body limit, proxy values and SSL protocols reach
+// the main file; TLS 1.0 lowers OpenSSL's security level; without TLSv1.3
+// HTTP/3 is left out instead of failing.
+func TestServerTuningReachesMain(t *testing.T) {
+	e := newEnv(t)
+	body, timeout := model.Size("10m"), 42
+	protocols := []model.TLSProtocol{model.TLSv1, model.TLSv12}
+	srv := model.Server{
+		Defaults: model.Settings{TuningSettings: model.TuningSettings{MaxBodySize: &body, ProxyReadTimeout: &timeout}},
+		TLS:      model.ServerTLS{Protocols: &protocols},
+	}
+	if err := e.store.SaveServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	rep := e.mustRun(baseFixture(), pipeline.Target{All: true})
+	if !rep.OK() {
+		t.Fatalf("report: %+v", rep)
+	}
+	main := e.liveFile("nginx.conf")
+	for _, want := range []string{"client_max_body_size 10m;", "proxy_read_timeout 42s;", "proxy_send_timeout 300s;",
+		"ssl_protocols TLSv1 TLSv1.2;", `ssl_ciphers "HIGH:!aNULL:!MD5:@SECLEVEL=0";`} {
+		if !strings.Contains(main, want) {
+			t.Errorf("nginx.conf lacks %q", want)
+		}
+	}
+	if strings.Contains(main, "quic") {
+		t.Error("HTTP/3 listeners without TLSv1.3")
+	}
+}

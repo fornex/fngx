@@ -44,10 +44,12 @@ type Server struct {
 	TempDir string
 	// WorkerConnections is the "worker_connections" value.
 	WorkerConnections int
-	// ClientMaxBodySize is the largest request body nginx accepts
-	// ("client_max_body_size", for example "1g"; "0" means no limit). The
-	// nginx default of 1m would break uploads that Apache accepts.
-	ClientMaxBodySize string
+	// Tuning holds the server's body limits and proxy values (U-2), as
+	// model.Resolve returns them for the server layer alone. They go into
+	// the http block of the main file; domains whose values differ get
+	// their own. The nginx default body size of 1m would break uploads
+	// that Apache accepts, so the built-in value is 2000m.
+	Tuning model.TuningEffective
 
 	// Addresses are the shared addresses nginx listens on. Empty means
 	// all IPv4 addresses (and IPv6 with IPv6 set).
@@ -68,7 +70,9 @@ type Server struct {
 	HTTP2 bool
 	HTTP3 bool
 	// SSLProtocols is the "ssl_protocols" list (M-1), from TLSv1, TLSv1.1,
-	// TLSv1.2, TLSv1.3. HTTP/3 needs TLSv1.3.
+	// TLSv1.2, TLSv1.3. HTTP/3 needs TLSv1.3. With TLSv1 or TLSv1.1 the
+	// main file lowers OpenSSL's security level for the whole server,
+	// which OpenSSL 3 needs for them (customer, 29.11.2026).
 	SSLProtocols []string
 
 	// Apache is the backend of proxy and hybrid domains (M-6). nil means
@@ -102,6 +106,9 @@ type Server struct {
 	// DomainState holds the request limit profile of the domain states
 	// (U-14); the zero value uses the built-in values.
 	DomainState model.ServerDomainState
+	// Site holds the server-wide site settings (U-5): the extensions that
+	// hotlink protection guards. The zero value uses the built-in list.
+	Site model.ServerSite
 
 	// AppTemplates maps an application template name (T-2) to its text.
 	// Each becomes the common file apps/<name>.conf, included by
@@ -144,9 +151,7 @@ func DefaultServer() Server {
 		AccessLog:         "/var/log/" + product.Name + "/nginx/access.log",
 		MimeTypes:         "/etc/" + product.Name + "/nginx/mime.types",
 		WorkerConnections: 4096,
-		// Assumption: Apache 2.4.54 and later default LimitRequestBody to
-		// 1 GiB; to compare with cPanel's Apache on the test server.
-		ClientMaxBodySize: "1g",
+		Tuning:            model.Resolve(model.Server{}, model.Settings{}, model.Settings{}).Tuning,
 		HTTPPort:          80,
 		HTTPSPort:         443,
 		HTTP2:             true,
@@ -205,6 +210,9 @@ type Domain struct {
 	// PHPSocket is the PHP-FPM socket of the domain's pool; required in
 	// nginx mode (M-9). Pools are created elsewhere (PHP-4).
 	PHPSocket string
+	// UserDir is the owner's public_html, served under /~<owner>/ when the
+	// setting userdir is on (nginx mode, U-5). Empty: no userdir.
+	UserDir string
 	// Admin holds the admin's own rewrite rules and includes (T-6).
 	Admin AdminRules
 	// Client holds the client's rules (T-7). Only text produced by
@@ -222,6 +230,14 @@ type Domain struct {
 type TLS struct {
 	Cert string // certificate chain, PEM
 	Key  string // private key, PEM
+	// Names are the names the certificate is valid for (its subject
+	// alternative names), when the caller knows them. The HTTPS redirect
+	// (U-8) then sends only these names to HTTPS, so a name the
+	// certificate lacks (for example a parked domain that failed AutoSSL)
+	// keeps working over HTTP; a www redirect over HTTPS also only goes
+	// to a covered name. nil sends every name. The caller lower-cases the
+	// names and removes a trailing dot; "*.<name>" is a wildcard.
+	Names []model.Domain
 	// Version identifies the content of the files, for example a hash.
 	// nginx reads the certificate only when it starts or reloads, and a
 	// new certificate in the same file leaves the configuration text as
@@ -357,7 +373,10 @@ func (s *Server) Validate() error {
 	if s.WorkerConnections < 1 || s.WorkerConnections > 1<<20 {
 		add(fmt.Errorf("worker connections %d: out of range", s.WorkerConnections))
 	}
-	add(checkSize("client max body size", s.ClientMaxBodySize))
+	add(checkTuning("server tuning", s.Tuning))
+	if s.Tuning.MaxBodySize.Value == "" {
+		add(errors.New("server tuning: client max body size: empty"))
+	}
 	add(checkPort("http port", s.HTTPPort))
 	add(checkPort("https port", s.HTTPSPort))
 	if s.HTTPPort == s.HTTPSPort {
@@ -425,17 +444,8 @@ func (s *Server) Validate() error {
 		add(checkPath("cache dir", s.CacheDir))
 	}
 	add(s.DomainState.Validate())
+	add(s.Site.Validate())
 	return errors.Join(errs...)
-}
-
-// checkSize accepts an nginx size: digits with an optional k, m or g
-// suffix (https://nginx.org/en/docs/syntax.html).
-func checkSize(what, v string) error {
-	n := strings.TrimRight(v, "kKmMgG")
-	if len(v)-len(n) > 1 || n == "" || len(n) > 12 || strings.Trim(n, "0123456789") != "" {
-		return fmt.Errorf("%s %q: must be digits with an optional k, m or g suffix", what, v)
-	}
-	return nil
 }
 
 // checkNotListened refuses a backend address that nginx itself listens on:
@@ -458,21 +468,40 @@ func (s *Server) checkNotListened(what string, ap netip.AddrPort) error {
 // too, but only when the set is tested).
 var reservedLocations = [][]string{{"/"}, {"^~", "/"}}
 
-func checkClientRules(r *userrules.Rules) error {
+func checkClientRules(r *userrules.Rules, extra ...[]string) error {
 	if r == nil {
 		return nil
 	}
+	reserved := append(slices.Clone(reservedLocations), extra...)
 	for _, d := range r.Directives {
 		if d.Name != "location" {
 			continue
 		}
-		for _, res := range reservedLocations {
-			if slices.Equal(d.Args, res) {
+		for _, res := range reserved {
+			// A prefix location and the same prefix with "^~" are one
+			// location to nginx.
+			if slices.Equal(d.Args, res) || len(res) == 2 && res[0] == "^~" && slices.Equal(d.Args, res[1:]) {
 				return fmt.Errorf("client rules: \"location %s\" is defined by the template; use a more specific location", strings.Join(d.Args, " "))
 			}
 		}
 	}
 	return nil
+}
+
+// userdirLocations are the locations of the userdir of d (U-5), when it is
+// rendered: a client location with the same path would make nginx -t fail
+// for the domain.
+func userdirLocations(d *Domain) [][]string {
+	if !userdirOn(d) {
+		return nil
+	}
+	p := "/~" + string(d.User)
+	return [][]string{{"^~", p + "/"}, {"=", p}}
+}
+
+// userdirOn reports whether d gets the userdir location.
+func userdirOn(d *Domain) bool {
+	return d.Settings.Site.Userdir.Value && d.Settings.Mode.Value == model.ModeNginx && d.UserDir != ""
 }
 
 // Validate checks the domain input against the server input.
@@ -509,8 +538,20 @@ func (d *Domain) Validate(s *Server) error {
 		add(checkPath("certificate", d.TLS.Cert))
 		add(checkPath("certificate key", d.TLS.Key))
 		add(checkCertVersion(d.TLS.Version))
+		if len(d.TLS.Names) > 2*maxAliases {
+			add(fmt.Errorf("certificate names: more than %d", 2*maxAliases))
+		}
+		for _, n := range d.TLS.Names {
+			// A wildcard name is only compared, never printed.
+			add(model.Domain(strings.TrimPrefix(string(n), "*.")).Validate())
+		}
 	}
 	add(checkServiceNames(d.ServiceNames))
+	if userdirOn(d) {
+		// Checked only when used, so a home directory the generator cannot
+		// print turns userdir off instead of failing the domain elsewhere.
+		add(checkPath("userdir", d.UserDir))
+	}
 	mode := d.Settings.Mode.Value
 	add(mode.Validate())
 	if d.Settings.State.Blocked {
@@ -534,7 +575,7 @@ func (d *Domain) Validate(s *Server) error {
 		}
 	}
 	if mode == model.ModeNginx {
-		add(checkClientRules(d.Client))
+		add(checkClientRules(d.Client, userdirLocations(d)...))
 	} else if err := d.Client.CheckNoLocation(); err != nil {
 		// Last line of defense: rules accepted while the domain was in
 		// nginx mode must not render once it is switched to proxy or
@@ -544,6 +585,8 @@ func (d *Domain) Validate(s *Server) error {
 		add(fmt.Errorf("client rules in %s mode: %w", mode, err))
 	}
 	add(checkFirewall(d.Settings.Firewall))
+	add(checkSite(d.Settings.Site))
+	add(checkTuning("tuning", d.Settings.Tuning))
 	add(checkCache(s, d))
 	add(checkAdminText("admin HTTP rewrite", d.Admin.HTTPRewrite))
 	add(checkAdminText("admin HTTP include", d.Admin.HTTPInclude))

@@ -10,6 +10,8 @@ Directive references:
     https://nginx.org/en/docs/http/ngx_http_v3_module.html#example
   ssl_certificate: https://nginx.org/en/docs/http/ngx_http_ssl_module.html
   proxy_pass, proxy_ssl_*: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+  mp4: https://nginx.org/en/docs/http/ngx_http_mp4_module.html
+  flv: https://nginx.org/en/docs/http/ngx_http_flv_module.html
 */ -}}
 
 {{- define "listen"}}
@@ -74,6 +76,67 @@ the cache or a browser expiry.
 {{- define "cache_http"}}
 {{- with .CacheHTTP}}
 include {{.}};
+{{- end}}
+{{- end}}
+
+{{- /*
+Site features (U-5, U-8, docs/templates.md). "site" goes into every server
+block, after the cache and before the admin and client includes: first the
+redirects of the block, then hotlink protection and directory listing, then
+the block's body limit and proxy values that differ from the server's. It is
+called with a ServerData value. A template that leaves it out is refused
+while the domain uses a redirect, hotlink protection or listing, or has body
+limit or proxy values that differ from the server's.
+
+"media" and "media_nested" add the MP4 and FLV pseudo-streaming locations
+(U-5); both are called with the VhostData value.
+  - "media_nested" goes inside "location /" (nginx mode). Nested there, a
+    regex location is only checked when "/" is the longest matching prefix,
+    so a longer prefix location keeps control of its files; but nginx then
+    checks it before the server's regex locations, so the generator sets
+    .Media only for domains whose client and admin rules have no location
+    block at all.
+  - "media" goes at server level (hybrid mode), before the static location,
+    which it must precede. Nesting it in "location /" would make it inherit
+    the request limit of that location (U-14), which files nginx serves are
+    not subject to; client locations, which it could shadow, do not exist
+    in hybrid mode (T-8).
+*/ -}}
+{{- define "site"}}
+{{- with .Redirect}}
+    include {{.}};
+{{- end}}
+{{- with .Site}}
+    include {{.}};
+{{- end}}
+{{- with .Tuning}}
+    include {{.}};
+{{- end}}
+{{- end}}
+
+{{- define "media"}}
+{{- with .Media}}
+{{- $fallback := .Fallback}}
+{{- range .Locations}}
+
+    location ~* {{.Regex}} {
+        {{.Directive}};
+        try_files $uri {{$fallback}};
+    }
+{{- end}}
+{{- end}}
+{{- end}}
+
+{{- define "media_nested"}}
+{{- with .Media}}
+{{- $fallback := .Fallback}}
+{{- range .Locations}}
+
+        location ~* {{.Regex}} {
+            {{.Directive}};
+            try_files $uri {{$fallback}};
+        }
+{{- end}}
 {{- end}}
 {{- end}}
 

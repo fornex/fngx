@@ -16,6 +16,7 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `nginx.conf` | Main file: `pid`, logs, SSL protocols, default servers, `include vhosts/*.conf`. Built-in only. |
 | `snippets/proxy.conf` | Request headers for Apache in proxy and hybrid mode, HTTP/1.1 and WebSocket upgrade. |
 | `snippets/fastcgi.conf` | FastCGI parameters for PHP-FPM in nginx mode. |
+| `snippets/fastcgi-userdir.conf` | The same for userdir locations, which map the URI with `alias`: `SCRIPT_FILENAME` is `$request_filename` (U-5). |
 | `apps/<name>.conf` | Application templates (T-2), one per template the admin configured. |
 | `vhosts/<domain>.conf` | The domain's server blocks, rendered from the template of its mode. |
 | `domains/<domain>/http-rewrite.conf` | Admin rewrite rules for HTTP (T-6). |
@@ -25,6 +26,9 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `domains/<domain>/client.conf` | Client rules (T-7), normalized by `internal/userrules`. |
 | `state/http.conf` | Request limit zones of the domain states (U-14, [domain-state.md](domain-state.md)). Built-in only. |
 | `domains/<domain>/limit.conf` | Request limit of a request-limited domain, included in every location that passes requests to Apache or PHP-FPM. |
+| `domains/<domain>/redirect-http.conf`, `redirect-https.conf` | Redirects of the HTTP and HTTPS server: HTTP to HTTPS, www (U-8). See [Site features](#site-features-u-5-u-8). |
+| `domains/<domain>/site.conf` | Hotlink protection, directory listing and the userdir location of the domain (U-5). |
+| `domains/<domain>/tuning-http.conf`, `tuning-https.conf` | Body limit and proxy values of the HTTP and HTTPS server where they differ from the server's (U-2). |
 
 A per-domain file exists only when its text is not empty. The files of one
 domain form one apply unit, so a broken domain does not block the others
@@ -45,7 +49,8 @@ the nginx documentation; the templates link the pages they rely on.
   PHP-FPM socket (M-9). If the domain selects an application template, it is
   included in place of the default `location /`.
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
-  `firewall`, `firewall_http`, `cache`, `cache_http`, `includes`, `proxy`, `limit`.
+  `firewall`, `firewall_http`, `cache`, `cache_http`, `site`, `media`,
+  `media_nested`, `includes`, `proxy`, `limit`.
 - `state/blocked.conf.tmpl`: a blocked domain (U-16) whatever its mode:
   every name answers 444 ([domain-state.md](domain-state.md)). It cannot be
   replaced by a custom template.
@@ -99,6 +104,15 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
   `{{template "cache" .}}` in every server block (C-1 to C-9;
   [cache.md](cache.md)). Rendering fails for a domain whose cache or browser
   expiry is on if either is missing.
+- Likewise `{{template "site" .}}` in every server block, after `cache` and
+  before the admin and client includes (U-5, U-8, U-2). Rendering fails for
+  a domain with a redirect, hotlink protection or listing, or with body
+  limit or proxy values that differ from the server's (migrated Cpnginx
+  domains with their own values in its admin file, for example), if a
+  server block lacks it. `{{template "media" $}}` (server level, hybrid) or
+  `{{template "media_nested" $}}` (inside `location /`, nginx mode) adds
+  the MP4 and FLV streaming locations; it is not enforced, because without it the files are still
+  served, only without seeking.
 - For a request-limited domain (U-14, [domain-state.md](domain-state.md)),
   every block with `proxy_pass`, `fastcgi_pass` (or another `*_pass`) must
   call `{{template "limit" .}}` directly in it (an `if` inside it does not
@@ -268,8 +282,43 @@ Applications that force HTTPS then redirect in a loop unless Apache sets
 `HTTPS=on` from that header. With `Apache.HTTPS` set, nginx connects to
 Apache over TLS with the requested name in SNI.
 
-The main file sets `client_max_body_size` from the server setting (default
-`1g`); nginx's own default of 1m would refuse uploads that Apache accepts.
+### Body limit and proxy tuning (U-2)
+
+Settings with admin access, on the server, user and domain layers (Cpnginx
+keeps them in the admin's file of the domain). Built-in values as the
+customer decided on 29.11.2026: a body size of 2000m and proxy timeouts of
+300 seconds, as in Cpnginx; the buffers keep the nginx defaults.
+
+| Setting | Directive | Built-in |
+| --- | --- | --- |
+| `max_body_size` | [`client_max_body_size`](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size); larger bodies get 413, `0` is no limit | `2000m` |
+| `body_buffer_size` | [`client_body_buffer_size`](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_body_buffer_size) | nginx default |
+| `proxy_buffering` | [`proxy_buffering`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering); off also turns the proxy cache off | on |
+| `proxy_connect_timeout`, `proxy_send_timeout`, `proxy_read_timeout` | seconds | 300 |
+| `proxy_buffer_size`, `proxy_busy_buffers_size`, `proxy_temp_file_write_size` | sizes such as `64k` | nginx default |
+| `proxy_buffers` | count and size, `"32 64k"` | nginx default |
+| `proxy_http_version` | `1.0` or `1.1`; WebSocket needs `1.1` | `1.1` |
+
+The server's values are written once, in the `http` block of the main
+file; `proxy_http_version` moved there from `snippets/proxy.conf` so that a
+domain can override it. A domain whose value differs gets the directive at
+server level in `domains/<domain>/tuning-http.conf` and
+`tuning-https.conf`, one per server block, included by the `site` helper;
+locations inherit it. A directive the admin's rules (T-6) of that block
+already set at server level is left out of the block's file, since nginx
+refuses a directive twice in one block; the admin's value applies there.
+The admin's rules are per scheme, so the two files can differ. The buffer sizes must fit together as nginx
+requires (`proxy_busy_buffers_size` at least `proxy_buffer_size` and one
+buffer, at most all buffers minus one; `proxy_temp_file_write_size` at
+least `proxy_buffer_size` and one buffer; a buffer at most
+`proxy_max_temp_file_size`, 1024m). The model checks this on the resolved
+values, taking nginx's defaults for the values that are not set (8 buffers
+of 4k, the page size on x86_64; the busy and temp-file sizes twice the
+larger buffer): setting only `proxy_buffer_size 64k` is refused, because
+nginx would refuse it. A buffer is limited to 16m and all of
+`proxy_buffers` to 256m, since nginx allocates them for every request. `proxy_buffering off` also turns the proxy cache off; the
+migration warns about it. nginx's own default body size of 1m would refuse uploads
+that Apache accepts.
 
 ## Protocols (M-1)
 
@@ -281,7 +330,68 @@ The main file sets `client_max_body_size` from the server setting (default
   responses), as in the
   [HTTP/3 module example](https://nginx.org/en/docs/http/ngx_http_v3_module.html#example).
   HTTP/3 needs nginx built with `--with-http_v3_module` and TLSv1.3.
-- `ssl_protocols` is set once in the `http` block from the server setting.
+- `ssl_protocols` is set once in the `http` block from the server setting
+  `tls.protocols` (built-in TLSv1.2 and TLSv1.3). With TLS 1.0 and 1.1 the
+  server file can only be one list for every domain: nginx chooses the
+  protocols by the default server of the address, before it knows the name.
+- TLS 1.0 and 1.1: OpenSSL 3 refuses them at security level 1 and above
+  ([SSL_CTX_set_security_level](https://docs.openssl.org/3.5/man3/SSL_CTX_set_security_level/)),
+  so with either in the list the main file also sets
+  `ssl_ciphers "HIGH:!aNULL:!MD5:@SECLEVEL=0"`: nginx's default cipher list
+  at level 0 (checked with OpenSSL 3.3: a TLS 1.0 handshake fails without
+  `@SECLEVEL=0` and succeeds with it). Level 0 also allows weaker keys and
+  SHA-1 signatures for every protocol; the customer accepted this on
+  29.11.2026.
+- Without TLSv1.3 in the list HTTP/3 is left out (it needs TLSv1.3), with a
+  warning in the journal.
+
+## Site features (U-5, U-8)
+
+Domain settings, each open to the client unless the admin changes its
+access (they are in the client's file in Cpnginx), built-in values as the
+customer decided on 29.11.2026: everything off except MP4.
+
+| Setting | Values | Built-in | What nginx does |
+| --- | --- | --- | --- |
+| `https_redirect` | bool | off | HTTP requests get `301` to `https://` with the same name and URI, when the domain has a certificate; without one nothing is redirected. |
+| `www_redirect` | `none`, `to_bare`, `to_www` | `none` | `www.<name>` redirects to `<name>` (or the reverse), for each pair of names the domain has: the primary name, its aliases and parked domains. A name whose pair is missing is not redirected, so a redirect never leaves the domain's names. |
+| `hotlink` | bool | off | A request for a file with one of the hotlink extensions gets `403` when its `Referer` names a site other than the domain's own names. No `Referer` passes. |
+| `autoindex` | bool | off | nginx mode: a directory without an index file is listed ([autoindex](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html)); otherwise it answers 403. In proxy and hybrid mode Apache answers for directories, as with Cpnginx in hybrid ([behaviour](discovery/cpnginx-behaviour.md)). |
+| `mp4`, `flv` | bool | on, off | `.mp4` and `.flv` files that nginx serves support seeking with the `start` argument ([mp4](https://nginx.org/en/docs/http/ngx_http_mp4_module.html), [flv](https://nginx.org/en/docs/http/ngx_http_flv_module.html)): in hybrid mode when the extension is in the static list (a missing file goes to Apache), in nginx mode under the default `location /`. In nginx mode the locations are nested in `location /`, where nginx checks them before the server's regex locations; they are therefore left out for a domain with an application template (it replaces `location /`) or with any `location` block in its client or admin rules (an `include` in admin rules counts, since the included file may hold one), which could be meant to control such files (a `deny`, for example). Such a domain serves the files without seeking. In hybrid mode they are at server level, like the static location, so that they do not inherit the request limit of `location /` (U-14). Proxy mode leaves the files to Apache. |
+| `userdir` | bool | off | nginx mode: `/~<owner>/` serves the domain owner's `public_html` (from cPanel's `homedir`), PHP through the domain's pool; `/~<owner>` redirects to it; other accounts' `/~<user>/` are not served, since their PHP would run in this owner's pool (customer, 29.11.2026). In proxy and hybrid mode Apache's mod_userdir decides, as before. Admin access (Cpnginx keeps it in its admin file). A client location with the same path is refused while userdir is on. PHP gets `SCRIPT_FILENAME` as the real file and `DOCUMENT_ROOT` as the `public_html/` path; a pool with `doc_root` set (for example through `php_admin_ini`) would look for the script under `doc_root` + `/~<owner>/...` and fail, so userdir PHP needs pools without `doc_root`, as the built-in pool template is. |
+| `fw_xss_header` | bool | off | Sends `X-XSS-Protection: 1; mode=block` unless the response already has the header; part of the firewall file (S-6 row 22, [firewall.md](firewall.md)). |
+
+The hotlink extensions are a server setting, `site.hotlink_extensions` in
+the server file; the built-in list is avif, bmp, flv, gif, ico, jpeg, jpg,
+mp3, mp4, ogg, png, svg, webm and webp (customer, 29.11.2026).
+
+How it is built:
+
+- Redirects and hotlink protection are `if` blocks at server level, so they
+  run before a location is chosen, in every mode, and before the admin and
+  client rules (rewrite-module directives at server level run in order).
+  They come after the firewall's request filters (addresses, methods,
+  signatures), so a request those refuse is not redirected. The firewall's
+  request and connection limits run in a later phase, so a request over a
+  limit is still redirected.
+- The redirect target is collected in a variable, `$<product>_redirect`, and
+  the redirect happens once: `http://www.example.com/x` with both redirects
+  on goes straight to `https://example.com/x`. `/.well-known/` is never
+  redirected, so AutoSSL and other certificate checks over plain HTTP keep
+  working ([cpanel.md](discovery/cpanel.md), section 8); the check looks at
+  `$request_uri` as well, because server-level directives run again after
+  an internal redirect.
+- The HTTPS redirect sends every name of the block to HTTPS, unless the
+  caller passes the certificate's names (`render.TLS.Names`): then only the
+  names the certificate covers (exact or one-label wildcard) are
+  redirected, so a parked domain or `mail.` name that AutoSSL left out keeps
+  working over HTTP. The cPanel adapter does not pass them yet. cPanel's service
+  subdomains (`cpanel.`, `webmail.` ...) are separate Apache virtual hosts,
+  not names of the domain's server block, so they are never redirected.
+- Hotlink protection uses `valid_referers none blocked server_names`
+  ([referer module](https://nginx.org/en/docs/http/ngx_http_referer_module.html)):
+  `server_names` is every name of the server block.
+- A non-default port (tests) is kept in the redirect target.
 
 ## Variables of vhost templates
 
@@ -315,6 +425,9 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].Firewall[]` | list of Arg | Firewall include paths for this server block: the common file first, then the domain's own if it turns any feature on (S-6). Use the `firewall` helper. |
 | `.Servers[].Cache` | Arg or nil | Include path of the domain's server-level cache file, when its cache or browser expiry is on (C-1 to C-9). Use the `cache` helper. |
 | `.Servers[].Limit` | Arg or nil | Include path of the request limit file of a request-limited domain (U-14). Use the `limit` helper in every location that passes requests to a backend. |
+| `.Servers[].Redirect` | Arg or nil | Include path of this server block's redirect file (U-8). Use the `site` helper. |
+| `.Servers[].Site` | Arg or nil | Include path of the domain's hotlink protection and listing file (U-5). Use the `site` helper. |
+| `.Servers[].Tuning` | Arg or nil | Include path of this block's body limit and proxy values that differ from the server's (U-2). Use the `site` helper. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |
@@ -327,6 +440,10 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.App` | Arg or nil | Include path of the selected application template (nginx mode). |
 | `.FirewallHTTP` | Arg or nil | Include path of the domain's http-level firewall file (its own address list); goes outside the server blocks. Use the `firewall_http` helper. |
 | `.CacheHTTP` | Arg or nil | Include path of the domain's http-level cache file (cache directory and keys zone, browser expiry map); goes outside the server blocks. Use the `cache_http` helper. |
+| `.Media` | object or nil | MP4 and FLV streaming, in hybrid mode for extensions of the static list and in nginx mode without an application template and without client or admin location blocks, when either is on (U-5). Use the `media` helper (hybrid) or `media_nested` inside `location /` (nginx). |
+| `.Media.Locations[].Regex` | Arg | Location regex, for `location ~* {{.Regex}}`. |
+| `.Media.Locations[].Directive` | Arg | `mp4` or `flv`. |
+| `.Media.Fallback` | Arg | Last `try_files` parameter: `@backend` in hybrid mode, `=404` in nginx mode. |
 
 Inside `{{range .Servers}}`, `.` is the server and `$` is the root object, as
 in the built-in templates (`{{$.Root}}`).
@@ -352,8 +469,11 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Temp.SCGI` | Arg | `scgi_temp_path`. |
 | `.WorkerConnections` | int | `worker_connections`. |
 | `.WorkerNoFile` | int | `worker_rlimit_nofile`, twice the connections. |
-| `.ClientMaxBodySize` | Arg | `client_max_body_size`. |
+| `.Tuning[]` | list | The server's body limit and proxy directives (U-2), in a fixed order; a value left at the nginx default has none. |
+| `.Tuning[].Name` | Arg | Directive name, such as `proxy_read_timeout`. |
+| `.Tuning[].Args[]` | list of Arg | Its parameters. |
 | `.SSLProtocols[]` | list of Arg | `ssl_protocols`. |
+| `.SSLCiphers` | Arg or nil | `ssl_ciphers` with security level 0, when the protocols include TLSv1 or TLSv1.1. |
 | `.Defaults[]` | list | One default server per address and scheme. |
 | `.Defaults[].TLS` | bool | HTTPS default server. |
 | `.Defaults[].Listen` | Arg | `address:port`. |

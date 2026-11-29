@@ -294,6 +294,17 @@ func (p *Plan) mapServer(d *Data) {
 
 	// Firewall switches: server defaults of the domain settings.
 	p.firewallSwitches(fw, "", &srv.Defaults.FirewallSettings, fw)
+	// Site features (U-5, U-8): server defaults of the domain settings.
+	p.siteSwitches(st, "", &srv.Defaults.SiteSettings)
+	p.hotlinkNote("", srv.Defaults.Hotlink)
+	p.userdir(st, "", &srv.Defaults.SiteSettings)
+	// Body limit and proxy values (U-2), SSL protocols (M-1).
+	p.tuningKeys(st, "", &srv.Defaults.TuningSettings)
+	p.checkTuning("", model.Resolve(*srv, model.Settings{}, model.Settings{}).Tuning)
+	if b := srv.Defaults.ProxyBuffering; b != nil && !*b && srv.Cache.Proxy != nil && *srv.Cache.Proxy {
+		p.note(LevelWarning, "", "PROXY_BUFFERING", "off: nginx does not use the proxy cache without buffering, so the cache stays off for domains that keep this value")
+	}
+	p.sslProtocols(st, &srv.TLS)
 	p.unsupported(st, fw, "")
 }
 
@@ -346,6 +357,9 @@ func (p *Plan) firewallSwitches(v Values, dom string, fs *model.FirewallSettings
 	p.boolKey(v, dom, "PROTECT_SQL_INJECTION", &fs.SQLi)
 	p.boolKey(v, dom, "PROTECT_FILE_INJECT", &fs.FileInj)
 	p.boolKey(v, dom, "REFERRER_SPAM_PROTECHTION", &fs.RefererSpam) // spelled so by Cpnginx
+	// Cpnginx sends "X-XSS-Protection: 1; mode=block" when it is on
+	// (docs/discovery/cpnginx-behaviour.md).
+	p.boolKey(v, dom, "XSS_PROTECTION", &fs.XSSHeader)
 	var frame *bool
 	if p.boolKey(v, dom, "XFRAME_ATTACK_PROTECTION", &frame) {
 		// Cpnginx sends "X-Frame-Options: SAMEORIGIN" when it is on
@@ -358,6 +372,170 @@ func (p *Plan) firewallSwitches(v Values, dom string, fs *model.FirewallSettings
 	}
 }
 
+// siteSwitches maps the site features of v into ss (U-5, U-8).
+func (p *Plan) siteSwitches(v Values, dom string, ss *model.SiteSettings) {
+	p.boolKey(v, dom, "DIRECTORY_LIST", &ss.Autoindex)
+	p.boolKey(v, dom, "HOT_LINK_PROTECTION", &ss.Hotlink)
+	p.boolKey(v, dom, "HTTPS_REDIRECTION", &ss.HTTPSRedirect)
+	p.boolKey(v, dom, "MOD_MP4", &ss.MP4)
+	p.boolKey(v, dom, "MOD_FLV", &ss.FLV)
+	if s, ok := v.get("WWW_REDIRECTION"); ok {
+		// Only "none" has been observed (docs/discovery/cpnginx-settings.md);
+		// the spelling of the other two values of the form is not known, so
+		// they are reported instead of guessed.
+		if sameSetting(strings.TrimSpace(strings.ToLower(s)), "none") || s == "" {
+			ss.WWWRedirect = ptr(model.WWWNone)
+		} else {
+			p.note(LevelError, dom, "WWW_REDIRECTION", "value %q is not known to the migration; not moved, set www_redirect (to_bare or to_www) by hand", short(s))
+		}
+	}
+}
+
+// tuningKeyNames are the Cpnginx keys of the body limit and proxy values.
+var tuningKeyNames = []string{
+	"MAX_BODY_SIZE", "BODY_BUFFER_SIZE", "PROXY_BUFFERING", "PROXY_CONNECT_TIMEOUT", "PROXY_SEND_TIMEOUT",
+	"PROXY_READ_TIMEOUT", "PROXY_BUFFER_SIZE", "PROXY_BUFFERS", "PROXY_BUSY_BUFFERS_SIZE",
+	"PROXY_TEMP_FILE_WRITE_SIZE", "PROXY_HTTP_VERSION",
+}
+
+// tuningKeys maps the body limit and proxy values of v into ts (U-2).
+// Cpnginx writes nginx's own syntax (docs/discovery/cpnginx-settings.md).
+func (p *Plan) tuningKeys(v Values, dom string, ts *model.TuningSettings) {
+	size := func(key string, dst **model.Size, positive bool) {
+		s, ok := v.get(key)
+		if !ok {
+			return
+		}
+		z := model.Size(strings.ToLower(strings.TrimSpace(s)))
+		n, err := z.Bytes()
+		if err != nil || positive && n == 0 {
+			p.note(LevelError, dom, key, "value %q is not a size; not moved", short(s))
+			return
+		}
+		*dst = &z
+	}
+	secs := func(key string, dst **int) {
+		s, ok := v.get(key)
+		if !ok {
+			return
+		}
+		n, ok := seconds(s)
+		if !ok || n < 1 || n > model.MaxProxyTimeout {
+			p.note(LevelError, dom, key, "value %q is not a time of 1 second to 1 day; not moved", short(s))
+			return
+		}
+		*dst = &n
+	}
+	size("MAX_BODY_SIZE", &ts.MaxBodySize, false)
+	size("BODY_BUFFER_SIZE", &ts.BodyBufferSize, true)
+	p.boolKey(v, dom, "PROXY_BUFFERING", &ts.ProxyBuffering)
+	secs("PROXY_CONNECT_TIMEOUT", &ts.ProxyConnTimeout)
+	secs("PROXY_SEND_TIMEOUT", &ts.ProxySendTimeout)
+	secs("PROXY_READ_TIMEOUT", &ts.ProxyReadTimeout)
+	size("PROXY_BUFFER_SIZE", &ts.ProxyBufferSize, true)
+	size("PROXY_BUSY_BUFFERS_SIZE", &ts.ProxyBusyBuffers, true)
+	size("PROXY_TEMP_FILE_WRITE_SIZE", &ts.ProxyTempFileSize, true)
+	if s, ok := v.get("PROXY_BUFFERS"); ok {
+		b := model.Buffers(strings.ToLower(strings.Join(strings.Fields(s), " ")))
+		if b.Validate() != nil {
+			p.note(LevelError, dom, "PROXY_BUFFERS", "value %q is not \"<count> <size>\"; not moved", short(s))
+		} else {
+			ts.ProxyBuffers = &b
+		}
+	}
+	if s, ok := v.get("PROXY_HTTP_VERSION"); ok {
+		hv := model.HTTPVersion(strings.TrimSpace(s))
+		if hv.Validate() != nil {
+			p.note(LevelError, dom, "PROXY_HTTP_VERSION", "value %q is not 1.0 or 1.1; not moved", short(s))
+		} else {
+			ts.ProxyHTTPVersion = &hv
+		}
+	}
+	if s, ok := v.get("PROXY_SET_HEADER_CONNECTION"); ok && !sameSetting(s, "0") {
+		p.note(LevelInfo, dom, "PROXY_SET_HEADER_CONNECTION", "%q in Cpnginx; the plugin always sets Connection for the WebSocket upgrade (snippets/proxy.conf)", short(s))
+	}
+}
+
+// checkTuning reports resolved buffer sizes that do not fit together as
+// nginx requires; the domain or server would fail nginx -t.
+func (p *Plan) checkTuning(dom string, e model.TuningEffective) {
+	if err := e.Validate(); err != nil {
+		p.note(LevelError, dom, "PROXY_BUFFERS", "the proxy buffer sizes do not fit together: %v; fix them in the plugin's settings", err)
+	}
+}
+
+// sslProtocols maps SSL_PROTOCOLS into the server's TLS settings (M-1).
+// TLS 1.0 and 1.1 are kept: the generator lowers OpenSSL's security level
+// for them (customer, 29.11.2026).
+func (p *Plan) sslProtocols(v Values, t *model.ServerTLS) {
+	s, ok := v.get("SSL_PROTOCOLS")
+	if !ok {
+		return
+	}
+	var list []model.TLSProtocol
+	for _, f := range strings.Fields(s) {
+		pr := model.TLSProtocol(f)
+		if pr.Validate() != nil {
+			p.note(LevelError, "", "SSL_PROTOCOLS", "protocol %q is not supported; the protocols are not moved", short(f))
+			return
+		}
+		if !slices.Contains(list, pr) {
+			list = append(list, pr)
+		}
+	}
+	if len(list) == 0 {
+		p.note(LevelError, "", "SSL_PROTOCOLS", "empty; the protocols are not moved")
+		return
+	}
+	t.Protocols = &list
+	if slices.ContainsFunc(list, model.TLSProtocol.Legacy) {
+		p.note(LevelWarning, "", "SSL_PROTOCOLS", "%q moved; TLS 1.0 and 1.1 need OpenSSL's security level 0, which the plugin sets for the whole server (weaker keys and SHA-1 signatures are then accepted for every protocol)", short(s))
+	}
+	if !slices.Contains(list, model.TLSv13) {
+		p.note(LevelWarning, "", "SSL_PROTOCOLS", "no TLSv1.3: HTTP/3 is turned off")
+	}
+}
+
+// userdir maps USERDIR_STATUS (admin's file and server, U-5).
+func (p *Plan) userdir(v Values, dom string, ss *model.SiteSettings) {
+	if p.boolKey(v, dom, "USERDIR_STATUS", &ss.Userdir) && *ss.Userdir {
+		p.note(LevelInfo, dom, "USERDIR_STATUS", "moved; in proxy and hybrid mode Apache's mod_userdir decides as before, in nginx mode only the domain owner's /~<user>/ is served (customer, 29.11.2026)")
+	}
+}
+
+// hotlinkNote says which files the plugin's hotlink protection guards:
+// Cpnginx's list is not documented.
+func (p *Plan) hotlinkNote(dom string, on *bool) {
+	if on == nil || !*on {
+		return
+	}
+	exts := p.Server.Site.Values().HotlinkExtensions
+	list := make([]string, len(exts))
+	for i, e := range exts {
+		list[i] = string(e)
+	}
+	p.note(LevelInfo, dom, "HOT_LINK_PROTECTION", "moved; the plugin guards files with the extensions %s (site.hotlink_extensions in the server file); Cpnginx's list is not documented", strings.Join(list, ", "))
+}
+
+// diffSite keeps the values of ss that differ from the defaults def.
+func diffSite(def, ss model.SiteSettings) model.SiteSettings {
+	var out model.SiteSettings
+	setIf := func(d, v *bool, dst **bool) {
+		if v != nil && (d == nil || *d != *v) {
+			*dst = v
+		}
+	}
+	setIf(def.Autoindex, ss.Autoindex, &out.Autoindex)
+	setIf(def.Hotlink, ss.Hotlink, &out.Hotlink)
+	setIf(def.HTTPSRedirect, ss.HTTPSRedirect, &out.HTTPSRedirect)
+	setIf(def.MP4, ss.MP4, &out.MP4)
+	setIf(def.FLV, ss.FLV, &out.FLV)
+	if ss.WWWRedirect != nil && (def.WWWRedirect == nil || *def.WWWRedirect != *ss.WWWRedirect) {
+		out.WWWRedirect = ss.WWWRedirect
+	}
+	return out
+}
+
 func get(v Values, key string) string {
 	s, _ := v.get(key)
 	return s
@@ -365,7 +543,6 @@ func get(v Values, key string) string {
 
 // Cpnginx switches without an equivalent in the plugin. Reported when on.
 var noEquivalent = map[string]string{
-	"XSS_PROTECTION":          `Cpnginx adds "X-XSS-Protection: 1; mode=block"; the plugin does not send this header (its fw_xss is a request filter, not this header)`,
 	"PROTECT_COMMON_EXPLOITS": "no equivalent filter in the plugin",
 	"RANGE_PROTECTION":        "Cpnginx's limit is not documented; set fw_max_ranges by hand if needed",
 	"HTTP_METHOD_ENABLE":      "Cpnginx's method list is not documented; set fw_methods by hand if needed",
@@ -379,13 +556,6 @@ var notYet = []struct {
 	key, off, why string
 	level         Level
 }{
-	{"DIRECTORY_LIST", "0", "directory listing (U-5) is not implemented: directories without an index file answer 403", LevelWarning},
-	{"HOT_LINK_PROTECTION", "0", "hotlink protection (U-5) is not implemented", LevelWarning},
-	{"USERDIR_STATUS", "0", "userdir (U-5) is not implemented", LevelWarning},
-	{"MOD_MP4", "0", "MP4 pseudo-streaming (U-5) is not configured; files are still served", LevelInfo},
-	{"MOD_FLV", "0", "FLV pseudo-streaming (U-5) is not configured; files are still served", LevelInfo},
-	{"HTTPS_REDIRECTION", "0", "HTTP to HTTPS redirect (U-8) is not implemented", LevelWarning},
-	{"WWW_REDIRECTION", "none", "www redirect (U-8) is not implemented", LevelWarning},
 	{"MOD_SECURITY", "0", "ModSecurity rules (S-1, S-2) are not installed by the plugin yet", LevelWarning},
 }
 
@@ -405,16 +575,6 @@ func (p *Plan) unsupported(v, fw Values, dom string) {
 			p.note(n.level, dom, n.key, "%q in Cpnginx; %s", short(s), n.why)
 		}
 	}
-	if s, ok := v.get("SSL_PROTOCOLS"); ok && (strings.Contains(s+" ", "TLSv1 ") || strings.Contains(s, "TLSv1.1")) {
-		p.note(LevelWarning, dom, "SSL_PROTOCOLS", "Cpnginx allows %q; the plugin allows TLSv1.2 and TLSv1.3 only, so very old clients lose HTTPS", short(s))
-	}
-	if s, ok := v.get("MAX_BODY_SIZE"); ok {
-		l := LevelInfo
-		if n, ok := sizeBytes(s); !ok || n > 1<<30 {
-			l = LevelWarning // uploads Cpnginx accepted would get 413
-		}
-		p.note(l, dom, "MAX_BODY_SIZE", "Cpnginx: %q; the plugin's client_max_body_size is 1g", short(s))
-	}
 	if s, ok := v.get("HTTP2"); ok && sameSetting(s, "0") {
 		p.note(LevelWarning, dom, "HTTP2", "off in Cpnginx; the plugin always offers HTTP/2")
 	}
@@ -426,13 +586,6 @@ func (p *Plan) unsupported(v, fw Values, dom string) {
 	}
 	if s, ok := v.get("STATIC_FILES"); ok {
 		p.note(LevelInfo, dom, "STATIC_FILES", "Cpnginx serves %d extensions itself in hybrid mode; the plugin uses its own list (M-7)", len(strings.Split(s, "|")))
-	}
-	for _, k := range []string{"BODY_BUFFER_SIZE", "PROXY_BUFFERING", "PROXY_SEND_TIMEOUT", "PROXY_READ_TIMEOUT", "PROXY_CONNECT_TIMEOUT",
-		"PROXY_BUFFER_SIZE", "PROXY_BUFFERS", "PROXY_BUSY_BUFFERS_SIZE", "PROXY_TEMP_FILE_WRITE_SIZE", "PROXY_HTTP_VERSION",
-		"PROXY_SET_HEADER_CONNECTION"} {
-		if s, ok := v.get(k); ok {
-			p.note(LevelInfo, dom, k, "Cpnginx: %q; proxy tuning (U-2) is not configurable in the plugin yet", short(s))
-		}
 	}
 	if dom == "" {
 		if s, ok := v.get("PHP_FPM"); ok {
@@ -527,17 +680,40 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 		}
 	}
 
+	// Tuning values are the admin's (U-2): in the client's file they are
+	// ignored, and reported, since Cpnginx does not write them there.
+	for _, k := range tuningKeyNames {
+		if _, ok := client.get(k); ok {
+			p.note(LevelWarning, n, k, "found in the client's own file, where Cpnginx does not keep it; ignored")
+		}
+	}
+
 	// Firewall switches: only those that differ from the server defaults.
 	var fs model.FirewallSettings
 	p.firewallSwitches(client, n, &fs, d.Firewall)
 	st.FirewallSettings = diffFirewall(p.Server.Defaults.FirewallSettings, fs)
+	// Site features: likewise.
+	var ss model.SiteSettings
+	p.siteSwitches(client, n, &ss)
+	st.SiteSettings = diffSite(p.Server.Defaults.SiteSettings, ss)
+	p.hotlinkNote(n, st.Hotlink)
 	p.unsupported(diffValues(client, d.Settings, d.Firewall), diffValues(client, d.Settings, d.Firewall), n)
 	p.client = false
 
-	// Admin part: values the admin changed for this domain (I-10).
+	// Admin part: values the admin changed for this domain (I-10). The
+	// body limit and proxy values move (U-2); the rest is reported.
 	if admin, ok := d.Admin[n]; ok {
 		diff := diffValues(admin, d.Settings, nil)
+		p.tuningKeys(diff, n, &st.TuningSettings)
+		p.userdir(diff, n, &st.SiteSettings)
 		p.unsupported(diff, Values{}, n)
+		if st.TuningSettings != (model.TuningSettings{}) {
+			eff := model.Resolve(p.Server, model.Settings{}, st)
+			p.checkTuning(n, eff.Tuning)
+			if eff.Cache.Value && !eff.Tuning.ProxyBuffering.Value && *st.Mode != model.ModeNginx {
+				p.note(LevelWarning, n, "PROXY_BUFFERING", "off for a domain with the proxy cache on: nginx does not use the cache without buffering")
+			}
+		}
 	}
 
 	// States set in the plugin since its installation (billing, U-14) stay.
@@ -622,6 +798,7 @@ func diffFirewall(def, fs model.FirewallSettings) model.FirewallSettings {
 	setIf(def.SQLi, fs.SQLi, &out.SQLi)
 	setIf(def.FileInj, fs.FileInj, &out.FileInj)
 	setIf(def.RefererSpam, fs.RefererSpam, &out.RefererSpam)
+	setIf(def.XSSHeader, fs.XSSHeader, &out.XSSHeader)
 	if fs.FrameOptions != nil && (def.FrameOptions == nil || *def.FrameOptions != *fs.FrameOptions) {
 		out.FrameOptions = fs.FrameOptions
 	}
@@ -667,23 +844,4 @@ func normalizePHP(s string) string {
 		return "ea-" + s
 	}
 	return s
-}
-
-// sizeBytes parses an nginx size: a number with an optional k, m or g.
-func sizeBytes(s string) (int64, bool) {
-	s = strings.ToLower(strings.TrimSpace(s))
-	mult := int64(1)
-	switch {
-	case strings.HasSuffix(s, "k"):
-		mult, s = 1<<10, strings.TrimSuffix(s, "k")
-	case strings.HasSuffix(s, "m"):
-		mult, s = 1<<20, strings.TrimSuffix(s, "m")
-	case strings.HasSuffix(s, "g"):
-		mult, s = 1<<30, strings.TrimSuffix(s, "g")
-	}
-	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || n < 0 || n > 1<<40/mult {
-		return 0, false
-	}
-	return n * mult, true
 }

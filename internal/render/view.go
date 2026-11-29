@@ -47,6 +47,9 @@ type VhostData struct {
 	// CacheHTTP is the include path of the domain's http-level cache file,
 	// or nil (C-1, C-6). It must be included outside the server blocks.
 	CacheHTTP *Arg
+	// Media lists the MP4 and FLV pseudo-streaming locations (U-5), or nil;
+	// set in hybrid and nginx mode. Use the "media" helper.
+	Media *MediaData
 }
 
 // ServerData is one server block: HTTP or HTTPS.
@@ -87,6 +90,16 @@ type ServerData struct {
 	// or nil when the domain has neither the cache nor a browser expiry
 	// (C-1 to C-9).
 	Cache *Arg
+	// Redirect is the include path of the block's redirect file (HTTP to
+	// HTTPS, www), or nil (U-8). Site is the include path of the domain's
+	// hotlink protection and listing file, or nil (U-5). Use the "site"
+	// helper.
+	Redirect *Arg
+	Site     *Arg
+	// Tuning is the include path of this block's body limit and proxy
+	// values that differ from the server's, or nil (U-2). Use the "site"
+	// helper.
+	Tuning *Arg
 }
 
 // ApacheData describes the backend (M-6).
@@ -123,8 +136,12 @@ type MainData struct {
 	Temp              *TempData
 	WorkerConnections int
 	WorkerNoFile      int // worker_rlimit_nofile: twice WorkerConnections
-	ClientMaxBodySize Arg
-	SSLProtocols      []Arg
+	// Tuning lists the server's body limit and proxy directives (U-2).
+	Tuning       []Directive
+	SSLProtocols []Arg
+	// SSLCiphers is set when SSLProtocols include TLSv1 or TLSv1.1: nginx's
+	// default cipher list at OpenSSL security level 0.
+	SSLCiphers *Arg
 	// Defaults lists one default server per listening address: HTTP and
 	// HTTPS.
 	Defaults []DefaultData
@@ -194,6 +211,9 @@ const (
 	mainFile     = "nginx.conf"
 	proxySnippet = "snippets/proxy.conf"
 	fcgiSnippet  = "snippets/fastcgi.conf"
+	// fcgiUserdirSnippet is fcgiSnippet for userdir locations (U-5), which
+	// map the URI with alias: the script is $request_filename there.
+	fcgiUserdirSnippet = "snippets/fastcgi-userdir.conf"
 )
 
 func vhostPath(d model.Domain) string { return "vhosts/" + string(d) + ".conf" }
@@ -278,6 +298,29 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	}
 	files = append(files, cacheFiles...)
 	v.CacheHTTP = cacheHTTP
+	siteFiles, siteInc, httpRedirect, httpsRedirect, media, err := buildSiteDomain(s, d, limitInc)
+	if err != nil {
+		return nil, nil, err
+	}
+	files = append(files, siteFiles...)
+	v.Media = media
+	tuneFile := func(scheme string, admin ...string) (*Arg, error) {
+		f, inc, err := buildTuningDomain(s, d, scheme, admin...)
+		if f != nil {
+			files = append(files, *f)
+		}
+		return inc, err
+	}
+	httpTuning, err := tuneFile("http", d.Admin.HTTPRewrite, d.Admin.HTTPInclude)
+	if err != nil {
+		return nil, nil, err
+	}
+	var httpsTuning *Arg
+	if d.TLS != nil {
+		if httpsTuning, err = tuneFile("https", d.Admin.HTTPSRewrite, d.Admin.HTTPSInclude); err != nil {
+			return nil, nil, err
+		}
+	}
 	file := func(name, text string) *Arg {
 		if strings.TrimSpace(text) == "" {
 			return nil
@@ -303,6 +346,9 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		Firewall:     fwServer,
 		Limit:        limitInc,
 		Cache:        cacheServer,
+		Redirect:     httpRedirect,
+		Site:         siteInc,
+		Tuning:       httpTuning,
 	}
 	if v.Apache != nil {
 		httpSrv.Backend = &v.Apache.HTTP
@@ -324,6 +370,9 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			Firewall:     fwServer,
 			Limit:        limitInc,
 			Cache:        cacheServer,
+			Redirect:     httpsRedirect,
+			Site:         siteInc,
+			Tuning:       httpsTuning,
 		}
 		if s.HTTP3 {
 			tlsSrv.QUIC = tlsSrv.Listen
@@ -348,7 +397,7 @@ func buildMain(s *Server) *MainData {
 		MimeTypes:         mustArg("mime types", s.MimeTypes),
 		WorkerConnections: s.WorkerConnections,
 		WorkerNoFile:      2 * s.WorkerConnections,
-		ClientMaxBodySize: mustArg("client max body size", s.ClientMaxBodySize),
+		Tuning:            tuningDirectives(s.Tuning),
 	}
 	if s.User != "" {
 		m.User = argPtr(mustArg("user", s.User))
@@ -379,6 +428,9 @@ func buildMain(s *Server) *MainData {
 	}
 	for _, p := range s.SSLProtocols {
 		m.SSLProtocols = append(m.SSLProtocols, mustArg("ssl protocol", p))
+	}
+	if hasLegacyTLS(s.SSLProtocols) {
+		m.SSLCiphers = argPtr(mustArg("ssl ciphers", legacyCiphers))
 	}
 	if s.Apache != nil {
 		m.Apache = argPtr(mustArg("apache", "http://"+s.Apache.HTTP.String()))
