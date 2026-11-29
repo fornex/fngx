@@ -207,6 +207,9 @@ const (
 	mainFile     = "nginx.conf"
 	proxySnippet = "snippets/proxy.conf"
 	fcgiSnippet  = "snippets/fastcgi.conf"
+	// fcgiUserdirSnippet is fcgiSnippet for userdir locations (U-5), which
+	// map the URI with alias: the script is $request_filename there.
+	fcgiUserdirSnippet = "snippets/fastcgi-userdir.conf"
 )
 
 func vhostPath(d model.Domain) string { return "vhosts/" + string(d) + ".conf" }
@@ -291,7 +294,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	}
 	files = append(files, cacheFiles...)
 	v.CacheHTTP = cacheHTTP
-	siteFiles, siteInc, httpRedirect, httpsRedirect, media, err := buildSiteDomain(s, d)
+	siteFiles, siteInc, httpRedirect, httpsRedirect, media, err := buildSiteDomain(s, d, limitInc)
 	if err != nil {
 		return nil, nil, err
 	}

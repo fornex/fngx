@@ -297,6 +297,7 @@ func (p *Plan) mapServer(d *Data) {
 	// Site features (U-5, U-8): server defaults of the domain settings.
 	p.siteSwitches(st, "", &srv.Defaults.SiteSettings)
 	p.hotlinkNote("", srv.Defaults.Hotlink)
+	p.userdir(st, "", &srv.Defaults.SiteSettings)
 	// Body limit and proxy values (U-2), SSL protocols (M-1).
 	p.tuningKeys(st, "", &srv.Defaults.TuningSettings)
 	p.checkTuning("", model.Resolve(*srv, model.Settings{}, model.Settings{}).Tuning)
@@ -495,6 +496,13 @@ func (p *Plan) sslProtocols(v Values, t *model.ServerTLS) {
 	}
 }
 
+// userdir maps USERDIR_STATUS (admin's file and server, U-5).
+func (p *Plan) userdir(v Values, dom string, ss *model.SiteSettings) {
+	if p.boolKey(v, dom, "USERDIR_STATUS", &ss.Userdir) && *ss.Userdir {
+		p.note(LevelInfo, dom, "USERDIR_STATUS", "moved; in proxy and hybrid mode Apache's mod_userdir decides as before, in nginx mode only the domain owner's /~<user>/ is served (customer, 29.11.2026)")
+	}
+}
+
 // hotlinkNote says which files the plugin's hotlink protection guards:
 // Cpnginx's list is not documented.
 func (p *Plan) hotlinkNote(dom string, on *bool) {
@@ -548,7 +556,6 @@ var notYet = []struct {
 	key, off, why string
 	level         Level
 }{
-	{"USERDIR_STATUS", "0", "userdir (U-5) is not implemented", LevelWarning},
 	{"MOD_SECURITY", "0", "ModSecurity rules (S-1, S-2) are not installed by the plugin yet", LevelWarning},
 }
 
@@ -698,6 +705,7 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 	if admin, ok := d.Admin[n]; ok {
 		diff := diffValues(admin, d.Settings, nil)
 		p.tuningKeys(diff, n, &st.TuningSettings)
+		p.userdir(diff, n, &st.SiteSettings)
 		p.unsupported(diff, Values{}, n)
 		if st.TuningSettings != (model.TuningSettings{}) {
 			eff := model.Resolve(p.Server, model.Settings{}, st)

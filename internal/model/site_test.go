@@ -18,6 +18,7 @@ func TestResolveSite_U5(t *testing.T) { // U-5, U-8, A-3
 		WWWRedirect:   Resolved[WWWRedirect]{WWWNone, LayerBuiltin},
 		MP4:           Resolved[bool]{true, LayerBuiltin},
 		FLV:           Resolved[bool]{false, LayerBuiltin},
+		Userdir:       Resolved[bool]{false, LayerBuiltin},
 	}
 	if e != want {
 		t.Errorf("built-in: got %+v, want %+v", e, want)
@@ -42,8 +43,12 @@ func TestResolveSite_U5(t *testing.T) { // U-5, U-8, A-3
 
 func TestSiteAccess_U8(t *testing.T) { // U-8: the client changes the site features of own domains
 	for _, f := range siteFields() {
-		if a := (Server{}).AccessFor(f); a != AccessClient {
-			t.Errorf("%s: access %s, want client", f, a)
+		want := AccessClient
+		if f == FieldUserdir {
+			want = AccessAdmin // in Cpnginx's admin file
+		}
+		if a := (Server{}).AccessFor(f); a != want {
+			t.Errorf("%s: access %s, want %s", f, a, want)
 		}
 	}
 	if a := (Server{}).AccessFor(FieldFwXSSHeader); a != AccessClient {
@@ -117,5 +122,5 @@ func TestSiteJSON(t *testing.T) { // keys in settings files
 
 func fullSite() SiteSettings {
 	w := WWWToWWW
-	return SiteSettings{Autoindex: ptr(true), Hotlink: ptr(true), HTTPSRedirect: ptr(true), WWWRedirect: &w, MP4: ptr(true), FLV: ptr(true)}
+	return SiteSettings{Autoindex: ptr(true), Hotlink: ptr(true), HTTPSRedirect: ptr(true), WWWRedirect: &w, MP4: ptr(true), FLV: ptr(true), Userdir: ptr(true)}
 }

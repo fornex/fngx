@@ -23,6 +23,7 @@ otherwise.
 | Suspension of an account | `SUSPENDED=1` in `/var/cpanel/users/<user>`, or the file `/var/cpanel/suspended/<user>` | Observed; the API equivalent `suspended` in `listaccts` is documented ([listaccts](https://api.docs.cpanel.net/specifications/whm.openapi/account-management/accounts-listaccts)) |
 | Domains of an account | `/var/cpanel/userdata/<user>/main`: `main_domain`, `sub_domains`, `addon_domains`, `parked_domains` | Observed |
 | Document root, aliases, service name, address | `/var/cpanel/userdata/<user>/<vhost>`: `documentroot`, `serveralias`, `servername`, `ip` | Observed |
+| Home directory (for userdir, U-5) | the same file: `homedir`; its `public_html` is served under `/~<user>/` | Observed; a missing or unclean value turns userdir off for the domain |
 | HTTPS | `/var/cpanel/userdata/<user>/<vhost>_SSL` exists | Observed |
 | Certificate and key | `/var/cpanel/ssl/apache_tls/<vhost>/combined` | Support article ([apache_tls](https://support.cpanel.net/hc/en-us/articles/1500003813681)); observed |
 | Owner of a name (`rebuild domain`) | `/etc/userdomains`: `name: user` lines, as a fast path; the account's own domain list decides | Observed |

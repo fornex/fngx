@@ -330,6 +330,16 @@ var cases = []renderCase{
 		})
 		return s, d
 	}},
+	// U-5: userdir in nginx mode, with the request limit in its PHP
+	// location.
+	{"nginx-userdir-limited", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.org", model.ModeNginx)
+		d.UserDir = e.home + "/alice/public_html"
+		d.Settings.Site = siteEffective(model.SiteSettings{Userdir: ptr(true)})
+		d.Settings.PHP.FCGIReadTimeout.Value = 300
+		d.Settings.State.RequestLimited = true
+		return e.baseServer(), d
+	}},
 }
 
 func ptr[T any](v T) *T { return &v }

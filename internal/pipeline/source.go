@@ -75,6 +75,10 @@ type Domain struct {
 	Aliases []model.Domain
 	Kind    render.Kind
 	DocRoot string
+	// HomeDir is the owner's home directory, empty if unknown; its
+	// public_html is served under /~<owner>/ with the setting userdir
+	// (U-5, nginx mode).
+	HomeDir string
 	// IPs are the dedicated addresses of the domain, if any.
 	IPs []netip.Addr
 	// TLS is the installed certificate, nil if there is none.

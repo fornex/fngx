@@ -147,6 +147,9 @@ func TestMapServer(t *testing.T) {
 	if !*ss.Autoindex || !*ss.Hotlink || *ss.HTTPSRedirect || *ss.WWWRedirect != model.WWWNone || !*ss.MP4 || *ss.FLV {
 		t.Errorf("site defaults: %+v", ss)
 	}
+	if ss.Userdir == nil || *ss.Userdir || len(notes(p, "", "USERDIR_STATUS")) != 0 {
+		t.Errorf("userdir: %v %+v", ss.Userdir, notes(p, "", "USERDIR_STATUS"))
+	}
 	if fw.XSSHeader == nil || !*fw.XSSHeader {
 		t.Errorf("XSS header: %v", fw.XSSHeader)
 	}
@@ -461,12 +464,15 @@ func TestReportIsClean(t *testing.T) {
 // has them (U-2) and are reported otherwise (I-10).
 func TestAdminFileDifferences(t *testing.T) {
 	fsys := serverFS()
-	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"MAX_BODY_SIZE":["4g"],"PROXY_READ_TIMEOUT":["600s"],"PROXY_BUFFERING":["on"],"HTTP2":["0"],"MOD_MP4":["1"]}`)
+	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"MAX_BODY_SIZE":["4g"],"PROXY_READ_TIMEOUT":["600s"],"PROXY_BUFFERING":["on"],"HTTP2":["0"],"MOD_MP4":["1"],"USERDIR_STATUS":["1"]}`)
 	p := mustPlan(t, fsys)
 	ts := p.Domains["example.com"].TuningSettings
 	if ts.MaxBodySize == nil || *ts.MaxBodySize != "4g" || ts.ProxyReadTimeout == nil || *ts.ProxyReadTimeout != 600 ||
 		ts.ProxyBuffering == nil || !*ts.ProxyBuffering { // not in the server file: kept
 		t.Errorf("admin tuning: %+v", ts)
+	}
+	if u := p.Domains["example.com"].Userdir; u == nil || !*u || len(notes(p, "example.com", "USERDIR_STATUS")) != 1 {
+		t.Errorf("admin userdir: %v", u)
 	}
 	if len(notes(p, "example.com", "HTTP2")) != 1 || len(notes(p, "example.com", "MAX_BODY_SIZE")) != 0 {
 		t.Errorf("admin notes: %+v", notes(p, "example.com", ""))

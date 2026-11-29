@@ -187,6 +187,9 @@ type Domain struct {
 	// PHPSocket is the PHP-FPM socket of the domain's pool; required in
 	// nginx mode (M-9). Pools are created elsewhere (PHP-4).
 	PHPSocket string
+	// UserDir is the owner's public_html, served under /~<owner>/ when the
+	// setting userdir is on (nginx mode, U-5). Empty: no userdir.
+	UserDir string
 	// Admin holds the admin's own rewrite rules and includes (T-6).
 	Admin AdminRules
 	// Client holds the client's rules (T-7). Only text produced by
@@ -429,21 +432,40 @@ func (s *Server) checkNotListened(what string, ap netip.AddrPort) error {
 // too, but only when the set is tested).
 var reservedLocations = [][]string{{"/"}, {"^~", "/"}}
 
-func checkClientRules(r *userrules.Rules) error {
+func checkClientRules(r *userrules.Rules, extra ...[]string) error {
 	if r == nil {
 		return nil
 	}
+	reserved := append(slices.Clone(reservedLocations), extra...)
 	for _, d := range r.Directives {
 		if d.Name != "location" {
 			continue
 		}
-		for _, res := range reservedLocations {
-			if slices.Equal(d.Args, res) {
+		for _, res := range reserved {
+			// A prefix location and the same prefix with "^~" are one
+			// location to nginx.
+			if slices.Equal(d.Args, res) || len(res) == 2 && res[0] == "^~" && slices.Equal(d.Args, res[1:]) {
 				return fmt.Errorf("client rules: \"location %s\" is defined by the template; use a more specific location", strings.Join(d.Args, " "))
 			}
 		}
 	}
 	return nil
+}
+
+// userdirLocations are the locations of the userdir of d (U-5), when it is
+// rendered: a client location with the same path would make nginx -t fail
+// for the domain.
+func userdirLocations(d *Domain) [][]string {
+	if !userdirOn(d) {
+		return nil
+	}
+	p := "/~" + string(d.User)
+	return [][]string{{"^~", p + "/"}, {"=", p}}
+}
+
+// userdirOn reports whether d gets the userdir location.
+func userdirOn(d *Domain) bool {
+	return d.Settings.Site.Userdir.Value && d.Settings.Mode.Value == model.ModeNginx && d.UserDir != ""
 }
 
 // Validate checks the domain input against the server input.
@@ -489,6 +511,11 @@ func (d *Domain) Validate(s *Server) error {
 		}
 	}
 	add(checkServiceNames(d.ServiceNames))
+	if userdirOn(d) {
+		// Checked only when used, so a home directory the generator cannot
+		// print turns userdir off instead of failing the domain elsewhere.
+		add(checkPath("userdir", d.UserDir))
+	}
 	mode := d.Settings.Mode.Value
 	add(mode.Validate())
 	if d.Settings.State.Blocked {
@@ -512,7 +539,7 @@ func (d *Domain) Validate(s *Server) error {
 		}
 	}
 	if mode == model.ModeNginx {
-		add(checkClientRules(d.Client))
+		add(checkClientRules(d.Client, userdirLocations(d)...))
 	} else if err := d.Client.CheckNoLocation(); err != nil {
 		// Last line of defense: rules accepted while the domain was in
 		// nginx mode must not render once it is switched to proxy or

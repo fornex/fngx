@@ -16,6 +16,7 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `nginx.conf` | Main file: `pid`, logs, SSL protocols, default servers, `include vhosts/*.conf`. Built-in only. |
 | `snippets/proxy.conf` | Request headers for Apache in proxy and hybrid mode, HTTP/1.1 and WebSocket upgrade. |
 | `snippets/fastcgi.conf` | FastCGI parameters for PHP-FPM in nginx mode. |
+| `snippets/fastcgi-userdir.conf` | The same for userdir locations, which map the URI with `alias`: `SCRIPT_FILENAME` is `$request_filename` (U-5). |
 | `apps/<name>.conf` | Application templates (T-2), one per template the admin configured. |
 | `vhosts/<domain>.conf` | The domain's server blocks, rendered from the template of its mode. |
 | `domains/<domain>/http-rewrite.conf` | Admin rewrite rules for HTTP (T-6). |
@@ -26,7 +27,7 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `state/http.conf` | Request limit zones of the domain states (U-14, [domain-state.md](domain-state.md)). Built-in only. |
 | `domains/<domain>/limit.conf` | Request limit of a request-limited domain, included in every location that passes requests to Apache or PHP-FPM. |
 | `domains/<domain>/redirect-http.conf`, `redirect-https.conf` | Redirects of the HTTP and HTTPS server: HTTP to HTTPS, www (U-8). See [Site features](#site-features-u-5-u-8). |
-| `domains/<domain>/site.conf` | Hotlink protection and directory listing of the domain (U-5). |
+| `domains/<domain>/site.conf` | Hotlink protection, directory listing and the userdir location of the domain (U-5). |
 | `domains/<domain>/tuning-http.conf`, `tuning-https.conf` | Body limit and proxy values of the HTTP and HTTPS server where they differ from the server's (U-2). |
 
 A per-domain file exists only when its text is not empty. The files of one
@@ -332,6 +333,7 @@ customer decided on 29.11.2026: everything off except MP4.
 | `hotlink` | bool | off | A request for a file with one of the hotlink extensions gets `403` when its `Referer` names a site other than the domain's own names. No `Referer` passes. |
 | `autoindex` | bool | off | nginx mode: a directory without an index file is listed ([autoindex](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html)); otherwise it answers 403. In proxy and hybrid mode Apache answers for directories, as with Cpnginx in hybrid ([behaviour](discovery/cpnginx-behaviour.md)). |
 | `mp4`, `flv` | bool | on, off | `.mp4` and `.flv` files that nginx serves support seeking with the `start` argument ([mp4](https://nginx.org/en/docs/http/ngx_http_mp4_module.html), [flv](https://nginx.org/en/docs/http/ngx_http_flv_module.html)): in hybrid mode when the extension is in the static list (a missing file goes to Apache), in nginx mode under the default `location /`. In nginx mode the locations are nested in `location /`, where nginx checks them before the server's regex locations; they are therefore left out for a domain with an application template (it replaces `location /`) or with any `location` block in its client or admin rules (an `include` in admin rules counts, since the included file may hold one), which could be meant to control such files (a `deny`, for example). Such a domain serves the files without seeking. In hybrid mode they are at server level, like the static location, so that they do not inherit the request limit of `location /` (U-14). Proxy mode leaves the files to Apache. |
+| `userdir` | bool | off | nginx mode: `/~<owner>/` serves the domain owner's `public_html` (from cPanel's `homedir`), PHP through the domain's pool; `/~<owner>` redirects to it; other accounts' `/~<user>/` are not served, since their PHP would run in this owner's pool (customer, 29.11.2026). In proxy and hybrid mode Apache's mod_userdir decides, as before. Admin access (Cpnginx keeps it in its admin file). A client location with the same path is refused while userdir is on. PHP gets `SCRIPT_FILENAME` as the real file and `DOCUMENT_ROOT` as the `public_html/` path; a pool with `doc_root` set (for example through `php_admin_ini`) would look for the script under `doc_root` + `/~<owner>/...` and fail, so userdir PHP needs pools without `doc_root`, as the built-in pool template is. |
 | `fw_xss_header` | bool | off | Sends `X-XSS-Protection: 1; mode=block` unless the response already has the header; part of the firewall file (S-6 row 22, [firewall.md](firewall.md)). |
 
 The hotlink extensions are a server setting, `site.hotlink_extensions` in

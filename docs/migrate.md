@@ -139,6 +139,7 @@ Cpnginx, even while the migration reads it. So (N-6):
 | `USER_AGENT_ATTACK_PROTECTION`, `SCANNER_ATTACK_PROTECTION`, `PROTECT_SQL_INJECTION`, `PROTECT_FILE_INJECT`, `REFERRER_SPAM_PROTECHTION` | `fw_bad_ua`, `fw_scanners`, `fw_sqli`, `fw_file_injection`, `fw_referer_spam`. The plugin's own signature lists are used. |
 | `XFRAME_ATTACK_PROTECTION` | `fw_frame_options` `sameorigin` (Cpnginx sends `X-Frame-Options: SAMEORIGIN`) or `off`. |
 | `XSS_PROTECTION` | `fw_xss_header` (Cpnginx sends `X-XSS-Protection: 1; mode=block`). |
+| `USERDIR_STATUS` | `userdir` (server from `settings.json`, domain from its admin file). In proxy and hybrid mode Apache's mod_userdir decides as before; in nginx mode only the owner's `/~<user>/` is served. |
 | `DIRECTORY_LIST`, `HOT_LINK_PROTECTION`, `MOD_MP4`, `MOD_FLV`, `HTTPS_REDIRECTION` | `autoindex`, `hotlink`, `mp4`, `flv`, `https_redirect` ([templates.md](templates.md#site-features-u-5-u-8)). Hotlink protection is reported once with the plugin's extension list: Cpnginx's list is not documented. |
 | `WWW_REDIRECTION` | `www_redirect`: `none` moves; only that value has been observed, so the other two values of Cpnginx's form are reported as errors (warnings in a client's file) and must be set by hand (`to_bare` or `to_www`). |
 | `deny.json` | The server's `deny` list. |
@@ -153,7 +154,7 @@ server still reach it.
 Reported and not moved, because the plugin has no equivalent yet:
 `PROTECT_COMMON_EXPLOITS`,
 `RANGE_PROTECTION` and `HTTP_METHOD_ENABLE` (Cpnginx's limits are not
-documented), `SLOWLORIS_DOS`, `SYMLINK_ATTACK`, userdir,
+documented), `SLOWLORIS_DOS`, `SYMLINK_ATTACK`,
 ModSecurity,
 the list of static extensions of hybrid mode. PageSpeed is not migrated
 (SPEC section 8).
