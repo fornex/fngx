@@ -70,6 +70,9 @@ func TestIntegrationLive(t *testing.T) {
 	s.Apache.HTTPS = te.apacheTLS
 	s.StaticExtensions = []string{"png", "txt"}
 	s.Dedicated = []netip.Addr{te.dedicated4}
+	// 127.0.0.4 stands for Cloudflare; 127.0.0.3 for any other visitor.
+	// 127.0.0.1 is Apache's address, so it counts as this server's.
+	s.Cloudflare = []netip.Prefix{netip.MustParsePrefix("127.0.0.4/32")}
 
 	proxy := te.domain("proxy.example", model.ModeProxy)
 	proxy.Aliases = []model.Domain{"www.proxy.example"}
@@ -155,6 +158,40 @@ func TestIntegrationLive(t *testing.T) {
 		"apache host=proxy.example real=127.0.0.1 xff=127.0.0.1 proto=http sni= uri=/a?b=1")
 	expect(t, hs, httpsURL("www.proxy.example", "/x"), 200,
 		"apache host=www.proxy.example real=127.0.0.1 xff=127.0.0.1 proto=https sni=www.proxy.example uri=/x")
+	// X-Forwarded-For by the connection address (M-6): a program on this
+	// server cannot pass its own header to Apache, Cloudflare passes
+	// CF-Connecting-IP, any other visitor keeps the header with its
+	// address appended.
+	for _, c := range []struct {
+		src, xff, cf, want string
+	}{
+		{"127.0.0.1", "198.51.100.7", "", "127.0.0.1"},
+		{"127.0.0.1", "198.51.100.7", "203.0.113.9", "127.0.0.1"},
+		{"127.0.0.3", "198.51.100.7", "", "198.51.100.7, 127.0.0.3"},
+		{"127.0.0.3", "", "203.0.113.9", "127.0.0.3"},
+		{"127.0.0.4", "198.51.100.7, 127.0.0.1", "203.0.113.9", "203.0.113.9, 127.0.0.4"},
+		{"127.0.0.4", "198.51.100.7", "", "127.0.0.4"},
+	} {
+		req, err := http.NewRequest(http.MethodGet, httpURL("proxy.example", "/xff"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.xff != "" {
+			req.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if c.cf != "" {
+			req.Header.Set("CF-Connecting-IP", c.cf)
+		}
+		resp, err := clientFrom(c.src).Do(req)
+		if err != nil {
+			t.Fatalf("from %s: %v", c.src, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if want := "xff=" + c.want + " "; !strings.Contains(string(body), want) {
+			t.Errorf("from %s with X-Forwarded-For %q and CF-Connecting-IP %q: got %q, want %q", c.src, c.xff, c.cf, body, want)
+		}
+	}
 	if resp := get(t, hs, httpsURL("proxy.example", "/")); resp.proto != 2 {
 		t.Errorf("HTTPS answered with HTTP/%d, want HTTP/2 (M-1)", resp.proto)
 	}

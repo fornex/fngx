@@ -54,7 +54,9 @@ const (
 	mainIPFile   = "var/cpanel/mainip"
 	httpdConf    = "etc/apache2/conf/httpd.conf"
 	ifInet6      = "proc/net/if_inet6"
-	userDomains  = "etc/userdomains"
+	// cPanel's mod_remoteip file for Cloudflare (docs/install.md).
+	cloudflareConf = "etc/apache2/conf.d/includes/cloudflare.conf"
+	userDomains    = "etc/userdomains"
 )
 
 // DefaultWHMAPI is the WHM API 1 command-line tool. The full path is
@@ -102,6 +104,7 @@ type Source struct {
 	primary    map[model.Domain][]model.User // from every account, built on first need
 	primaryErr error
 	dedicated  []netip.Addr // from whmapi1 listips, read on first use
+	addrs      []netip.Addr // every address listips lists
 	dedLoaded  bool
 }
 

@@ -54,6 +54,10 @@ type ServerData struct {
 	// Apache is where Apache listens for proxy and hybrid domains (M-6).
 	// nil keeps Config.Server.Apache.
 	Apache *render.Apache
+	// Local are the networks of this server and Cloudflare the ranges
+	// Apache trusts as Cloudflare (render.Server.Local and Cloudflare,
+	// M-6).
+	Local, Cloudflare []netip.Prefix
 }
 
 // Account is one cPanel account.

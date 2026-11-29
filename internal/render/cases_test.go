@@ -354,6 +354,17 @@ var mainCases = []mainCase{
 		s.HTTP3 = false
 		return s
 	}},
+	{"main-local-cloudflare", func(e *env) Server { // M-6
+		s := e.baseServer()
+		s.User, s.Group = "fngx-nginx", "nobody"
+		s.Local = []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"),
+			netip.MustParsePrefix("192.0.2.10/32"), netip.MustParsePrefix("127.0.0.1/32"),
+			netip.MustParsePrefix("127.0.0.0/8"),
+		}
+		s.Cloudflare = []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:cf::/48")}
+		return s
+	}},
 	{"main-wildcard-ipv6", func(e *env) Server {
 		s := e.baseServer()
 		s.IPv6 = true

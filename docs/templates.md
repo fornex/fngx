@@ -229,13 +229,32 @@ address) the main file defines a default server
 ## Requests to Apache (M-6)
 
 `snippets/proxy.conf` sets `Host` to the requested name, `X-Real-IP` to the
-visitor address, appends it to `X-Forwarded-For`, and sets
+connection address, `X-Forwarded-For` as described below, and sets
 `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` from nginx's
 own values. `Forwarded`, `X-Forwarded-Server`, `X-Forwarded-Ssl` and `Proxy`
 from the visitor are removed, so a visitor cannot spoof them. Apache
 trusts `X-Forwarded-For` only from nginx's address through mod_remoteip,
 which the installer sets up ([install.md](install.md), "Visitor address in
 Apache"); `X-Real-IP` is not read by Apache.
+
+`X-Forwarded-For` comes from a `geo` block and a `map` in the main file,
+by the connection address:
+
+- an address of this server (`Local`: the loopback networks, the
+  server's addresses in cPanel and Apache's address): only that address.
+  Such a request comes from a program on the server, such as an account's
+  script or cron job; nginx's address is trusted by Apache, so the header
+  the program sent would otherwise pass for the visitor;
+- a Cloudflare range (`Cloudflare`: the ranges cPanel trusts for Apache in
+  `includes/cloudflare.conf`): `CF-Connecting-IP`, then the connection
+  address. Cloudflare sets `CF-Connecting-IP` to the address that
+  connected to it, and appends to the `X-Forwarded-For` it was sent
+  ([Cloudflare HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/)),
+  so the client's own value would come first, followed by this server's
+  address when a program on the server goes through Cloudflare;
+- any other address: the header the client sent with the connection
+  address appended (`$proxy_add_x_forwarded_for`). Apache reads the list
+  from the right and stops at the first address it does not trust.
 
 If Apache has no TLS port for nginx (`Apache.HTTPS` unset), requests that
 came over HTTPS reach Apache as plain HTTP with `X-Forwarded-Proto: https`.
@@ -314,6 +333,7 @@ The main file is built-in only; its data is `render.MainData`.
 | --- | --- | --- |
 | `.Product` | Arg | Product name. |
 | `.User` | Arg or nil | Worker user (`user` directive). |
+| `.Group` | Arg or nil | Worker group, the second argument of `user`. |
 | `.PIDFile` | Arg | Must match the PID file the apply engine uses. |
 | `.ErrorLog` | Arg | Main error log. |
 | `.AccessLog` | Arg or nil | http-level access log; nil turns it off. |
@@ -333,6 +353,8 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Defaults[].Listen` | Arg | `address:port`. |
 | `.Defaults[].QUIC` | Arg or nil | Same address for `listen ... quic reuseport`. |
 | `.Apache` | Arg or nil | Apache URL for the HTTP default servers. |
+| `.Local[]` | list of Arg | Networks of this server, Apache's addresses included (M-6). |
+| `.Cloudflare[]` | list of Arg | Cloudflare networks Apache trusts (M-6). |
 
 ## Testing
 

@@ -26,6 +26,9 @@ type Server struct {
 	// Empty omits the directive. Default: "nobody" (assumption: the
 	// account that has read access to cPanel document roots).
 	User string
+	// Group is the group of the worker processes, the second argument of
+	// "user". Empty leaves nginx's default: the group named like User.
+	Group string
 
 	// PIDFile must equal apply.ExecNginx.PIDFile, which is how the apply
 	// engine finds the master process to reload it.
@@ -72,6 +75,15 @@ type Server struct {
 	// Apache is the backend of proxy and hybrid domains (M-6). nil means
 	// there is no Apache, and such domains are rejected.
 	Apache *Apache
+	// Local are the addresses of this server (M-6). A request from one of
+	// them comes from a program on the server, and Apache gets only that
+	// address in X-Forwarded-For, never the header the program sent.
+	// Apache's own addresses are always added.
+	Local []netip.Prefix
+	// Cloudflare are the ranges Apache trusts as Cloudflare's proxies
+	// (M-6). A request from them passes CF-Connecting-IP to Apache
+	// instead of the X-Forwarded-For it brought.
+	Cloudflare []netip.Prefix
 
 	// StaticExtensions are the file extensions nginx serves itself in
 	// hybrid mode (M-7): lower-case letters and digits.
@@ -308,6 +320,19 @@ func (s *Server) Validate() error {
 	}
 	if s.User != "" {
 		add(model.User(s.User).Validate())
+	}
+	if s.Group != "" {
+		if s.User == "" {
+			add(errors.New("group without user"))
+		}
+		add(model.User(s.Group).Validate())
+	}
+	for _, list := range [][]netip.Prefix{s.Local, s.Cloudflare} {
+		for _, p := range list {
+			if !p.IsValid() || p != p.Masked() || p.Addr().Is4In6() {
+				add(fmt.Errorf("address range %s: not a valid network", p))
+			}
+		}
 	}
 	add(checkPath("pid file", s.PIDFile))
 	add(checkPath("error log", s.ErrorLog))

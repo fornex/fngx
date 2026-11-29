@@ -135,6 +135,27 @@ http {
         "" close;
     }
 
+    # X-Forwarded-For for Apache (M-6, snippets/proxy.conf). Apache trusts
+    # the address nginx connects from, which is an address of this server,
+    # and takes the address before it in the header. So a request from an
+    # address of this server (a script or cron job of an account) gets
+    # only that address: otherwise its own X-Forwarded-For would pass for
+    # the visitor. A request from Cloudflare gets the address that
+    # connected to Cloudflare (CF-Connecting-IP, which Cloudflare sets)
+    # instead of the X-Forwarded-For it brought, where the client's own
+    # value comes first. Other requests keep the header with the client
+    # address added, which Apache reads from the right.
+    geo $apache_client {
+        default other;
+        127.0.0.1 local;
+    }
+    map "$apache_client:$http_cf_connecting_ip" $apache_forwarded_for {
+        "~^local:" $remote_addr;
+        "cloudflare:" $remote_addr;
+        "~^cloudflare:" "$http_cf_connecting_ip, $remote_addr";
+        default $proxy_add_x_forwarded_for;
+    }
+
     # Default servers: requests whose Host matches no domain. HTTPS
     # handshakes without a known name are rejected so that no domain's
     # certificate is shown for a foreign name.
@@ -216,12 +237,14 @@ fastcgi_param HTTP_PROXY "";
 # Host: the default is $proxy_host, the backend address; Apache needs the
 # requested name to pick the virtual host.
 proxy_set_header Host $host;
-# The visitor address for Apache and its logs. $proxy_add_x_forwarded_for
-# appends $remote_addr to the X-Forwarded-For sent by the client, so only its
-# last element was added by nginx; Apache must trust only that one (for
-# example mod_remoteip with nginx as the internal proxy).
+# The visitor address for Apache and its logs. $apache_forwarded_for (a map
+# in the main file) is $proxy_add_x_forwarded_for, which appends
+# $remote_addr to the X-Forwarded-For sent by the client, except for
+# requests from this server's own addresses and from Cloudflare, whose
+# client part is replaced; Apache trusts nginx as the internal proxy
+# (mod_remoteip) and reads the list from the right.
 proxy_set_header X-Real-IP $remote_addr;
-proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-For $apache_forwarded_for;
 proxy_set_header X-Forwarded-Proto $scheme;
 # nginx is the only proxy in front of Apache, so it owns every forwarding
 # header: the ones it knows are set from its own values, the others are

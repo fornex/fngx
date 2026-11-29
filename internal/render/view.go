@@ -115,6 +115,7 @@ type PHPData struct {
 type MainData struct {
 	Product           Arg
 	User              *Arg
+	Group             *Arg
 	PIDFile           Arg
 	ErrorLog          Arg
 	AccessLog         *Arg
@@ -130,6 +131,9 @@ type MainData struct {
 	// Apache is the HTTP backend URL for the HTTP default server, or nil
 	// when there is no Apache.
 	Apache *Arg
+	// Local and Cloudflare are the networks of the geo block that picks
+	// the X-Forwarded-For for Apache (M-6).
+	Local, Cloudflare []Arg
 }
 
 // TempData holds the temporary directories, set when Server.TempDir is.
@@ -349,6 +353,20 @@ func buildMain(s *Server) *MainData {
 	if s.User != "" {
 		m.User = argPtr(mustArg("user", s.User))
 	}
+	if s.Group != "" {
+		m.Group = argPtr(mustArg("group", s.Group))
+	}
+	local := slices.Clone(s.Local)
+	if s.Apache != nil {
+		for _, ap := range []netip.AddrPort{s.Apache.HTTP, s.Apache.HTTPS} {
+			if ap.IsValid() {
+				a := ap.Addr().Unmap()
+				local = append(local, netip.PrefixFrom(a, a.BitLen()))
+			}
+		}
+	}
+	m.Local = prefixArgs(local)
+	m.Cloudflare = prefixArgs(s.Cloudflare)
 	if s.AccessLog != "" {
 		m.AccessLog = argPtr(mustArg("access log", s.AccessLog))
 	}
@@ -387,4 +405,29 @@ func buildMain(s *Server) *MainData {
 		}
 	}
 	return m
+}
+
+// prefixArgs returns the networks sorted, without duplicates, as
+// arguments of a geo block (an address alone for a single host).
+func prefixArgs(ps []netip.Prefix) []Arg {
+	ps = slices.Clone(ps)
+	for i, p := range ps {
+		ps[i] = p.Masked()
+	}
+	slices.SortFunc(ps, func(a, b netip.Prefix) int {
+		if c := a.Addr().Compare(b.Addr()); c != 0 {
+			return c
+		}
+		return a.Bits() - b.Bits()
+	})
+	ps = slices.Compact(ps)
+	out := make([]Arg, 0, len(ps))
+	for _, p := range ps {
+		s := p.String()
+		if p.IsSingleIP() {
+			s = p.Addr().String()
+		}
+		out = append(out, mustArg("network", s))
+	}
+	return out
 }
