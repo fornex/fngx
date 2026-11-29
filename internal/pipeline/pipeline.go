@@ -53,6 +53,13 @@ type Config struct {
 	LockPath string
 	// Logger receives the operation journal (N-9). Required.
 	Logger *slog.Logger
+	// ModSecurity locates the ModSecurity module and the active OWASP CRS
+	// release (S-1). It is called once per operation, under the lock,
+	// while the server settings allow ModSecurity; nil means ModSecurity
+	// is not available. When it fails or is nil, the operation warns and
+	// generates no ModSecurity, so a missing or broken rule set never
+	// fails the domains.
+	ModSecurity func(ctx context.Context) (*render.ModSecInput, error)
 }
 
 // Pipeline rebuilds the nginx configuration from the settings, the cPanel
@@ -577,6 +584,22 @@ func (o *op) prepareServer() error {
 	o.rsrv.DomainState = srv.DomainState
 	o.rsrv.Firewall = srv.Firewall // server lists, rates and timeouts (S-5, S-6, U-3)
 	o.rsrv.Site = srv.Site         // hotlink extensions (U-5)
+	o.rsrv.ModSecurity = srv.ModSecurity
+	o.rsrv.ModSec = nil
+	if srv.ModSecurity.Allowed() {
+		// S-1: without a usable rule set ModSecurity stays off everywhere.
+		switch {
+		case p.cfg.ModSecurity == nil:
+			o.warn("ModSecurity is allowed on the server, but it is not available here; it is off for every domain")
+		default:
+			in, err := p.cfg.ModSecurity(o.ctx)
+			if err != nil {
+				o.warn(fmt.Sprintf("ModSecurity is allowed on the server, but %v; it is off for every domain", err))
+			} else {
+				o.rsrv.ModSec = in
+			}
+		}
+	}
 	// Body limit and proxy values of the server layer (U-2), and the SSL
 	// protocols (M-1). HTTP/3 needs TLSv1.3: without it in the list, the
 	// QUIC listeners are left out rather than failing every domain.
