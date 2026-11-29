@@ -100,6 +100,10 @@ type ServerData struct {
 	// values that differ from the server's, or nil (U-2). Use the "site"
 	// helper.
 	Tuning *Arg
+	// ModSecurity is the include path of the domain's ModSecurity file, or
+	// nil when ModSecurity is off for the domain (S-2, S-4). Use the
+	// "modsecurity" helper.
+	ModSecurity *Arg
 }
 
 // ApacheData describes the backend (M-6).
@@ -151,6 +155,11 @@ type MainData struct {
 	// Local and Cloudflare are the networks of the geo block that picks
 	// the X-Forwarded-For for Apache (M-6).
 	Local, Cloudflare []Arg
+	// ModSecModule is the ModSecurity module to load, or nil (S-1, S-3).
+	// ModSecHTTP is the include path of the http-level ModSecurity file,
+	// set with it.
+	ModSecModule *Arg
+	ModSecHTTP   *Arg
 }
 
 // TempData holds the temporary directories, set when Server.TempDir is.
@@ -304,6 +313,11 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	}
 	files = append(files, siteFiles...)
 	v.Media = media
+	msFiles, msInc, err := buildModSecDomain(s, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	files = append(files, msFiles...)
 	tuneFile := func(scheme string, admin ...string) (*Arg, error) {
 		f, inc, err := buildTuningDomain(s, d, scheme, admin...)
 		if f != nil {
@@ -349,6 +363,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		Redirect:     httpRedirect,
 		Site:         siteInc,
 		Tuning:       httpTuning,
+		ModSecurity:  msInc,
 	}
 	if v.Apache != nil {
 		httpSrv.Backend = &v.Apache.HTTP
@@ -373,6 +388,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			Redirect:     httpsRedirect,
 			Site:         siteInc,
 			Tuning:       httpsTuning,
+			ModSecurity:  msInc,
 		}
 		if s.HTTP3 {
 			tlsSrv.QUIC = tlsSrv.Listen
@@ -434,6 +450,10 @@ func buildMain(s *Server) *MainData {
 	}
 	if s.Apache != nil {
 		m.Apache = argPtr(mustArg("apache", "http://"+s.Apache.HTTP.String()))
+	}
+	if modsecActive(s) {
+		m.ModSecModule = argPtr(mustArg("modsecurity module", s.ModSec.Module))
+		m.ModSecHTTP = argPtr(mustArg("include", modsecHTTPFile))
 	}
 	// One default server per address nginx listens on: the shared set and
 	// every dedicated address.

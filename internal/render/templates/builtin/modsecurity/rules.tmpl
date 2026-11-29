@@ -1,0 +1,58 @@
+{{- /*
+ModSecurity configuration loaded once at http level (S-1 to S-4,
+docs/modsecurity.md). It is ModSecurity's own language, not nginx's; the
+generator places it in one "modsecurity_rules" string, so it must contain
+no single quote and no backslash (checked). The engine itself is switched
+per domain (domain.tmpl): with SecRuleEngine unset here it is off.
+
+References:
+  https://github.com/owasp-modsecurity/ModSecurity/wiki/Reference-Manual-(v3.x)
+  https://coreruleset.org/docs/1-getting-started/1-1-crs-installation/
+  https://coreruleset.org/docs/2-how-crs-works/2-1-anomaly_scoring/
+  https://coreruleset.org/docs/2-how-crs-works/2-2-paranoia_levels/
+*/ -}}
+# Request bodies are inspected up to 12.5 MB, of which at most 128 KB
+# outside uploaded files; a larger body is inspected in part and passed, so
+# that big uploads keep working.
+SecRequestBodyAccess On
+SecRequestBodyLimit 13107200
+SecRequestBodyNoFilesLimit 131072
+SecRequestBodyLimitAction ProcessPartial
+# Response bodies are not inspected (cost; compressed responses from Apache
+# could not be read anyway).
+SecResponseBodyAccess Off
+# XML and JSON bodies are parsed so that the rules see their values; a body
+# that cannot be parsed, or a malformed multipart body, is refused, as it
+# could hide an attack from the rules.
+SecRule REQUEST_HEADERS:Content-Type "@rx ^(?:application(?:/soap[+]|/)|text/)xml" "id:{{.IDs.XML}},phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=XML"
+SecRule REQUEST_HEADERS:Content-Type "@rx ^application/(?:[a-z0-9.-]+[+])?json" "id:{{.IDs.JSON}},phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=JSON"
+SecRule REQBODY_ERROR "!@eq 0" "id:{{.IDs.BodyError}},phase:2,t:none,log,deny,status:400,msg:REQBODY_ERROR"
+SecRule MULTIPART_STRICT_ERROR "!@eq 0" "id:{{.IDs.Multipart}},phase:2,t:none,log,deny,status:400,msg:MULTIPART_STRICT_ERROR"
+{{- if .AuditLog}}
+# Audit log: requests that triggered a rule or got an error status other
+# than 404 (decision 44). Request bodies (part C) are left out: they hold
+# passwords.
+SecAuditEngine RelevantOnly
+SecAuditLogRelevantStatus "^(?:5|4(?!04))"
+SecAuditLogParts ABFHZ
+SecAuditLogType Serial
+SecAuditLog {{.AuditLog}}
+{{- else}}
+SecAuditEngine Off
+{{- end}}
+# OWASP CRS {{.CRSVersion}} in anomaly scoring mode: matching rules add
+# to a score, and a request is refused once the score reaches the
+# threshold.
+SecDefaultAction "phase:1,log,auditlog,pass"
+SecDefaultAction "phase:2,log,auditlog,pass"
+SecDefaultAction "phase:3,log,auditlog,pass"
+SecDefaultAction "phase:4,log,auditlog,pass"
+SecDefaultAction "phase:5,log,auditlog,pass"
+SecAction "id:900000,phase:1,pass,t:none,nolog,setvar:tx.blocking_paranoia_level={{.ParanoiaLevel}}"
+SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_threshold={{.InboundThreshold}},setvar:tx.outbound_anomaly_score_threshold={{.OutboundThreshold}}"
+SecAction "id:900990,phase:1,pass,t:none,nolog,setvar:tx.crs_setup_version={{.SetupVersion}}"
+Include {{.CRSRules}}
+{{- with .Removed}}
+# Rules removed for every domain (decision 43).
+SecRuleRemoveById{{range .}} {{.}}{{end}}
+{{- end}}
