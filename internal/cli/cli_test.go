@@ -4,9 +4,11 @@ package cli
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/product"
 )
 
@@ -87,10 +89,27 @@ func TestLifecycleUsage(t *testing.T) {
 		{[]string{"install", "-check", "-apache-http-port", "80"}, "nginx needs it"},
 		{[]string{"install", "-check", "-apache-http-port", "70000"}, "out of range"},
 		{[]string{"install", "-check", "-settings", "relative"}, "not an absolute path"},
+		{[]string{"guard"}, `want "apply" or "remove"`},
+		{[]string{"guard", "on"}, `want "apply" or "remove"`},
+		{[]string{"guard", "-root", "relative", "apply"}, "not an absolute path"},
 	} {
 		var out, errOut bytes.Buffer
 		if code := Run(tc.args, &out, &errOut); code != ExitUsage || !strings.Contains(errOut.String(), tc.want) {
 			t.Errorf("%v: code %d, stderr %q; want %d and %q", tc.args, code, errOut.String(), ExitUsage, tc.want)
 		}
+	}
+}
+
+// M-6: "guard" accepts the options the nginx unit and csfpost.sh pass it.
+// Without an installer state it only removes the rule, which is not there
+// (and iptables may be missing or refuse a user who is not root).
+func TestGuardFlagsOfUnit(t *testing.T) {
+	dir := t.TempDir()
+	p := install.DefaultPaths()
+	p.Config, p.State = filepath.Join(dir, "fngx", "nginx"), filepath.Join(dir, "state")
+	args := append(append([]string{"guard"}, strings.Fields(install.GuardFlags(p))...), "apply")
+	var out, errOut bytes.Buffer
+	if code := Run(args, &out, &errOut); code != ExitOK {
+		t.Errorf("%v: code %d\n%s%s", args, code, out.String(), errOut.String())
 	}
 }

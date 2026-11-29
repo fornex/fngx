@@ -23,9 +23,11 @@ import (
 type Server struct {
 	// User is the account nginx worker processes run as ("user"
 	// directive, https://nginx.org/en/docs/ngx_core_module.html#user).
-	// Empty omits the directive. Default: "nobody" (assumption: the
-	// account that has read access to cPanel document roots).
+	// Empty omits the directive. Default: NginxUser.
 	User string
+	// Group is the group of the worker processes, the second argument of
+	// "user". Empty leaves nginx's default: the group named like User.
+	Group string
 
 	// PIDFile must equal apply.ExecNginx.PIDFile, which is how the apply
 	// engine finds the master process to reload it.
@@ -76,6 +78,15 @@ type Server struct {
 	// Apache is the backend of proxy and hybrid domains (M-6). nil means
 	// there is no Apache, and such domains are rejected.
 	Apache *Apache
+	// Local are the addresses of this server (M-6). A request from one of
+	// them comes from a program on the server, and Apache gets only that
+	// address in X-Forwarded-For, never the header the program sent.
+	// Apache's own addresses are always added.
+	Local []netip.Prefix
+	// Cloudflare are the ranges Apache trusts as Cloudflare's proxies
+	// (M-6). A request from them passes CF-Connecting-IP to Apache
+	// instead of the X-Forwarded-For it brought.
+	Cloudflare []netip.Prefix
 
 	// StaticExtensions are the file extensions nginx serves itself in
 	// hybrid mode (M-7): lower-case letters and digits.
@@ -117,12 +128,24 @@ type Apache struct {
 	HTTPS netip.AddrPort
 }
 
+// The account and group of nginx's worker processes in production (M-6).
+// The workers have an account of their own so that the firewall rule of
+// the installer can tell them from Apache and the programs of the accounts,
+// which may run as "nobody" (internal/install/guard.go). The group is
+// "nobody": cPanel gives it read access to the document roots, and the
+// PHP-FPM sockets belong to it (PHP-2).
+const (
+	NginxUser  = product.Name + "-nginx"
+	NginxGroup = "nobody"
+)
+
 // DefaultServer returns a Server with production defaults. Paths follow
 // the installed layout of build/nginx (docs/build.md) and the PID file of
 // internal/apply; all of them are assumptions until the installer exists.
 func DefaultServer() Server {
 	return Server{
-		User:              "nobody",
+		User:              NginxUser,
+		Group:             NginxGroup,
 		PIDFile:           apply.DefaultPIDFile,
 		ErrorLog:          "/var/log/" + product.Name + "/nginx/error.log",
 		AccessLog:         "/var/log/" + product.Name + "/nginx/access.log",
@@ -324,6 +347,19 @@ func (s *Server) Validate() error {
 	}
 	if s.User != "" {
 		add(model.User(s.User).Validate())
+	}
+	if s.Group != "" {
+		if s.User == "" {
+			add(errors.New("group without user"))
+		}
+		add(model.User(s.Group).Validate())
+	}
+	for _, list := range [][]netip.Prefix{s.Local, s.Cloudflare} {
+		for _, p := range list {
+			if !p.IsValid() || p != p.Masked() || p.Addr().Is4In6() {
+				add(fmt.Errorf("address range %s: not a valid network", p))
+			}
+		}
 	}
 	add(checkPath("pid file", s.PIDFile))
 	add(checkPath("error log", s.ErrorLog))

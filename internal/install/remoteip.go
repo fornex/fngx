@@ -58,8 +58,9 @@ func remoteIPText(proxies []netip.Addr) string {
 // sent to nginx from 127.0.0.1 was logged in Apache's domlog with the
 // main address, Apache's address in the cPanel data). So the proxies to
 // trust are Apache's addresses, and no other host can send a trusted
-// header. Programs of the accounts on this server can, since they may
-// connect from any local address; docs/install.md describes that limit.
+// header. Programs of the accounts on this server could, since they may
+// connect from any local address: the firewall rule of guard.go and the
+// X-Forwarded-For map of nginx's main file keep them from it.
 func (in *Installer) remoteIPProxies(ctx context.Context) ([]netip.Addr, error) {
 	if in.cfg.Source == nil {
 		return nil, errors.New("no cPanel data source")

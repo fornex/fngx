@@ -592,6 +592,8 @@ func (o *op) prepareServer() error {
 	o.rsrv.Addresses = sd.Addresses
 	o.rsrv.IPv6 = sd.IPv6
 	o.rsrv.Dedicated = sd.Dedicated
+	o.rsrv.Local = sd.Local
+	o.rsrv.Cloudflare = sd.Cloudflare
 	if sd.Apache != nil {
 		a := *sd.Apache
 		o.rsrv.Apache = &a

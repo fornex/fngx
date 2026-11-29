@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/fornex/fngx/internal/apply"
@@ -234,4 +235,51 @@ func printFindings(w io.Writer, f install.Findings) {
 			fmt.Fprintf(w, "         fix: %s\n", x.Fix)
 		}
 	}
+}
+
+const guardText = `"apply" lets only nginx's worker processes and root connect to Apache's
+internal ports on this server's addresses (iptables and ip6tables), for the
+ports of the last enable; without them it removes the rule. "remove"
+removes it. The nginx unit and CSF's csfpost.sh run "apply"; enable and
+disable do the rest (M-6, docs/install.md).
+`
+
+func runGuard(args []string, stdout, stderr io.Writer) int {
+	var p paths
+	fs := newCmdFlags("guard", stderr, func(w io.Writer) {
+		fmt.Fprintf(w, "Usage:\n  %s guard [options] apply|remove\n\n%s\nOptions:\n", product.Name, guardText)
+	})
+	p.register(fs)
+	stateDir := fs.String("state", install.DefaultPaths().State, "installer state directory")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	fail := func(code int, err error) int {
+		fmt.Fprintf(stderr, "%s guard: %v\n", product.Name, err)
+		return code
+	}
+	if fs.NArg() != 1 || (fs.Arg(0) != "apply" && fs.Arg(0) != "remove") {
+		return fail(ExitUsage, fmt.Errorf("want \"apply\" or \"remove\""))
+	}
+	if err := p.check(); err != nil {
+		return fail(ExitUsage, err)
+	}
+	if !filepath.IsAbs(*stateDir) {
+		return fail(ExitUsage, fmt.Errorf("-state: %q is not an absolute path", *stateDir))
+	}
+	ip := installPaths(&p)
+	ip.State = *stateDir
+	in, err := install.New(install.Config{Sys: install.Host{}, Paths: ip, Out: stdout})
+	if err != nil {
+		return fail(ExitUsage, err)
+	}
+	if fs.Arg(0) == "apply" {
+		err = in.GuardApply(context.Background())
+	} else {
+		err = in.GuardRemove(context.Background())
+	}
+	if err != nil {
+		return fail(ExitError, err)
+	}
+	return ExitOK
 }

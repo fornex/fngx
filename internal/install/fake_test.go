@@ -60,6 +60,20 @@ type fakeServer struct {
 	remoteIPAtRestart []bool
 	// hooks are cPanel's hook registrations, as manage_hooks keeps them.
 	hooks []fakeHook
+	// users are the system accounts getent knows, besides root and
+	// nobody; chowned the trees given to chown -R.
+	users   map[string]bool
+	chowned []string
+	// guard is the firewall rule state per command (iptables -w ...).
+	guard map[string]*fakeIPT
+}
+
+// fakeIPT is the part of iptables the guard uses: its chain (nil when
+// absent) and the OUTPUT rules, as rule specifications.
+type fakeIPT struct {
+	chain  []string
+	exists bool
+	output []string
 }
 
 type fakeHook struct {
@@ -87,6 +101,8 @@ func newFakeServer(t *testing.T) *fakeServer {
 		others:       map[uint16]string{8080: "crowdsec"},
 		fail:         map[string]int{},
 		skip:         map[string]int{},
+		users:        map[string]bool{},
+		guard:        map[string]*fakeIPT{},
 	}
 	p := DefaultPaths()
 	s.write(p.OSRelease, "NAME=\"CloudLinux\"\nID=\"cloudlinux\"\nVERSION_ID=\"9.9\"\nPRETTY_NAME=\"CloudLinux 9.9\"\n")
@@ -187,7 +203,28 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 	case "ss":
 		return []byte(s.ss()), nil
 	case "iptables", "ip6tables":
+		if len(args) > 0 && args[0] == "-w" {
+			return s.guardCmd(filepath.Base(name), args[1:])
+		}
 		return []byte(s.iptables), nil
+	case "getent":
+		if args[1] == "root" || args[1] == "nobody" || s.users[args[1]] {
+			return []byte(args[1] + ":x:1:1::/:/sbin/nologin\n"), nil
+		}
+		return nil, fmt.Errorf("exit status 2")
+	case "useradd":
+		u := args[len(args)-1]
+		if s.users[u] {
+			return nil, fmt.Errorf("useradd: user '%s' already exists", u)
+		}
+		s.users[u] = true
+		return nil, nil
+	case "userdel":
+		delete(s.users, args[0])
+		return nil, nil
+	case "chown":
+		s.chowned = append(s.chowned, args[len(args)-1])
+		return nil, nil
 	case "firewall-cmd":
 		return []byte("no\n"), fmt.Errorf("exit status 1")
 	case "systemctl":
@@ -451,6 +488,13 @@ func newRig(t *testing.T) *rig {
 				return nil, err
 			}
 			r.rebuilds = append(r.rebuilds, *sd.Apache)
+			// What the real rebuild renders: the workers' account once it
+			// exists (internal/cli, M-6).
+			user := "nobody"
+			if r.srv.users[render.NginxUser] {
+				user = render.NginxUser + " " + render.NginxGroup
+			}
+			r.srv.write(filepath.Join(r.cfg.Paths.Config, "live", "nginx.conf"), "# Generated\nuser "+user+";\n")
 			r.srv.rebuildAt = append(r.srv.rebuildAt, len(r.srv.calls))
 			if r.rebuildFail != nil {
 				return nil, r.rebuildFail
@@ -479,4 +523,78 @@ func (r *rig) state(t *testing.T) State {
 		t.Fatal(err)
 	}
 	return st
+}
+
+// guardCmd simulates the iptables commands of the guard.
+func (s *fakeServer) guardCmd(tool string, args []string) ([]byte, error) {
+	g := s.guard[tool]
+	if g == nil {
+		g = &fakeIPT{}
+		s.guard[tool] = g
+	}
+	spec := func(from int) string { return strings.Join(args[from:], " ") }
+	switch {
+	case args[0] == "-S" && args[1] == "OUTPUT":
+		var b strings.Builder
+		b.WriteString("-P OUTPUT DROP\n")
+		for _, r := range g.output {
+			b.WriteString("-A OUTPUT " + r + "\n")
+		}
+		b.WriteString("-A OUTPUT -o lo -j ACCEPT\n")
+		return []byte(b.String()), nil
+	case args[0] == "-S":
+		if !g.exists {
+			return nil, fmt.Errorf("iptables: No chain/target/match by that name")
+		}
+		out := "-N " + args[1] + "\n"
+		for _, r := range g.chain {
+			out += "-A " + args[1] + " " + r + "\n"
+		}
+		return []byte(out), nil
+	case args[0] == "-N":
+		if g.exists {
+			return nil, fmt.Errorf("iptables: Chain already exists")
+		}
+		g.exists = true
+	case args[0] == "-F", args[0] == "-X":
+		if !g.exists {
+			return nil, fmt.Errorf("iptables: No chain/target/match by that name")
+		}
+		g.chain = nil
+		if args[0] == "-X" {
+			if len(g.output) > 0 {
+				return nil, fmt.Errorf("iptables: Too many links")
+			}
+			g.exists = false
+		}
+	case args[0] == "-A":
+		if !g.exists {
+			return nil, fmt.Errorf("iptables: No chain/target/match by that name")
+		}
+		g.chain = append(g.chain, spec(2))
+	case args[0] == "-C":
+		if !slices.Contains(g.output, spec(2)) {
+			return nil, fmt.Errorf("iptables: Bad rule")
+		}
+	case args[0] == "-I":
+		if !g.exists {
+			return nil, fmt.Errorf("iptables: Couldn't load target")
+		}
+		g.output = append([]string{spec(3)}, g.output...)
+	case args[0] == "-D":
+		i := slices.Index(g.output, spec(2))
+		if i < 0 {
+			return nil, fmt.Errorf("iptables: Bad rule")
+		}
+		g.output = slices.Delete(g.output, i, i+1)
+	default:
+		return nil, fmt.Errorf("unexpected iptables %v", args)
+	}
+	return nil, nil
+}
+
+// guardOn reports whether the rule is in place in iptables for ports.
+func (s *fakeServer) guardOn(tool, ports string) bool {
+	g := s.guard[tool]
+	return g != nil && g.exists && len(g.chain) == 3 && len(g.output) == 1 && strings.Contains(g.output[0], "--dports "+ports+" ")
 }

@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -45,6 +47,9 @@ const (
 // address ("<VirtualHost 192.0.2.10:80>", observed in httpd.conf), so
 // nginx must connect to that address and not to the loopback one, where
 // the virtual hosts of the accounts would not match.
+//
+// Local and Cloudflare decide what nginx passes to Apache in
+// X-Forwarded-For (M-6): see local and cloudflare.
 func (s *Source) Server(ctx context.Context) (pipeline.ServerData, error) {
 	var sd pipeline.ServerData
 	ded, err := s.dedicatedAddrs(ctx)
@@ -58,6 +63,10 @@ func (s *Source) Server(ctx context.Context) (pipeline.ServerData, error) {
 	}
 	sd.Apache = a
 	if sd.IPv6, err = s.apacheIPv6(); err != nil {
+		return sd, err
+	}
+	sd.Local = local(s.addrs, a)
+	if sd.Cloudflare, err = s.cloudflare(); err != nil {
 		return sd, err
 	}
 	return sd, nil
@@ -226,39 +235,123 @@ func (s *Source) dedicatedAddrs(ctx context.Context) ([]netip.Addr, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cpanel: listips: %w", err)
 	}
-	ded, err := parseListIPs(out)
+	ded, all, err := parseListIPs(out)
 	if err != nil {
 		return nil, fmt.Errorf("cpanel: listips: %w", err)
 	}
-	s.dedicated, s.dedLoaded = ded, true
+	s.dedicated, s.addrs, s.dedLoaded = ded, all, true
 	return ded, nil
 }
 
-func parseListIPs(out []byte) ([]netip.Addr, error) {
+// parseListIPs returns the dedicated addresses and all addresses of the
+// reply, each sorted and without duplicates.
+func parseListIPs(out []byte) (ded, all []netip.Addr, err error) {
 	var r listIPs
 	if err := json.Unmarshal(out, &r); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if r.Metadata.Result != 1 {
-		return nil, fmt.Errorf("failed: %s", r.Metadata.Reason)
+		return nil, nil, fmt.Errorf("failed: %s", r.Metadata.Reason)
 	}
-	var ded []netip.Addr
 	for _, ip := range r.Data.IP {
-		if ip.Dedicated != 1 {
-			continue
-		}
 		a, err := netip.ParseAddr(ip.IP)
 		if err != nil {
-			return nil, fmt.Errorf("address %q: %w", ip.IP, err)
+			return nil, nil, fmt.Errorf("address %q: %w", ip.IP, err)
 		}
 		a = a.Unmap()
-		if a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() {
-			return nil, fmt.Errorf("address %s cannot be dedicated", a)
-		}
-		if !slices.Contains(ded, a) {
+		if ip.Dedicated == 1 {
+			if a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() {
+				return nil, nil, fmt.Errorf("address %s cannot be dedicated", a)
+			}
 			ded = append(ded, a)
 		}
+		if !a.IsUnspecified() && !a.IsMulticast() {
+			all = append(all, a)
+		}
 	}
-	slices.SortFunc(ded, func(a, b netip.Addr) int { return a.Compare(b) })
-	return ded, nil
+	for _, l := range []*[]netip.Addr{&ded, &all} {
+		slices.SortFunc(*l, func(a, b netip.Addr) int { return a.Compare(b) })
+		*l = slices.Compact(*l)
+	}
+	return ded, all, nil
+}
+
+// loopback are the loopback networks: every address in them is this
+// server's own (RFC 1122 section 3.2.1.3, RFC 4291 section 2.5.3).
+var loopback = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+
+// local returns the networks of this server (render.Server.Local): the
+// loopback networks, every address "whmapi1 listips" lists and Apache's
+// addresses. An address of the server missing from listips (one cPanel
+// does not manage) is not trusted by Apache either, so a request from it
+// cannot pass a visitor address: Apache stops at it.
+func local(all []netip.Addr, a *render.Apache) []netip.Prefix {
+	out := slices.Clone(loopback)
+	add := func(x netip.Addr) {
+		x = x.Unmap()
+		out = append(out, netip.PrefixFrom(x, x.BitLen()))
+	}
+	for _, x := range all {
+		add(x)
+	}
+	if a != nil {
+		for _, ap := range []netip.AddrPort{a.HTTP, a.HTTPS} {
+			if ap.IsValid() {
+				add(ap.Addr())
+			}
+		}
+	}
+	return out
+}
+
+// cloudflare reads the Cloudflare ranges cPanel trusts for Apache: the
+// RemoteIPTrustedProxy lines of includes/cloudflare.conf, which cPanel
+// generates from Cloudflare's list (observed on the test server: a
+// comment with the source URL, then "RemoteIPTrustedProxy 173.245.48.0/20"
+// and so on inside <IfModule remoteip_module>). cPanel does not write the
+// file when /var/cpanel/no_apache_cloudflare exists (docs/install.md);
+// then there are none. mod_remoteip also accepts host names and partial
+// addresses there; such entries are left out rather than failing every
+// rebuild, and a request from them keeps the plain X-Forwarded-For.
+func (s *Source) cloudflare() ([]netip.Prefix, error) {
+	data, err := s.readFile(cloudflareConf)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cpanel: Cloudflare ranges: %w", err)
+	}
+	var out []netip.Prefix
+	for line := range bytes.Lines(data) {
+		f := strings.Fields(string(line))
+		if len(f) < 2 || !strings.EqualFold(f[0], "RemoteIPTrustedProxy") {
+			continue
+		}
+		for _, v := range f[1:] {
+			if p, ok := parseRange(v); ok {
+				out = append(out, p)
+			}
+		}
+	}
+	return out, nil
+}
+
+// parseRange parses an address or an address range as written in a
+// mod_remoteip directive, IPv4-mapped IPv6 forms as IPv4.
+func parseRange(v string) (netip.Prefix, bool) {
+	if a, err := netip.ParseAddr(v); err == nil {
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), true
+	}
+	p, err := netip.ParsePrefix(v)
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	if a := p.Addr(); a.Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, false
+		}
+		p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+	}
+	return p.Masked(), true
 }

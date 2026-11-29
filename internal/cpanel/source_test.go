@@ -208,6 +208,16 @@ func TestServerA1(t *testing.T) {
 			HTTP:  netip.MustParseAddrPort("192.0.2.10:81"),
 			HTTPS: netip.MustParseAddrPort("192.0.2.10:444"),
 		},
+		// M-6: loopback, every listips address and Apache's address.
+		Local: []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"),
+			netip.MustParsePrefix("192.0.2.10/32"), netip.MustParsePrefix("192.0.2.20/32"),
+			netip.MustParsePrefix("192.0.2.10/32"), netip.MustParsePrefix("192.0.2.10/32"),
+		},
+		Cloudflare: []netip.Prefix{
+			netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:cf::/48"),
+			netip.MustParsePrefix("203.0.113.7/32"),
+		},
 	}
 	if !reflect.DeepEqual(sd, want) {
 		t.Errorf("Server = %+v, want %+v", sd, want)
@@ -301,16 +311,45 @@ func TestParseListIPs(t *testing.T) {
 		"bad address": `{"data":{"ip":[{"ip":"x","dedicated":1}]},"metadata":{"result":1}}`,
 		"loopback":    `{"data":{"ip":[{"ip":"127.0.0.1","dedicated":1}]},"metadata":{"result":1}}`,
 	} {
-		if _, err := parseListIPs([]byte(in)); err == nil {
+		if _, _, err := parseListIPs([]byte(in)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	got, err := parseListIPs([]byte(`{"data":{"ip":[{"ip":"192.0.2.9","dedicated":1},{"ip":"192.0.2.1","dedicated":0},{"ip":"192.0.2.3","dedicated":1}]},"metadata":{"result":1}}`))
+	got, all, err := parseListIPs([]byte(`{"data":{"ip":[{"ip":"192.0.2.9","dedicated":1},{"ip":"192.0.2.1","dedicated":0},{"ip":"192.0.2.3","dedicated":1},{"ip":"192.0.2.1","dedicated":0}]},"metadata":{"result":1}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []netip.Addr{netip.MustParseAddr("192.0.2.3"), netip.MustParseAddr("192.0.2.9")}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v", got)
+	}
+	if want := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.3"), netip.MustParseAddr("192.0.2.9")}; !reflect.DeepEqual(all, want) {
+		t.Errorf("all: got %v", all)
+	}
+}
+
+// M-6: without cPanel's Cloudflare file there are no Cloudflare ranges.
+func TestServerCloudflare(t *testing.T) {
+	root := copyTree(t)
+	if err := os.Remove(filepath.Join(root, cloudflareConf)); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := open(t, root).Server(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sd.Cloudflare != nil {
+		t.Errorf("Cloudflare = %v without the file", sd.Cloudflare)
+	}
+	// Entries mod_remoteip takes that are not address ranges (host names)
+	// are left out; IPv4-mapped forms count as IPv4.
+	write(t, root, cloudflareConf, "RemoteIPTrustedProxy 198.51.100.0/24 not-a-range ::ffff:203.0.113.0/120 ::ffff:192.0.2.1\n")
+	sd, err = open(t, root).Server(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("192.0.2.1/32")}
+	if !reflect.DeepEqual(sd.Cloudflare, want) {
+		t.Errorf("Cloudflare = %v, want %v", sd.Cloudflare, want)
 	}
 }
 

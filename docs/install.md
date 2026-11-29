@@ -131,28 +131,35 @@ unit if it changed and restarts nginx if its program changed.
 
 `fngx enable`:
 
-1. builds and applies the nginx configuration of every site (nginx is not
+1. creates the system account `fngx-nginx` (group `nobody`, no home, no
+   shell) for nginx's worker processes, if it does not exist (see
+   "Programs on the server" below);
+2. builds and applies the nginx configuration of every site (nginx is not
    running yet, so nothing changes for visitors; on a large server this
-   is the longest step);
-2. writes `/etc/apache2/conf.d/fngx-remoteip.conf`, so that Apache takes
+   is the longest step), and gives `/var/cache/fngx` to `fngx-nginx`;
+3. writes `/etc/apache2/conf.d/fngx-remoteip.conf`, so that Apache takes
    the visitor's address from nginx (see "Visitor address in Apache"
    below), and checks Apache's configuration with `httpd -t`;
-3. sets Apache's ports in WHM's Tweak Settings to the internal ports
+4. sets Apache's ports in WHM's Tweak Settings to the internal ports
    (`apache_port`, `apache_ssl_port`) with `whmapi1 set_tweaksetting` and
    rebuilds `httpd.conf` with `/usr/local/cpanel/scripts/rebuildhttpdconf`.
    Apache keeps running on 80 and 443: that script does not restart it;
-4. restarts Apache with `/usr/local/cpanel/scripts/restartsrv_httpd`; it now
+5. restarts Apache with `/usr/local/cpanel/scripts/restartsrv_httpd`; it now
    listens on the internal ports;
-5. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
-6. adds nginx to cPanel's service monitor (chkservd).
+6. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
+7. adds the firewall rule that lets only nginx and root connect to Apache's
+   internal ports, and with CSF a block in `csfpost.sh` that puts it back
+   after `csf -r` (see "Programs on the server");
+8. adds nginx to cPanel's service monitor (chkservd).
 
-Between steps 4 and 5 the sites do not answer for a moment: Apache's
+Between steps 5 and 6 the sites do not answer for a moment: Apache's
 restart stops it before it starts on the new ports, then nginx starts. On
 the test server (one site, CloudLinux 9) this took 7.6 seconds, measured
 with a request every 0.2 s; `disable` took 10 s in all.
 
 `fngx disable` does the reverse: removes nginx from the monitor, stops and
-disables `fngx-nginx.service`, removes `fngx-remoteip.conf`, sets Apache's
+disables `fngx-nginx.service`, removes the block of `csfpost.sh`, the
+firewall rule and `fngx-remoteip.conf`, sets Apache's
 original ports back and restarts Apache. The sites are then served by Apache alone, as without the
 plugin. Settings and generated configuration stay, so `enable` brings
 everything back. The cPanel hooks stay too: new domains still get their
@@ -188,8 +195,9 @@ bandwidth and statistics), `REMOTE_ADDR` in scripts and `Require ip` or
   nginx connects to. A connection to a local address leaves from that same
   address: on the test server, a request sent to nginx from 127.0.0.1 was
   logged by Apache with the main address before this file existed. No
-  other host can hand Apache an address, but programs of the accounts on
-  the same server can (see "Limits" below).
+  other host can hand Apache an address; the programs of the accounts on
+  the same server are kept from it as described in "Programs on the
+  server" below.
 - The header is `X-Forwarded-For`. nginx appends the address it sees to
   the one the visitor sent ([templates.md](templates.md), "Requests to
   Apache"), and mod_remoteip reads the list from the right and stops at
@@ -216,22 +224,6 @@ ignored (so the plugin's header replaces the one in `cloudflare.conf`).
 
 Limits:
 
-- **Accounts on the same server can set any address.** Their scripts,
-  cron jobs and CGI programs connect from the server's own addresses too,
-  including the trusted one, either straight to Apache's internal port or
-  through nginx (whose own address is then trusted as well, so mod_remoteip
-  takes the address before it in `X-Forwarded-For`). Such a request can
-  pass `Require ip` in another account's `.htaccess`, an application's IP
-  allow-list, and write a chosen address into that site's domlog. Before
-  `enable` such requests showed the server's address. Cpnginx has the same
-  exposure (its leftover file on the test server trusts the main address
-  and 127.0.0.1 for `X-Real-IP`). Closing it needs two measures, neither
-  of which the plugin takes yet: a firewall rule that lets only nginx's
-  user connect to Apache's internal ports (`iptables -m owner`), for the
-  direct path; and, for the path through nginx, either a single-value
-  header for Apache (`X-Real-IP`, which loses the Cloudflare visitor
-  address) or nginx dropping the incoming `X-Forwarded-For` when the
-  connection comes from a local address.
 - The address is written by `enable`. If the server's main address (or
   Apache's address in Tweak Settings) changes, run `fngx enable` again:
   `rebuild` updates nginx but not this file, and until then Apache logs
@@ -258,6 +250,93 @@ was created during the Cpnginx installation). They trust 127.0.0.1, `::1`
 and the main address, so requests from the server itself could set any
 address there; visitors from outside could not.
 
+### Programs on the server
+
+The programs of the accounts (PHP scripts, cron jobs, CGI) connect from the
+server's own addresses, including the one Apache trusts. Without more
+measures they could give Apache any visitor address in two ways, pass
+`Require ip` in another account's `.htaccess` or an application's IP
+allow-list, and write a chosen address into that site's domlog:
+
+- **straight to Apache's internal ports**, with their own
+  `X-Forwarded-For`. `enable` adds a firewall rule (chain `FNGX-APACHE`,
+  reached from `OUTPUT`, in `iptables` and `ip6tables`) that refuses new
+  connections to Apache's internal ports on the server's own addresses
+  with a TCP reset, except from root and from `fngx-nginx`, the account
+  of nginx's worker processes. The owner match sees who opened the socket
+  only for packets of the server's own programs
+  ([iptables-extensions](https://ipset.netfilter.org/iptables-extensions.man.html),
+  `owner`), which is exactly this traffic. nginx needs an account of its
+  own because Apache and nginx both ran as `nobody`, so a rule for
+  `nobody` would let through Apache itself (for example a
+  `RewriteRule ... [P]` in `.htaccess`) and scripts that run as `nobody`.
+  `fngx-nginx` has the group `nobody`, which cPanel gives read access to
+  the document roots and which owns the PHP-FPM sockets
+  ([php-fpm.md](php-fpm.md)). Root stays allowed: cPanel's chkservd checks
+  Apache on its internal port as root. Rules from outside are the server
+  firewall's job (see "Ports and the firewall").
+- **through nginx**, with their own `X-Forwarded-For`, which nginx used to
+  pass on with the connection address appended; that address is trusted,
+  so Apache took the one before it. nginx now gives Apache only the
+  connection address when it is one of the server's own (the loopback
+  networks, the addresses `whmapi1 listips` lists and Apache's address),
+  and, for a connection from a Cloudflare range that cPanel trusts in
+  `includes/cloudflare.conf`, `CF-Connecting-IP` followed by Cloudflare's
+  address instead of the header Cloudflare passed on. Cloudflare appends
+  to the `X-Forwarded-For` it is sent, so without this an account could go
+  through a Cloudflare zone of its own and have the server's address
+  trusted in the middle of the list. Details: [templates.md](templates.md),
+  "Requests to Apache".
+
+CSF flushes all rules when it starts or restarts (`csf -r`) and then runs
+one `csfpost.sh`: `/usr/local/csf/bin/csfpost.sh` if it exists, else
+`/etc/csf/csfpost.sh` (CSF's `readme.txt`, section 17, and `/usr/sbin/csf`
+v14.24 on the test server). `enable` adds a block between
+`# BEGIN fngx (M-6) ...` and `# END fngx` to the one CSF runs (and removes
+one left in the other), or creates `/usr/local/csf/bin/csfpost.sh` with
+only that block. The block runs `fngx guard apply`, which puts the rule
+back, as the first rule of `OUTPUT`, for the ports of the last enable.
+`fngx-nginx.service` runs it too before nginx starts (its failure does not
+stop nginx), which covers a reboot on servers without CSF. While the
+plugin is disabled, `guard apply` removes the rule instead. `disable` and
+`uninstall` remove the rule and the block from both files (and a file if
+nothing else is in it); a block whose `# END` line was deleted stops them
+with an error instead of removing the lines after it. `uninstall` also
+removes `fngx-nginx` if `enable` created it. `fngx guard remove` removes
+the rule by hand.
+
+`enable` adds the rule only after nginx runs with `fngx-nginx`: after the
+reload it waits up to 30 seconds for the workers that still run as
+`nobody` to finish (long downloads or WebSocket connections may keep one
+longer; its open connections to Apache are not affected), then gives
+`/var/cache/fngx` to `fngx-nginx`. `fngx guard apply` refuses while the
+live nginx configuration does not run its workers as `fngx-nginx`, since
+the rule would then cut nginx off from Apache. `rebuild` uses `fngx-nginx`
+once the account exists and `nobody` before. When the kernel has IPv6,
+`ip6tables` is required. `install -check` warns when the rule (or its
+place at the top of `OUTPUT`) or the block is missing while nginx is
+enabled.
+
+Checked on the test server (CloudLinux 9.9, CSF v14.24, iptables 1.8.10
+nf_tables, proxy mode), with requests sent as a cPanel account to a page
+showing `REMOTE_ADDR`. Before: straight to `main-address:9080` with
+`X-Forwarded-For: 198.51.100.7`, and through nginx on the main address,
+127.0.0.1 and `::1`, the forged address was taken. After `enable`: the
+connections to 9080 on the main address, 127.0.0.1 and `::1` were refused
+(curl exit code 7), also as `nobody`, while root and chkservd still
+reached Apache; through nginx `REMOTE_ADDR` was the address the account
+connected from (main address, 127.0.0.1, `::1`), also with a forged
+Cloudflare-style list or `CF-Connecting-IP`. A visitor from outside with
+forged `X-Forwarded-For` or `CF-Connecting-IP` was recorded with its own
+address. After `fngx guard remove`, running `csfpost.sh` put the rule back
+as the first `OUTPUT` rule in iptables and ip6tables.
+
+The server's addresses and the Cloudflare ranges are read at every
+rebuild; the periodic reconcile ([hooks.md](hooks.md)) brings in a change
+of `includes/cloudflare.conf` within 15 minutes. Entries of that file that
+are not addresses or ranges (mod_remoteip also takes host names) are left
+out.
+
 ## Ports and the firewall
 
 While nginx is enabled Apache listens on **9080** (HTTP) and **9443**
@@ -267,8 +346,9 @@ Cpnginx already keeps them closed. Apache keeps the addresses cPanel gave it
 
 These ports must not be reachable from outside: a request sent straight to
 Apache skips nginx, including the blocking of a domain (U-17, decision 30).
-The plugin does not change firewall rules. It checks them after `enable` and
-on `install -check` and warns:
+The plugin does not change the rules for incoming traffic (its own rule
+covers only connections from programs on the server, see "Programs on the
+server"). It checks them after `enable` and on `install -check` and warns:
 
 - **CSF**: the ports must not be in `TCP_IN` and `TCP6_IN` of
   `/etc/csf/csf.conf`. Rules in the `INPUT` and `ALLOWIN` chains of
@@ -334,7 +414,9 @@ its master process is missing and notifies the administrator.
    (`fngx-php-fpm@<version>.service`, [php-fpm.md](php-fpm.md)) and removes
    their template unit and `/etc/logrotate.d/fngx-php-fpm`; removes the
    chkservd entry, the unit, `/etc/tmpfiles.d/fngx.conf`,
-   `/etc/apache2/conf.d/fngx-remoteip.conf` (if disable left it),
+   `/etc/apache2/conf.d/fngx-remoteip.conf`, the firewall rule and the block
+   of `csfpost.sh` (if disable left them), the account `fngx-nginx` (if
+   `enable` created it),
    `/run/fngx`, `/var/cache/fngx`, `/opt/fngx`, `/etc/fngx` and
    `/var/lib/fngx`.
 
@@ -405,7 +487,8 @@ next to the records of `rebuild`.
 | `/etc/systemd/system/fngx-queue.*`, `fngx-reconcile.*` | queue of hook events and the periodic reconcile |
 | `/var/lib/fngx/queue/` | queued hook events |
 | `/var/log/fngx/` | operation journal and nginx logs |
-| `/var/cache/fngx/` | nginx cache |
+| `/var/cache/fngx/` | nginx cache, owned by `fngx-nginx` |
+| `/usr/local/csf/bin/csfpost.sh` or `/etc/csf/csfpost.sh` | with CSF: the block that puts back the rule for Apache's internal ports (while enabled) |
 
 ## Sources and assumptions
 

@@ -81,6 +81,17 @@ type Paths struct {
 	OSRelease     string
 	CPanelVersion string
 	CSFConf       string
+	// IfInet6 lists the kernel's IPv6 addresses; it does not exist
+	// without IPv6.
+	IfInet6 string
+
+	// Firewall rule for Apache's internal ports (M-6, guard.go).
+	IPTables  string
+	IP6Tables string
+	// CSFPost is the csfpost.sh CSF prefers; CSFPostEtc the other place
+	// it looks.
+	CSFPost    string
+	CSFPostEtc string
 
 	// cPanel commands.
 	WHMAPI           string
@@ -131,6 +142,14 @@ func DefaultPaths() Paths {
 		OSRelease:     "/etc/os-release",
 		CPanelVersion: "/usr/local/cpanel/version",
 		CSFConf:       "/etc/csf/csf.conf",
+		IfInet6:       "/proc/net/if_inet6",
+
+		// Observed on the test server (CloudLinux 9, iptables 1.8.10
+		// nf_tables); CSF calls the same commands.
+		IPTables:   "/usr/sbin/iptables",
+		IP6Tables:  "/usr/sbin/ip6tables",
+		CSFPost:    "/usr/local/csf/bin/csfpost.sh",
+		CSFPostEtc: "/etc/csf/csfpost.sh",
 
 		// Observed on the test server: /usr/sbin/whmapi1 is a link to this.
 		WHMAPI:           "/usr/local/cpanel/bin/whmapi1",

@@ -41,6 +41,9 @@ type State struct {
 	// Dirs are the settings and configuration directories install used,
 	// the only ones besides the fixed paths that uninstall removes.
 	Dirs []string `json:"dirs,omitempty"`
+	// NginxUserCreated: install created the account of nginx's workers
+	// (render.NginxUser), which uninstall removes (M-6).
+	NginxUserCreated bool `json:"nginx_user_created,omitempty"`
 	// Templates is the custom templates directory (T-3) the hook units
 	// pass to drain and reconcile.
 	Templates string    `json:"templates,omitempty"`

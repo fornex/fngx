@@ -23,6 +23,7 @@ import (
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/render"
 )
 
 // Config configures an Installer.
@@ -188,6 +189,7 @@ func (in *Installer) Check(ctx context.Context) (Findings, State, error) {
 	if h, s, err := in.portsFor(st); err == nil {
 		f = append(f, checkFirewall(ctx, in.sys, in.p, h, s)...)
 	}
+	f = append(f, in.checkGuard(ctx, st)...)
 	return f, st, nil
 }
 
@@ -547,6 +549,19 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	if err != nil {
 		return err
 	}
+	// The account first: rebuild renders "user" with it once it exists.
+	if err := t.step(ctx, "create the account of nginx's workers ("+render.NginxUser+")", func(ctx context.Context) (undoFunc, error) {
+		undo, err := in.ensureNginxUser(ctx, st)
+		if err != nil || undo == nil {
+			return undo, err
+		}
+		// Recorded at once: the account stays on a rollback, and
+		// uninstall must still know it is the plugin's (saveStateStep
+		// keeps the flag when it restores an earlier state).
+		return undo, saveState(in.sys, in.p, *st, in.cfg.Now())
+	}); err != nil {
+		return err
+	}
 	// The configuration is built first, before Apache is touched: on a
 	// large server it takes long, and Apache serves the sites meanwhile
 	// even if a Tweak Settings change restarted it (not verified).
@@ -596,6 +611,31 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	}
 	if err := t.step(ctx, "start "+UnitName+" on ports 80 and 443", func(ctx context.Context) (undoFunc, error) {
 		return in.startNginx(ctx, t, st, unitChanged)
+	}); err != nil {
+		return err
+	}
+	// nginx runs with its own account now (the rebuild reloaded it, or it
+	// was started with it); the workers of before finish first.
+	if err := t.step(ctx, "wait for nginx's workers to run as "+render.NginxUser+", give them "+in.p.Cache, func(ctx context.Context) (undoFunc, error) {
+		if err := in.waitWorkers(ctx); err != nil {
+			return nil, err
+		}
+		return noUndo, in.chownCache(ctx)
+	}); err != nil {
+		return err
+	}
+	if err := t.step(ctx, "let only nginx and root connect to Apache's internal ports (firewall, M-6)", func(ctx context.Context) (undoFunc, error) {
+		h, s, err := internal.ports()
+		if err != nil {
+			return nil, err
+		}
+		undo := func(ctx context.Context) error { return in.GuardRemove(ctx) }
+		return undo, in.applyGuard(ctx, []uint16{h, s})
+	}); err != nil {
+		return err
+	}
+	if err := t.step(ctx, "keep that rule after \"csf -r\" (csfpost.sh)", func(ctx context.Context) (undoFunc, error) {
+		return in.writeCSFPost(ctx)
 	}); err != nil {
 		return err
 	}
@@ -850,7 +890,10 @@ func (in *Installer) saveStateStep(ctx context.Context, t *txn, st *State, prev 
 				t.log.Info("state kept", "op", t.op)
 				return nil
 			}
-			if !prev.Installed && !prev.SitesRegistered && prev.ApacheOriginal == nil {
+			// The account of nginx's workers is not removed on a
+			// rollback, so the record that it is the plugin's stays.
+			prev.NginxUserCreated = prev.NginxUserCreated || st.NginxUserCreated
+			if !prev.Installed && !prev.SitesRegistered && prev.ApacheOriginal == nil && !prev.NginxUserCreated {
 				return in.sys.Remove(in.p.stateFile())
 			}
 			return saveState(in.sys, in.p, prev, in.cfg.Now())
@@ -984,6 +1027,21 @@ func (in *Installer) disable(ctx context.Context) error {
 				return undo, err
 			}
 			return undo, nil
+		}); err != nil {
+			return err
+		}
+		if err := t.step(ctx, "stop keeping the rule for Apache's internal ports (csfpost.sh)", func(ctx context.Context) (undoFunc, error) {
+			return in.removeCSFPost(ctx)
+		}); err != nil {
+			return err
+		}
+		if err := t.step(ctx, "remove the firewall rule for Apache's internal ports", func(ctx context.Context) (undoFunc, error) {
+			ports, err := guardPorts(st)
+			if err != nil || ports == nil {
+				return nil, err
+			}
+			undo := func(ctx context.Context) error { return in.applyGuard(ctx, ports) }
+			return undo, in.GuardRemove(ctx)
 		}); err != nil {
 			return err
 		}

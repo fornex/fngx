@@ -406,11 +406,21 @@ var mainCases = []mainCase{
 		s.Apache = nil
 		s.Addresses = []netip.Addr{netip.MustParseAddr("203.0.113.5"), netip.MustParseAddr("2001:db8::5")}
 		s.Dedicated = nil
-		s.User = ""
+		s.User, s.Group = "", ""
 		s.AccessLog = ""
 		s.TempDir = "/var/tmp/nginx"
 		s.AppTemplates = nil
 		s.HTTP3 = false
+		return s
+	}},
+	{"main-local-cloudflare", func(e *env) Server { // M-6
+		s := e.baseServer()
+		s.Local = []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"),
+			netip.MustParsePrefix("192.0.2.10/32"), netip.MustParsePrefix("127.0.0.1/32"),
+			netip.MustParsePrefix("127.0.0.0/8"),
+		}
+		s.Cloudflare = []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:cf::/48")}
 		return s
 	}},
 	{"main-wildcard-ipv6", func(e *env) Server {
