@@ -256,6 +256,12 @@ by the connection address:
   address appended (`$proxy_add_x_forwarded_for`). Apache reads the list
   from the right and stops at the first address it does not trust.
 
+This, and the firewall rule that lets only nginx's account reach Apache's
+internal ports, rely on account owners not being able to make nginx
+connect anywhere or set request headers: client rules may not use
+`proxy_*`, `fastcgi_*`, `set`, `map` or `geo` (hard deny list). Rules the
+administrator adds are trusted.
+
 If Apache has no TLS port for nginx (`Apache.HTTPS` unset), requests that
 came over HTTPS reach Apache as plain HTTP with `X-Forwarded-Proto: https`.
 Applications that force HTTPS then redirect in a loop unless Apache sets

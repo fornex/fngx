@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/product"
@@ -43,7 +44,8 @@ import (
 // v14.24 on the test server). The plugin adds a marked block that applies
 // the rule to that file, and the nginx unit applies it before nginx
 // starts, which covers a reboot without CSF. disable and uninstall remove
-// the rule and the block.
+// the rule and the block. The rule is applied only while the state says
+// enabled; enable applies it itself as its last firewall step.
 
 // guardChain is the chain of the rule.
 var guardChain = strings.ToUpper(product.Name) + "-APACHE"
@@ -79,13 +81,32 @@ func guardRules() [][]string {
 }
 
 // guardTools returns the iptables commands to use: iptables, and
-// ip6tables when it is installed and the kernel has IPv6.
-func (in *Installer) guardTools() []string {
-	tools := []string{in.p.IPTables}
-	if exists(in.sys, in.p.IP6Tables) && exists(in.sys, in.p.IfInet6) {
-		tools = append(tools, in.p.IP6Tables)
+// ip6tables when the kernel has IPv6. IPv6 without ip6tables is an error:
+// Apache may listen on IPv6 ("Listen [::]:9080" on the test server).
+func (in *Installer) guardTools() ([]string, error) {
+	if !exists(in.sys, in.p.IfInet6) {
+		return []string{in.p.IPTables}, nil
 	}
-	return tools
+	if !exists(in.sys, in.p.IP6Tables) {
+		return nil, fmt.Errorf("the kernel has IPv6 but %s is missing", in.p.IP6Tables)
+	}
+	return []string{in.p.IPTables, in.p.IP6Tables}, nil
+}
+
+// guardFlags make "guard apply" use the paths of this installation.
+func guardFlags(p Paths) string {
+	return "-root " + p.Config + " -state " + p.State
+}
+
+// guardLock serializes the rule changes of this program: the nginx unit
+// and csfpost.sh may run "guard apply" at the same time (at boot). It is
+// not the install lock, which enable holds while it starts nginx.
+func (in *Installer) guardLock(ctx context.Context) (func(), error) {
+	unlock, err := in.sys.Lock(ctx, path.Join(in.p.State, "guard.lock"))
+	if err != nil {
+		return nil, fmt.Errorf("guard lock: %w", err)
+	}
+	return func() { _ = unlock() }, nil
 }
 
 // guardPorts returns Apache's internal ports from the state, nil when
@@ -101,9 +122,11 @@ func guardPorts(st State) ([]uint16, error) {
 	return []uint16{h, s}, nil
 }
 
-// GuardApply puts the rule in place for the internal ports in the state,
-// or removes it when there are none. It takes no lock: the nginx unit and
-// csfpost.sh run it, also while enable holds the lock and starts nginx.
+// GuardApply puts the rule in place for the internal ports in the state
+// while the plugin is enabled, and removes it otherwise. It does not take
+// the install lock: the nginx unit and csfpost.sh run it, also while
+// enable holds that lock and starts nginx (the rule is then removed, and
+// enable applies it at its own step).
 func (in *Installer) GuardApply(ctx context.Context) error {
 	st, _, err := loadState(in.sys, in.p)
 	if err != nil {
@@ -113,7 +136,7 @@ func (in *Installer) GuardApply(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if ports == nil {
+	if ports == nil || !st.Enabled {
 		return in.GuardRemove(ctx)
 	}
 	return in.applyGuard(ctx, ports)
@@ -123,8 +146,17 @@ func (in *Installer) applyGuard(ctx context.Context, ports []uint16) error {
 	if !in.liveUser() {
 		return errGuardUser
 	}
+	tools, err := in.guardTools()
+	if err != nil {
+		return err
+	}
+	unlock, err := in.guardLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var errs []error
-	for _, tool := range in.guardTools() {
+	for _, tool := range tools {
 		if err := in.applyGuardWith(ctx, tool, ports); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", path.Base(tool), err))
 		}
@@ -166,12 +198,14 @@ func (in *Installer) applyGuardWith(ctx context.Context, tool string, ports []ui
 			return err
 		}
 	}
-	old, err := guardJumps(ipt)
+	old, first, err := guardJumps(ipt)
 	if err != nil {
 		return err
 	}
 	jump := guardJump(ports)
-	if _, err := ipt(append([]string{"-C", "OUTPUT"}, jump...)...); err == nil && len(old) == 1 {
+	// Kept only when it is the one jump and the first rule: a rule
+	// inserted before it later (an ACCEPT) could take its packets.
+	if _, err := ipt(append([]string{"-C", "OUTPUT"}, jump...)...); err == nil && len(old) == 1 && first {
 		return nil
 	}
 	// The new jump goes first, before CSF's "-o lo -j ACCEPT"; the old
@@ -188,26 +222,43 @@ func (in *Installer) applyGuardWith(ctx context.Context, tool string, ports []ui
 }
 
 // guardJumps returns the OUTPUT rules that jump to the chain, as rule
-// specifications for "-D OUTPUT".
-func guardJumps(ipt func(args ...string) ([]byte, error)) ([][]string, error) {
+// specifications for "-D OUTPUT", and whether the first OUTPUT rule is
+// one of them.
+func guardJumps(ipt func(args ...string) ([]byte, error)) (jumps [][]string, first bool, err error) {
 	out, err := ipt("-S", "OUTPUT")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var jumps [][]string
+	n := 0
 	for line := range strings.Lines(string(out)) {
 		f := strings.Fields(line)
-		if len(f) > 4 && f[0] == "-A" && f[1] == "OUTPUT" && f[len(f)-2] == "-j" && f[len(f)-1] == guardChain {
+		if len(f) < 2 || f[0] != "-A" || f[1] != "OUTPUT" {
+			continue
+		}
+		n++
+		if len(f) > 4 && f[len(f)-2] == "-j" && f[len(f)-1] == guardChain {
 			jumps = append(jumps, f[2:])
+			if n == 1 {
+				first = true
+			}
 		}
 	}
-	return jumps, nil
+	return jumps, first, nil
 }
 
 // GuardRemove removes the rule. It is not an error when it is not there.
 func (in *Installer) GuardRemove(ctx context.Context) error {
+	tools := []string{in.p.IPTables}
+	if exists(in.sys, in.p.IP6Tables) {
+		tools = append(tools, in.p.IP6Tables)
+	}
+	unlock, err := in.guardLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var errs []error
-	for _, tool := range in.guardTools() {
+	for _, tool := range tools {
 		if err := in.removeGuardWith(ctx, tool); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", path.Base(tool), err))
 		}
@@ -222,7 +273,7 @@ func (in *Installer) removeGuardWith(ctx context.Context, tool string) error {
 	if _, err := ipt("-S", guardChain); err != nil {
 		return nil // no chain: nothing to remove
 	}
-	old, err := guardJumps(ipt)
+	old, _, err := guardJumps(ipt)
 	if err != nil {
 		return err
 	}
@@ -239,9 +290,14 @@ func (in *Installer) removeGuardWith(ctx context.Context, tool string) error {
 }
 
 // guardPresent reports whether the rule is in place for the ports in
-// iptables (and ip6tables, when used): the chain and a jump to it.
-func (in *Installer) guardPresent(ctx context.Context) bool {
-	for _, tool := range in.guardTools() {
+// iptables (and ip6tables, when used): the chain, and the jump for these
+// ports as the first OUTPUT rule.
+func (in *Installer) guardPresent(ctx context.Context, ports []uint16) bool {
+	tools, err := in.guardTools()
+	if err != nil {
+		return false
+	}
+	for _, tool := range tools {
 		ipt := func(args ...string) ([]byte, error) {
 			return in.sys.Run(ctx, tool, append([]string{"-w"}, args...)...)
 		}
@@ -249,7 +305,10 @@ func (in *Installer) guardPresent(ctx context.Context) bool {
 		if err != nil || !bytes.Contains(rules, []byte("--uid-owner")) {
 			return false
 		}
-		if j, err := guardJumps(ipt); err != nil || len(j) == 0 {
+		if _, first, err := guardJumps(ipt); err != nil || !first {
+			return false
+		}
+		if _, err := ipt(append([]string{"-C", "OUTPUT"}, guardJump(ports)...)...); err != nil {
 			return false
 		}
 	}
@@ -274,14 +333,16 @@ func (in *Installer) csfPostFile() (string, bool) {
 // csfPostBlock is the plugin's block. A failure is printed and ignored, so
 // it never stops the rest of the administrator's csfpost.sh.
 func (in *Installer) csfPostBlock() string {
-	return guardBegin + "\n" + in.p.Program + " guard apply || true\n" + guardEnd + "\n"
+	return guardBegin + "\n" + in.p.Program + " guard " + guardFlags(in.p) + " apply || true\n" + guardEnd + "\n"
 }
 
 // csfPostShebang starts a csfpost.sh the plugin creates.
 const csfPostShebang = "#!/bin/sh\n"
 
-// withoutBlock returns text without the plugin's block.
-func withoutBlock(text string) string {
+// withoutBlock returns text without the plugin's blocks. A block without
+// its end line is an error, so the administrator's lines after it are
+// never removed.
+func withoutBlock(text string) (string, error) {
 	var out []string
 	in := false
 	for line := range strings.Lines(text) {
@@ -295,21 +356,47 @@ func withoutBlock(text string) string {
 			out = append(out, line)
 		}
 	}
-	return strings.Join(out, "")
+	if in {
+		return text, fmt.Errorf("the block of %s has no %q line; fix it by hand", product.Name, guardEnd)
+	}
+	return strings.Join(out, ""), nil
 }
 
-// writeCSFPost adds the block to csfpost.sh (A-5 style: the undo restores
-// the file as it was). Nothing is done without CSF.
+// writeCSFPost adds the block to the csfpost.sh CSF runs and removes it
+// from the other one; the undo restores both. Nothing is done without CSF.
 func (in *Installer) writeCSFPost(ctx context.Context) (undoFunc, error) {
 	file, ok := in.csfPostFile()
 	if !ok {
 		return nil, nil
 	}
+	var undos []undoFunc
+	undo := func(ctx context.Context) error {
+		var errs []error
+		for i := len(undos) - 1; i >= 0; i-- {
+			errs = append(errs, undos[i](ctx))
+		}
+		return errors.Join(errs...)
+	}
+	for _, other := range []string{in.p.CSFPost, in.p.CSFPostEtc} {
+		if other == file {
+			continue
+		}
+		u, err := in.removeBlock(other)
+		if u != nil {
+			undos = append(undos, u)
+		}
+		if err != nil {
+			return undo, err
+		}
+	}
 	old, err := in.sys.ReadFile(file)
 	if err != nil && !isNotExist(err) {
-		return nil, err
+		return undo, err
 	}
-	text := withoutBlock(string(old))
+	text, err := withoutBlock(string(old))
+	if err != nil {
+		return undo, fmt.Errorf("%s: %w", file, err)
+	}
 	if text == "" {
 		text = csfPostShebang
 	}
@@ -318,16 +405,45 @@ func (in *Installer) writeCSFPost(ctx context.Context) (undoFunc, error) {
 	}
 	text += in.csfPostBlock()
 	// CSF makes the script 0700 itself before it runs it.
-	return in.writeFile(ctx, file, []byte(text), 0o700, nil)
+	u, err := in.writeFile(ctx, file, []byte(text), 0o700, nil)
+	if u != nil {
+		undos = append(undos, u)
+	}
+	if len(undos) == 0 {
+		return nil, err
+	}
+	return undo, err
 }
 
-// removeCSFPost removes the block from csfpost.sh, and the file when
-// nothing but the plugin's shebang is left.
+// removeCSFPost removes the block from both places CSF looks for
+// csfpost.sh: the administrator may have created the other one since.
 func (in *Installer) removeCSFPost(_ context.Context) (undoFunc, error) {
-	file, ok := in.csfPostFile()
-	if !ok {
+	var undos []undoFunc
+	undo := func(ctx context.Context) error {
+		var errs []error
+		for i := len(undos) - 1; i >= 0; i-- {
+			errs = append(errs, undos[i](ctx))
+		}
+		return errors.Join(errs...)
+	}
+	for _, file := range []string{in.p.CSFPost, in.p.CSFPostEtc} {
+		u, err := in.removeBlock(file)
+		if u != nil {
+			undos = append(undos, u)
+		}
+		if err != nil {
+			return undo, err
+		}
+	}
+	if len(undos) == 0 {
 		return nil, nil
 	}
+	return undo, nil
+}
+
+// removeBlock removes the block from file, and the file when nothing but
+// the plugin's shebang is left.
+func (in *Installer) removeBlock(file string) (undoFunc, error) {
 	old, err := in.sys.ReadFile(file)
 	if isNotExist(err) {
 		return nil, nil
@@ -335,7 +451,10 @@ func (in *Installer) removeCSFPost(_ context.Context) (undoFunc, error) {
 	if err != nil {
 		return nil, err
 	}
-	text := withoutBlock(string(old))
+	text, err := withoutBlock(string(old))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
 	if text == string(old) {
 		return nil, nil
 	}
@@ -368,13 +487,84 @@ func (in *Installer) ensureNginxUser(ctx context.Context, st *State) (undoFunc, 
 // chownCache gives the cache and temporary directories, which nginx's
 // workers write, to render.NginxUser: files left by workers that ran as
 // "nobody" would otherwise be out of their reach. nginx gives the top
-// directories of its paths to the worker user itself at start.
+// directories of its paths to the worker user itself at start. It runs
+// after waitWorkers, so no old worker adds files behind it.
 func (in *Installer) chownCache(ctx context.Context) error {
 	if !exists(in.sys, in.p.Cache) {
 		return nil
 	}
 	_, err := in.sys.Run(ctx, "chown", "-R", "--", render.NginxUser+":"+render.NginxGroup, in.p.Cache)
 	return err
+}
+
+// waitWorkers waits until every child of the nginx master runs as
+// render.NginxUser: after a reload the old workers finish their requests
+// as "nobody" first, and the rule would refuse their new connections to
+// Apache. A worker that holds long connections (downloads, WebSocket) may
+// stay for long, so the wait ends after workerWaitTries seconds and the
+// rule goes in anyway; established connections are not affected by it.
+func (in *Installer) waitWorkers(ctx context.Context) error {
+	out, err := in.sys.Run(ctx, "getent", "passwd", render.NginxUser)
+	if err != nil {
+		return err
+	}
+	f := strings.Split(strings.TrimSpace(string(out)), ":")
+	if len(f) < 3 {
+		return fmt.Errorf("getent passwd %s: %q", render.NginxUser, out)
+	}
+	uid := f[2]
+	for i := 0; ; i++ {
+		old := in.oldWorkers(uid)
+		if old == 0 {
+			return nil
+		}
+		if i == workerWaitTries {
+			fmt.Fprintf(in.cfg.Out, "    warning: %d nginx workers still run as another user after %d s\n", old, workerWaitTries)
+			return nil
+		}
+		if err := in.cfg.Sleep(ctx, time.Second); err != nil {
+			return err
+		}
+	}
+}
+
+// workerWaitTries is how many seconds waitWorkers waits.
+const workerWaitTries = 30
+
+// oldWorkers counts the children of the nginx master (the PID file) whose
+// real user ID is not uid, from /proc/<pid>/status ("PPid:" and "Uid:"
+// lines, proc(5)).
+func (in *Installer) oldWorkers(uid string) int {
+	data, err := in.sys.ReadFile(in.p.PIDFile)
+	if err != nil {
+		return 0
+	}
+	master := strings.TrimSpace(string(data))
+	files, err := in.sys.Glob("/proc/[0-9]*/status")
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, file := range files {
+		st, err := in.sys.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var ppid, ruid string
+		for line := range strings.Lines(string(st)) {
+			f := strings.Fields(line)
+			switch {
+			case len(f) >= 2 && f[0] == "PPid:":
+				ppid = f[1]
+			case len(f) >= 2 && f[0] == "Uid:":
+				ruid = f[1]
+			}
+		}
+		if ppid == master && ruid != uid {
+			n++
+		}
+	}
+	return n
 }
 
 // removeNginxUser removes the account if install created it.
@@ -395,7 +585,11 @@ func (in *Installer) checkGuard(ctx context.Context, st State) Findings {
 	if !st.Enabled {
 		return f
 	}
-	if !in.guardPresent(ctx) {
+	ports, err := guardPorts(st)
+	if err != nil || ports == nil {
+		return f
+	}
+	if !in.guardPresent(ctx, ports) {
 		f.add(LevelWarning, "apache-guard", fmt.Sprintf("run \"%s guard apply\" or \"%s enable\"", product.Name, product.Name),
 			"the firewall rule that keeps the programs of the accounts away from Apache's internal ports is missing (chain %s): they can give Apache any visitor address", guardChain)
 		return f

@@ -40,7 +40,7 @@ Wants=network-online.target
 Type=forking
 PIDFile=%[3]s
 ExecStartPre=%[4]s -t -q -c %[5]s
-ExecStartPre=-%[6]s guard apply
+ExecStartPre=-%[6]s guard %[7]s apply
 ExecStart=%[4]s -c %[5]s
 ExecReload=/bin/kill -s HUP $MAINPID
 ExecStop=/bin/kill -s QUIT $MAINPID
@@ -51,7 +51,7 @@ LimitNOFILE=131072
 
 [Install]
 WantedBy=multi-user.target
-`, product.Name, product.FullName, p.PIDFile, p.Nginx, conf, p.Program)
+`, product.Name, product.FullName, p.PIDFile, p.Nginx, conf, p.Program, guardFlags(p))
 }
 
 // tmpfilesText creates the PID directory at boot. /run is a tmpfs

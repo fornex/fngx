@@ -327,8 +327,7 @@ func TestParseListIPs(t *testing.T) {
 	}
 }
 
-// M-6: without cPanel's Cloudflare file there are no Cloudflare ranges; a
-// broken line is an error, not a range left out.
+// M-6: without cPanel's Cloudflare file there are no Cloudflare ranges.
 func TestServerCloudflare(t *testing.T) {
 	root := copyTree(t)
 	if err := os.Remove(filepath.Join(root, cloudflareConf)); err != nil {
@@ -341,9 +340,16 @@ func TestServerCloudflare(t *testing.T) {
 	if sd.Cloudflare != nil {
 		t.Errorf("Cloudflare = %v without the file", sd.Cloudflare)
 	}
-	write(t, root, cloudflareConf, "RemoteIPTrustedProxy 198.51.100.0/24 not-a-range\n")
-	if _, err := open(t, root).Server(context.Background()); err == nil {
-		t.Error("broken Cloudflare file accepted")
+	// Entries mod_remoteip takes that are not address ranges (host names)
+	// are left out; IPv4-mapped forms count as IPv4.
+	write(t, root, cloudflareConf, "RemoteIPTrustedProxy 198.51.100.0/24 not-a-range ::ffff:203.0.113.0/120 ::ffff:192.0.2.1\n")
+	sd, err = open(t, root).Server(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("192.0.2.1/32")}
+	if !reflect.DeepEqual(sd.Cloudflare, want) {
+		t.Errorf("Cloudflare = %v, want %v", sd.Cloudflare, want)
 	}
 }
 

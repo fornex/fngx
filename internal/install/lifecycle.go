@@ -556,7 +556,8 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 			return undo, err
 		}
 		// Recorded at once: the account stays on a rollback, and
-		// uninstall must still know it is the plugin's.
+		// uninstall must still know it is the plugin's (saveStateStep
+		// keeps the flag when it restores an earlier state).
 		return undo, saveState(in.sys, in.p, *st, in.cfg.Now())
 	}); err != nil {
 		return err
@@ -566,13 +567,6 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	// even if a Tweak Settings change restarted it (not verified).
 	if err := t.step(ctx, "rebuild the nginx configuration of all sites", func(ctx context.Context) (undoFunc, error) {
 		return noUndo, in.firstRebuild(ctx, internal)
-	}); err != nil {
-		return err
-	}
-	// After the rebuild, which reloads a running nginx with the new
-	// account: the workers that ran as "nobody" are gone by then.
-	if err := t.step(ctx, "give "+in.p.Cache+" to "+render.NginxUser, func(ctx context.Context) (undoFunc, error) {
-		return noUndo, in.chownCache(ctx)
 	}); err != nil {
 		return err
 	}
@@ -620,7 +614,16 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	}); err != nil {
 		return err
 	}
-	// nginx runs with its own account now, so the rule does not refuse it.
+	// nginx runs with its own account now (the rebuild reloaded it, or it
+	// was started with it); the workers of before finish first.
+	if err := t.step(ctx, "wait for nginx's workers to run as "+render.NginxUser+", give them "+in.p.Cache, func(ctx context.Context) (undoFunc, error) {
+		if err := in.waitWorkers(ctx); err != nil {
+			return nil, err
+		}
+		return noUndo, in.chownCache(ctx)
+	}); err != nil {
+		return err
+	}
 	if err := t.step(ctx, "let only nginx and root connect to Apache's internal ports (firewall, M-6)", func(ctx context.Context) (undoFunc, error) {
 		h, s, err := internal.ports()
 		if err != nil {
@@ -887,7 +890,10 @@ func (in *Installer) saveStateStep(ctx context.Context, t *txn, st *State, prev 
 				t.log.Info("state kept", "op", t.op)
 				return nil
 			}
-			if !prev.Installed && !prev.SitesRegistered && prev.ApacheOriginal == nil {
+			// The account of nginx's workers is not removed on a
+			// rollback, so the record that it is the plugin's stays.
+			prev.NginxUserCreated = prev.NginxUserCreated || st.NginxUserCreated
+			if !prev.Installed && !prev.SitesRegistered && prev.ApacheOriginal == nil && !prev.NginxUserCreated {
 				return in.sys.Remove(in.p.stateFile())
 			}
 			return saveState(in.sys, in.p, prev, in.cfg.Now())

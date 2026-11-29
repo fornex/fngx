@@ -155,10 +155,15 @@ func TestInstallRollsBack(t *testing.T) {
 		t.Errorf("httpd.conf built for %s", s.httpdConf.HTTP)
 	}
 	p := DefaultPaths()
-	for _, f := range []string{p.Unit, p.TmpFiles, p.stateFile(), "/etc/chkserv.d/fngx-nginx"} {
+	for _, f := range []string{p.Unit, p.TmpFiles, "/etc/chkserv.d/fngx-nginx"} {
 		if s.has(f) {
 			t.Errorf("%s left behind", f)
 		}
+	}
+	// The state only records the account of nginx's workers, which stays
+	// (M-6).
+	if st := r.state(t); st.Installed || st.ApacheOriginal != nil || !st.NginxUserCreated {
+		t.Errorf("state after rollback = %+v", st)
 	}
 	if u := s.units[UnitName]; u.active || u.enabled {
 		t.Errorf("unit = %+v", u)

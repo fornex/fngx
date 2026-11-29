@@ -31,13 +31,13 @@ func TestGuardLive(t *testing.T) {
 	if _, err := user.Lookup(render.NginxUser); err != nil {
 		// The test's own account: the group "nobody" of cPanel servers
 		// does not exist everywhere (Ubuntu has "nogroup").
-		if out, err := exec.Command("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", render.NginxUser).CombinedOutput(); err != nil {
+		if out, err := exec.Command("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", render.NginxUser).CombinedOutput(); err != nil { //nolint:gosec // fixed test command
 			t.Fatalf("useradd: %v: %s", err, out)
 		}
-		t.Cleanup(func() { _ = exec.Command("userdel", render.NginxUser).Run() })
+		t.Cleanup(func() { _ = exec.Command("userdel", render.NginxUser).Run() }) //nolint:gosec // fixed test command
 	}
 
-	ln4, port := listen(t, "tcp4", "127.0.0.1:0")
+	ln4, port := listen(t, "tcp4", "0.0.0.0:0")
 	defer func() { _ = ln4.Close() }()
 	ipv6 := true
 	ln6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
@@ -68,15 +68,26 @@ func TestGuardLive(t *testing.T) {
 	if err := in.applyGuard(ctx, []uint16{uint16(port), 1}); err != nil { //nolint:gosec // port from the kernel
 		t.Fatal(err)
 	}
-	for _, tool := range in.guardTools() {
-		out, err := exec.Command(tool, "-w", "-S", "OUTPUT").Output()
+	tools, err := in.guardTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		out, err := exec.Command(tool, "-w", "-S", "OUTPUT").Output() //nolint:gosec // fixed test command
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("%s -S OUTPUT:\n%s", tool, out)
 	}
 
+	// The loopback addresses and an address of a network interface, like
+	// the server address Apache listens on.
 	addrs := []string{"127.0.0.1"}
+	if a := interfaceAddr(); a != "" {
+		addrs = append(addrs, a)
+	} else {
+		t.Log("no non-loopback IPv4 address; only loopback is checked")
+	}
 	if ipv6 {
 		addrs = append(addrs, "::1")
 	}
@@ -90,7 +101,7 @@ func TestGuardLive(t *testing.T) {
 			}
 		}
 	}
-	if !in.guardPresent(ctx) {
+	if !in.guardPresent(ctx, []uint16{uint16(port), 1}) { //nolint:gosec // port from the kernel
 		t.Error("guardPresent = false with the rule in place")
 	}
 
@@ -135,4 +146,19 @@ func dialAs(t *testing.T, account, addr string, port int) bool {
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
 	return cmd.Run() == nil
+}
+
+// interfaceAddr returns an IPv4 address of this machine that is not a
+// loopback one, or "".
+func interfaceAddr() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+			return n.IP.String()
+		}
+	}
+	return ""
 }

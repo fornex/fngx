@@ -310,7 +310,9 @@ func local(all []netip.Addr, a *render.Apache) []netip.Prefix {
 // comment with the source URL, then "RemoteIPTrustedProxy 173.245.48.0/20"
 // and so on inside <IfModule remoteip_module>). cPanel does not write the
 // file when /var/cpanel/no_apache_cloudflare exists (docs/install.md);
-// then there are none.
+// then there are none. mod_remoteip also accepts host names and partial
+// addresses there; such entries are left out rather than failing every
+// rebuild, and a request from them keeps the plain X-Forwarded-For.
 func (s *Source) cloudflare() ([]netip.Prefix, error) {
 	data, err := s.readFile(cloudflareConf)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -326,17 +328,30 @@ func (s *Source) cloudflare() ([]netip.Prefix, error) {
 			continue
 		}
 		for _, v := range f[1:] {
-			p, err := netip.ParsePrefix(v)
-			if err != nil {
-				a, aerr := netip.ParseAddr(v)
-				if aerr != nil {
-					return nil, fmt.Errorf("cpanel: /%s: %q is not an address range", cloudflareConf, v)
-				}
-				a = a.Unmap()
-				p = netip.PrefixFrom(a, a.BitLen())
+			if p, ok := parseRange(v); ok {
+				out = append(out, p)
 			}
-			out = append(out, p.Masked())
 		}
 	}
 	return out, nil
+}
+
+// parseRange parses an address or an address range as written in a
+// mod_remoteip directive, IPv4-mapped IPv6 forms as IPv4.
+func parseRange(v string) (netip.Prefix, bool) {
+	if a, err := netip.ParseAddr(v); err == nil {
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), true
+	}
+	p, err := netip.ParsePrefix(v)
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	if a := p.Addr(); a.Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, false
+		}
+		p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+	}
+	return p.Masked(), true
 }

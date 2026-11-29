@@ -292,20 +292,36 @@ CSF flushes all rules when it starts or restarts (`csf -r`) and then runs
 one `csfpost.sh`: `/usr/local/csf/bin/csfpost.sh` if it exists, else
 `/etc/csf/csfpost.sh` (CSF's `readme.txt`, section 17, and `/usr/sbin/csf`
 v14.24 on the test server). `enable` adds a block between
-`# BEGIN fngx (M-6) ...` and `# END fngx` to the one CSF runs, or creates
-`/usr/local/csf/bin/csfpost.sh` with only that block. The block runs
-`fngx guard apply`, which puts the rule back for the ports of the last
-enable. `fngx-nginx.service` runs it too before nginx starts (its failure
-does not stop nginx), which covers a reboot on servers without CSF.
-`disable` and `uninstall` remove the rule and the block (and the file if
-nothing else is in it); `uninstall` also removes `fngx-nginx` if `enable`
-created it. `fngx guard remove` removes the rule by hand.
+`# BEGIN fngx (M-6) ...` and `# END fngx` to the one CSF runs (and removes
+one left in the other), or creates `/usr/local/csf/bin/csfpost.sh` with
+only that block. The block runs `fngx guard apply`, which puts the rule
+back, as the first rule of `OUTPUT`, for the ports of the last enable.
+`fngx-nginx.service` runs it too before nginx starts (its failure does not
+stop nginx), which covers a reboot on servers without CSF. While the
+plugin is disabled, `guard apply` removes the rule instead. `disable` and
+`uninstall` remove the rule and the block from both files (and a file if
+nothing else is in it); a block whose `# END` line was deleted stops them
+with an error instead of removing the lines after it. `uninstall` also
+removes `fngx-nginx` if `enable` created it. `fngx guard remove` removes
+the rule by hand.
 
-`fngx guard apply` refuses while the live nginx configuration does not run
-its workers as `fngx-nginx`, since the rule would then cut nginx off from
-Apache. `rebuild` uses `fngx-nginx` once the account exists and `nobody`
-before. `install -check` warns when the rule or the block is missing while
-nginx is enabled.
+`enable` adds the rule only after nginx runs with `fngx-nginx`: after the
+reload it waits up to 30 seconds for the workers that still run as
+`nobody` to finish (long downloads or WebSocket connections may keep one
+longer; its open connections to Apache are not affected), then gives
+`/var/cache/fngx` to `fngx-nginx`. `fngx guard apply` refuses while the
+live nginx configuration does not run its workers as `fngx-nginx`, since
+the rule would then cut nginx off from Apache. `rebuild` uses `fngx-nginx`
+once the account exists and `nobody` before. When the kernel has IPv6,
+`ip6tables` is required. `install -check` warns when the rule (or its
+place at the top of `OUTPUT`) or the block is missing while nginx is
+enabled.
+
+The server's addresses and the Cloudflare ranges are read at every
+rebuild; the periodic reconcile ([hooks.md](hooks.md)) brings in a change
+of `includes/cloudflare.conf` within 15 minutes. Entries of that file that
+are not addresses or ranges (mod_remoteip also takes host names) are left
+out.
 
 ## Ports and the firewall
 
