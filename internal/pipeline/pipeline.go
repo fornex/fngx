@@ -588,16 +588,12 @@ func (o *op) prepareServer() error {
 	o.rsrv.ModSec = nil
 	if srv.ModSecurity.Allowed() {
 		// S-1: without a usable rule set ModSecurity stays off everywhere.
-		switch {
-		case p.cfg.ModSecurity == nil:
+		if p.cfg.ModSecurity == nil {
 			o.warn("ModSecurity is allowed on the server, but it is not available here; it is off for every domain")
-		default:
-			in, err := p.cfg.ModSecurity(o.ctx)
-			if err != nil {
-				o.warn(fmt.Sprintf("ModSecurity is allowed on the server, but %v; it is off for every domain", err))
-			} else {
-				o.rsrv.ModSec = in
-			}
+		} else if in, err := p.cfg.ModSecurity(o.ctx); err != nil {
+			o.warn(fmt.Sprintf("ModSecurity is allowed on the server, but %v; it is off for every domain", err))
+		} else {
+			o.rsrv.ModSec = in
 		}
 	}
 	// Body limit and proxy values of the server layer (U-2), and the SSL

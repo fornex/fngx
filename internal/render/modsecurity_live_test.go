@@ -43,7 +43,7 @@ func modsecForTest(t *testing.T) (te *testEnv, module string) {
 	if module == "" {
 		module = filepath.Join(filepath.Dir(filepath.Dir(te.ng.bin)), "modules", ModSecModuleName)
 	}
-	if _, err := os.Stat(module); err != nil {
+	if _, err := os.Stat(module); err != nil { //nolint:gosec // path from the test environment
 		t.Fatalf("ModSecurity module: %v", err)
 	}
 	return te, module
@@ -67,9 +67,9 @@ func modsecInput(te *testEnv, module string, crs modsec.Installed) *ModSecInput 
 	return &ModSecInput{Module: module, CRS: crs.Dir, CRSVersion: crs.Version, AuditLog: filepath.Join(te.work, "logs", "modsec_audit.log")}
 }
 
-func do(t *testing.T, c *http.Client, method, url, ctype string, body []byte) (int, string) {
+func post(t *testing.T, c *http.Client, url, ctype string, body []byte) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(method, url, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func do(t *testing.T, c *http.Client, method, url, ctype string, body []byte) (i
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, url, err)
+		t.Fatalf("POST %s: %v", url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
@@ -149,19 +149,19 @@ func TestModSecurityLive(t *testing.T) {
 	expect(t, h, u("off.example", xss), 200, "apache off.example got 0 bytes")
 
 	// A body that cannot be parsed is refused (REQBODY_ERROR).
-	if code, _ := do(t, h, http.MethodPost, u("on.example", "/api"), "application/xml", []byte(`<a><b></a>`)); code != 400 {
+	if code, _ := post(t, h, u("on.example", "/api"), "application/xml", []byte(`<a><b></a>`)); code != 400 {
 		t.Errorf("malformed XML: got %d, want 400", code)
 	}
 	// An attack inside a form and a JSON body. libmodsecurity parses JSON
 	// only when built with YAJL, which EL10 lacks (docs/build.md).
-	if code, _ := do(t, h, http.MethodPost, u("on.example", "/form"), "application/x-www-form-urlencoded", []byte(`q=%3Cscript%3Ealert(1)%3C%2Fscript%3E`)); code != 403 {
+	if code, _ := post(t, h, u("on.example", "/form"), "application/x-www-form-urlencoded", []byte(`q=%3Cscript%3Ealert(1)%3C%2Fscript%3E`)); code != 403 {
 		t.Errorf("XSS in form body: got %d, want 403", code)
 	}
 	if hasYAJL(t, module) {
-		if code, _ := do(t, h, http.MethodPost, u("on.example", "/api"), "application/json", []byte(`{"a":`)); code != 400 {
+		if code, _ := post(t, h, u("on.example", "/api"), "application/json", []byte(`{"a":`)); code != 400 {
 			t.Errorf("malformed JSON: got %d, want 400", code)
 		}
-		if code, _ := do(t, h, http.MethodPost, u("on.example", "/api"), "application/json", []byte(`{"q":"<script>alert(1)</script>"}`)); code != 403 {
+		if code, _ := post(t, h, u("on.example", "/api"), "application/json", []byte(`{"q":"<script>alert(1)</script>"}`)); code != 403 {
 			t.Errorf("XSS in JSON body: got %d, want 403", code)
 		}
 	} else {
@@ -177,14 +177,14 @@ func TestModSecurityLive(t *testing.T) {
 	}
 	_, _ = fw.Write(bytes.Repeat([]byte("a"), 20<<20))
 	_ = mw.Close()
-	if code, body := do(t, h, http.MethodPost, u("on.example", "/upload"), mw.FormDataContentType(), form.Bytes()); code != 200 || !strings.Contains(body, "got "+strconv.Itoa(form.Len())+" bytes") {
+	if code, body := post(t, h, u("on.example", "/upload"), mw.FormDataContentType(), form.Bytes()); code != 200 || !strings.Contains(body, "got "+strconv.Itoa(form.Len())+" bytes") {
 		t.Errorf("big upload: got %d %q", code, body)
 	}
 
 	// The audit log has the refused and the detected request (decision
 	// 44), but not the clean one.
 	time.Sleep(200 * time.Millisecond)
-	audit, err := os.ReadFile(s.ModSec.AuditLog) //nolint:gosec // test file
+	audit, err := os.ReadFile(s.ModSec.AuditLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestModSecurityLive(t *testing.T) {
 // hasYAJL reports whether the libmodsecurity the module uses links YAJL.
 func hasYAJL(t *testing.T, module string) bool {
 	t.Helper()
-	out, err := exec.Command("ldd", module).Output()
+	out, err := exec.Command("ldd", module).Output() //nolint:gosec // path from the test environment
 	if err != nil {
 		t.Fatalf("ldd %s: %v", module, err)
 	}
@@ -341,7 +341,7 @@ func logMasterRSS(t *testing.T, te *testEnv, ch apply.Change) {
 	deadline := time.Now().Add(5 * time.Minute)
 	var pid string
 	for {
-		if b, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(b)) > 0 {
+		if b, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(b)) > 0 { //nolint:gosec // test file
 			pid = string(bytes.TrimSpace(b))
 			break
 		}
@@ -351,8 +351,8 @@ func logMasterRSS(t *testing.T, te *testEnv, ch apply.Change) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	elapsed := time.Since(start).Round(time.Millisecond)
-	time.Sleep(time.Second) // let the workers start
-	status, err := os.ReadFile("/proc/" + pid + "/status")
+	time.Sleep(time.Second)                                // let the workers start
+	status, err := os.ReadFile("/proc/" + pid + "/status") //nolint:gosec // PID from nginx
 	if err != nil {
 		t.Fatal(err)
 	}

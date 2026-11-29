@@ -13,7 +13,7 @@ import (
 
 func fullModSec() ModSecSettings {
 	e := ModSecDetectionOnly
-	return ModSecSettings{On: ptr(true), Engine: &e, RemovedRules: &[]RuleID{"942100"}}
+	return ModSecSettings{ModSec: ptr(true), ModSecEngine: &e, ModSecRemovedRules: &[]RuleID{"942100"}}
 }
 
 func TestRuleID_S4(t *testing.T) {
@@ -38,9 +38,9 @@ func TestRuleID_S4(t *testing.T) {
 
 func TestModSecValidate(t *testing.T) {
 	bad := []Settings{
-		{ModSecSettings: ModSecSettings{Engine: ptr(ModSecEngine("Off"))}},
-		{ModSecSettings: ModSecSettings{RemovedRules: &[]RuleID{"1", "1"}}},
-		{ModSecSettings: ModSecSettings{RemovedRules: &[]RuleID{"x"}}},
+		{ModSecSettings: ModSecSettings{ModSecEngine: ptr(ModSecEngine("Off"))}},
+		{ModSecSettings: ModSecSettings{ModSecRemovedRules: &[]RuleID{"1", "1"}}},
+		{ModSecSettings: ModSecSettings{ModSecRemovedRules: &[]RuleID{"x"}}},
 	}
 	for _, s := range bad {
 		if err := s.Validate(); !errors.Is(err, ErrInvalid) {
@@ -82,28 +82,28 @@ func TestResolveModSec_S2(t *testing.T) {
 		},
 		{
 			name:   "domain switch without the server switch stays off (decision 42)",
-			domain: Settings{ModSecSettings: ModSecSettings{On: ptr(true)}},
+			domain: Settings{ModSecSettings: ModSecSettings{ModSec: ptr(true)}},
 			want:   ModSecEffective{On: Resolved[bool]{false, LayerServer}, Engine: Resolved[ModSecEngine]{ModSecOn, LayerBuiltin}, RemovedRules: Resolved[[]RuleID]{nil, LayerBuiltin}},
 		},
 		{
 			name:   "server allows, domain switches on, blocking by default (decision 41)",
 			srv:    on,
-			domain: Settings{ModSecSettings: ModSecSettings{On: ptr(true), RemovedRules: &[]RuleID{"942100"}}},
+			domain: Settings{ModSecSettings: ModSecSettings{ModSec: ptr(true), ModSecRemovedRules: &[]RuleID{"942100"}}},
 			want:   ModSecEffective{On: Resolved[bool]{true, LayerDomain}, Engine: Resolved[ModSecEngine]{ModSecOn, LayerBuiltin}, RemovedRules: Resolved[[]RuleID]{[]RuleID{"942100"}, LayerDomain}},
 		},
 		{
 			name: "server default on for domains without a choice (decision 42)",
 			srv: Server{
-				Defaults:    Settings{ModSecSettings: ModSecSettings{On: ptr(true), Engine: ptr(ModSecDetectionOnly)}},
+				Defaults:    Settings{ModSecSettings: ModSecSettings{ModSec: ptr(true), ModSecEngine: ptr(ModSecDetectionOnly)}},
 				ModSecurity: ServerModSecurity{Enabled: ptr(true)},
 			},
 			want: ModSecEffective{On: Resolved[bool]{true, LayerServer}, Engine: Resolved[ModSecEngine]{ModSecDetectionOnly, LayerServer}, RemovedRules: Resolved[[]RuleID]{nil, LayerBuiltin}},
 		},
 		{
 			name:   "domain switches the server default off",
-			srv:    Server{Defaults: Settings{ModSecSettings: ModSecSettings{On: ptr(true)}}, ModSecurity: ServerModSecurity{Enabled: ptr(true)}},
-			user:   Settings{ModSecSettings: ModSecSettings{Engine: ptr(ModSecDetectionOnly)}},
-			domain: Settings{ModSecSettings: ModSecSettings{On: ptr(false)}},
+			srv:    Server{Defaults: Settings{ModSecSettings: ModSecSettings{ModSec: ptr(true)}}, ModSecurity: ServerModSecurity{Enabled: ptr(true)}},
+			user:   Settings{ModSecSettings: ModSecSettings{ModSecEngine: ptr(ModSecDetectionOnly)}},
+			domain: Settings{ModSecSettings: ModSecSettings{ModSec: ptr(false)}},
 			want:   ModSecEffective{On: Resolved[bool]{false, LayerDomain}, Engine: Resolved[ModSecEngine]{ModSecDetectionOnly, LayerUser}, RemovedRules: Resolved[[]RuleID]{nil, LayerBuiltin}},
 		},
 		{
@@ -112,7 +112,7 @@ func TestResolveModSec_S2(t *testing.T) {
 				Access:      map[Field]Access{FieldModSecurity: AccessLocked, FieldModSecRemoveRule: AccessLocked},
 				ModSecurity: ServerModSecurity{Enabled: ptr(true)},
 			},
-			domain: Settings{ModSecSettings: ModSecSettings{On: ptr(true), RemovedRules: &[]RuleID{"1"}}},
+			domain: Settings{ModSecSettings: ModSecSettings{ModSec: ptr(true), ModSecRemovedRules: &[]RuleID{"1"}}},
 			want:   ModSecEffective{On: Resolved[bool]{false, LayerBuiltin}, Engine: Resolved[ModSecEngine]{ModSecOn, LayerBuiltin}, RemovedRules: Resolved[[]RuleID]{nil, LayerBuiltin}},
 		},
 	}
@@ -138,24 +138,24 @@ func TestModSecClientChange(t *testing.T) {
 	before := Settings{Mode: ptr(ModeNginx)}
 	with := func(m ModSecSettings) Settings { s := before; s.ModSecSettings = m; return s }
 
-	if err := CheckClientChange(on, before, with(ModSecSettings{On: ptr(true), RemovedRules: &[]RuleID{"942100", "920100-920199"}})); err != nil {
+	if err := CheckClientChange(on, before, with(ModSecSettings{ModSec: ptr(true), ModSecRemovedRules: &[]RuleID{"942100", "920100-920199"}})); err != nil {
 		t.Errorf("client switch and rule removal refused: %v", err)
 	}
-	if err := CheckClientChange(off, before, with(ModSecSettings{On: ptr(true)})); !errors.Is(err, ErrNotPermitted) {
+	if err := CheckClientChange(off, before, with(ModSecSettings{ModSec: ptr(true)})); !errors.Is(err, ErrNotPermitted) {
 		t.Errorf("switch on without the server switch: want ErrNotPermitted, got %v", err)
 	}
-	if err := CheckClientChange(off, with(ModSecSettings{On: ptr(true)}), with(ModSecSettings{On: ptr(false)})); err != nil {
+	if err := CheckClientChange(off, with(ModSecSettings{ModSec: ptr(true)}), with(ModSecSettings{ModSec: ptr(false)})); err != nil {
 		t.Errorf("switching off refused: %v", err)
 	}
-	if err := CheckClientChange(on, before, with(ModSecSettings{Engine: ptr(ModSecDetectionOnly)})); !errors.Is(err, ErrNotPermitted) {
+	if err := CheckClientChange(on, before, with(ModSecSettings{ModSecEngine: ptr(ModSecDetectionOnly)})); !errors.Is(err, ErrNotPermitted) {
 		t.Errorf("client engine change: want ErrNotPermitted, got %v", err)
 	}
-	if err := CheckClientChange(on, before, with(ModSecSettings{RemovedRules: &[]RuleID{"1; SecRuleEngine Off"}})); !errors.Is(err, ErrInvalid) {
+	if err := CheckClientChange(on, before, with(ModSecSettings{ModSecRemovedRules: &[]RuleID{"1; SecRuleEngine Off"}})); !errors.Is(err, ErrInvalid) {
 		t.Errorf("invalid rule ID: want ErrInvalid, got %v", err)
 	}
 	admin := on
 	admin.Access = map[Field]Access{FieldModSecRemoveRule: AccessAdmin}
-	if err := CheckClientChange(admin, before, with(ModSecSettings{RemovedRules: &[]RuleID{"942100"}})); !errors.Is(err, ErrNotPermitted) {
+	if err := CheckClientChange(admin, before, with(ModSecSettings{ModSecRemovedRules: &[]RuleID{"942100"}})); !errors.Is(err, ErrNotPermitted) {
 		t.Errorf("rule removal with admin access: want ErrNotPermitted, got %v", err)
 	}
 }
@@ -182,7 +182,7 @@ func TestModSecJSON(t *testing.T) {
 	if err := srv.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if !srv.ModSecurity.Allowed() || *srv.Defaults.ModSecSettings.Engine != ModSecDetectionOnly || (*srv.ModSecurity.RemovedRules)[0] != "920350" {
+	if !srv.ModSecurity.Allowed() || *srv.Defaults.ModSecEngine != ModSecDetectionOnly || (*srv.ModSecurity.RemovedRules)[0] != "920350" {
 		t.Errorf("decoded %+v", srv)
 	}
 }

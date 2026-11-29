@@ -193,13 +193,13 @@ func runModSec(args []string, stdout, stderr io.Writer) int {
 			m := &l.ModSecSettings
 			switch {
 			case v == "inherit" && pos[0] == "set":
-				m.On = nil
+				m.ModSec = nil
 			case v == "inherit":
-				m.Engine = nil
+				m.ModSecEngine = nil
 			case pos[0] == "set":
-				m.On = ptrTo(v == "on")
+				m.ModSec = ptrTo(v == "on")
 			default:
-				m.Engine = ptrTo(model.ModSecEngine(v))
+				m.ModSecEngine = ptrTo(model.ModSecEngine(v))
 			}
 		})
 	case "rules":
@@ -220,7 +220,7 @@ func runModSec(args []string, stdout, stderr io.Writer) int {
 		}
 		remove := pos[1] == "remove"
 		out.Change, err = f.change(ctx, d, func(s *model.Server, l *model.Settings) {
-			list := &l.ModSecSettings.RemovedRules
+			list := &l.ModSecRemovedRules
 			if d == nil {
 				list = &s.ModSecurity.RemovedRules
 			}
@@ -514,7 +514,7 @@ func (f *modsecFlags) check(ctx context.Context, in modsec.Installed) error {
 		return fmt.Errorf("settings: %w", err)
 	}
 	if _, err := os.Stat(f.p.module()); err != nil {
-		return fmt.Errorf("cannot test the rule set: the ModSecurity module is missing (%v)", err)
+		return fmt.Errorf("cannot test the rule set: the ModSecurity module is missing (%w)", err)
 	}
 	dir, err := os.MkdirTemp("", "crs-check-")
 	if err != nil {
@@ -536,7 +536,7 @@ func (f *modsecFlags) check(ctx context.Context, in modsec.Installed) error {
 	defer cancel()
 	out, err := exec.CommandContext(tctx, f.p.nginx, "-t", "-p", dir, "-c", cf, "-e", "stderr").CombinedOutput() //nolint:gosec // the admin's nginx binary
 	if err != nil {
-		return fmt.Errorf("OWASP CRS %s does not load in nginx (%v): %s", in.Version, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("OWASP CRS %s does not load in nginx (%w): %s", in.Version, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -627,7 +627,7 @@ func (f *modsecFlags) status(ctx context.Context, args []string) (*modsecStatus,
 		s.Available, s.CRS = true, in.CRSVersion
 	}
 	def := model.Resolve(srv, model.Settings{}, model.Settings{}).ModSecurity
-	s.Defaults.On, s.Defaults.Engine = srv.Defaults.ModSecSettings.On != nil && *srv.Defaults.ModSecSettings.On, def.Engine.Value
+	s.Defaults.On, s.Defaults.Engine = srv.Defaults.ModSec != nil && *srv.Defaults.ModSec, def.Engine.Value
 	if len(args) == 0 {
 		return s, nil
 	}

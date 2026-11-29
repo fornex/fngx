@@ -37,20 +37,20 @@ func modsecSettings(on bool, engine model.ModSecEngine, rules ...model.RuleID) m
 // in cases: the CI nginx that checks those has no ModSecurity module; the
 // ModSecurity live test checks these with one.
 var modsecCases = []renderCase{
-	{"proxy-modsecurity-removed-rules", func(t testing.TB, e *env) (Server, Domain) { // S-2, S-4
+	{"proxy-modsecurity-removed-rules", func(_ testing.TB, e *env) (Server, Domain) { // S-2, S-4
 		s := modsecServer(e)
 		d := e.domain("shop.example", model.ModeProxy)
 		d.TLS = e.tls("shop.example")
 		d.Settings.ModSecurity = modsecSettings(true, model.ModSecOn, "942100", "920100-920199")
 		return s, d
 	}},
-	{"nginx-modsecurity-detection-only", func(t testing.TB, e *env) (Server, Domain) { // decision 41
+	{"nginx-modsecurity-detection-only", func(_ testing.TB, e *env) (Server, Domain) { // decision 41
 		s := modsecServer(e)
 		d := e.domain("blog.example", model.ModeNginx)
 		d.Settings.ModSecurity = modsecSettings(true, model.ModSecDetectionOnly)
 		return s, d
 	}},
-	{"hybrid-modsecurity-off", func(t testing.TB, e *env) (Server, Domain) { // S-2: allowed on the server, off for the domain
+	{"hybrid-modsecurity-off", func(_ testing.TB, e *env) (Server, Domain) { // S-2: allowed on the server, off for the domain
 		s := modsecServer(e)
 		d := e.domain("plain.example", model.ModeHybrid)
 		return s, d

@@ -307,7 +307,7 @@ func (p *Plan) mapServer(d *Data) {
 	p.sslProtocols(st, &srv.TLS)
 	// ModSecurity (S-2): on in Cpnginx's server settings means allowed and
 	// on for domains without a value of their own (decision 42).
-	if p.boolKey(st, "", "MOD_SECURITY", &srv.Defaults.ModSecSettings.On) && *srv.Defaults.ModSecSettings.On {
+	if p.boolKey(st, "", "MOD_SECURITY", &srv.Defaults.ModSec) && *srv.Defaults.ModSec {
 		srv.ModSecurity.Enabled = ptr(true)
 		p.note(LevelWarning, "", "MOD_SECURITY", "on in Cpnginx: allowed on the server and on by default; %s", modsecNote)
 	}
@@ -694,8 +694,8 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 	// ModSecurity of the domain (S-2), when it differs from the server's.
 	// A domain with it on keeps it on: the server switch is set as well.
 	var ms *bool
-	if p.boolKey(client, n, "MOD_SECURITY", &ms) && !eqBool(ms, p.Server.Defaults.ModSecSettings.On) {
-		st.ModSecSettings.On = ms
+	if p.boolKey(client, n, "MOD_SECURITY", &ms) && !eqBool(ms, p.Server.Defaults.ModSec) {
+		st.ModSec = ms
 		if *ms && !p.Server.ModSecurity.Allowed() {
 			p.Server.ModSecurity.Enabled = ptr(true)
 			p.note(LevelWarning, n, "MOD_SECURITY", "on for the domain in Cpnginx: ModSecurity is allowed on the server, off for domains without a value of their own; %s", modsecNote)

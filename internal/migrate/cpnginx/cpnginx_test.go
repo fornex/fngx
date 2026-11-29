@@ -610,13 +610,13 @@ func TestMapModSecurity(t *testing.T) {
 	fsys := serverFS()
 	fsys["home/user1/.cpnginx/example.com.json"] = file(strings.Replace(client("proxy", ""), `"MOD_SECURITY":["0"]`, `"MOD_SECURITY":["1"]`, 1))
 	p = mustPlan(t, fsys)
-	if !p.Server.ModSecurity.Allowed() || p.Server.Defaults.ModSecSettings.On == nil || *p.Server.Defaults.ModSecSettings.On {
-		t.Errorf("server after a domain with ModSecurity: %+v %v", p.Server.ModSecurity, p.Server.Defaults.ModSecSettings.On)
+	if !p.Server.ModSecurity.Allowed() || p.Server.Defaults.ModSec == nil || *p.Server.Defaults.ModSec {
+		t.Errorf("server after a domain with ModSecurity: %+v %v", p.Server.ModSecurity, p.Server.Defaults.ModSec)
 	}
-	if on := p.Domains["example.com"].ModSecSettings.On; on == nil || !*on {
+	if on := p.Domains["example.com"].ModSec; on == nil || !*on {
 		t.Errorf("example.com: %v", on)
 	}
-	if on := p.Domains["shop.example.com"].ModSecSettings.On; on != nil {
+	if on := p.Domains["shop.example.com"].ModSec; on != nil {
 		t.Errorf("shop.example.com got a value of its own: %v", *on)
 	}
 	if n := notes(p, "example.com", "MOD_SECURITY"); len(n) != 1 || !strings.Contains(n[0].Msg, "crs install") {
@@ -628,13 +628,13 @@ func TestMapModSecurity(t *testing.T) {
 	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"MOD_SECURITY":["0"]`, `"MOD_SECURITY":["1"]`, 1))
 	fsys["home/user1/.cpnginx/shop.example.com.json"] = file(strings.Replace(client("wordpress", ""), `"MOD_SECURITY":["0"]`, `"MOD_SECURITY":["1"]`, 1))
 	p = mustPlan(t, fsys)
-	if !p.Server.ModSecurity.Allowed() || !*p.Server.Defaults.ModSecSettings.On {
+	if !p.Server.ModSecurity.Allowed() || !*p.Server.Defaults.ModSec {
 		t.Errorf("server on: %+v", p.Server.ModSecurity)
 	}
-	if on := p.Domains["example.com"].ModSecSettings.On; on == nil || *on {
+	if on := p.Domains["example.com"].ModSec; on == nil || *on {
 		t.Errorf("example.com off: %v", on)
 	}
-	if on := p.Domains["shop.example.com"].ModSecSettings.On; on != nil {
+	if on := p.Domains["shop.example.com"].ModSec; on != nil {
 		t.Errorf("shop.example.com like the server: %v", *on)
 	}
 }

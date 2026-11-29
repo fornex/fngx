@@ -89,7 +89,7 @@ func testKey(t *testing.T) (sign func([]byte) []byte, pub []byte, fpr string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = exec.Command("gpgconf", "--homedir", home, "--kill", "all").Run()
+		_ = exec.Command("gpgconf", "--homedir", home, "--kill", "all").Run() //nolint:gosec // test
 		_ = os.RemoveAll(home)
 	})
 	run := func(stdin []byte, args ...string) []byte {

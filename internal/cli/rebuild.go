@@ -67,7 +67,7 @@ func (p *paths) module() string {
 func (p *paths) modsecInput(context.Context) (*render.ModSecInput, error) {
 	mod := p.module()
 	if _, err := os.Stat(mod); err != nil {
-		return nil, fmt.Errorf("the ModSecurity module is missing (%v); rebuild nginx with build/nginx", err)
+		return nil, fmt.Errorf("the ModSecurity module is missing (%w); rebuild nginx with build/nginx", err)
 	}
 	in, err := modsec.Store{Root: p.crs}.Active()
 	if errors.Is(err, modsec.ErrNotInstalled) {
@@ -77,7 +77,7 @@ func (p *paths) modsecInput(context.Context) (*render.ModSecInput, error) {
 		return nil, err
 	}
 	if _, err := os.Stat(filepath.Dir(p.modsecLog)); err != nil {
-		return nil, fmt.Errorf("the audit log directory is missing (%v); run \"%s modsecurity crs install\"", err, product.Name)
+		return nil, fmt.Errorf("the audit log directory is missing (%w); run \"%s modsecurity crs install\"", err, product.Name)
 	}
 	return &render.ModSecInput{Module: mod, CRS: in.Dir, CRSVersion: in.Version, AuditLog: p.modsecLog}, nil
 }

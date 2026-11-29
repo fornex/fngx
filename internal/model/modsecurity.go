@@ -119,37 +119,37 @@ const maxRemovedRules = 200
 // ModSecSettings is the ModSecurity part of one settings layer. Like the
 // rest of [Settings], a nil field is inherited.
 type ModSecSettings struct {
-	// On switches ModSecurity on for the domain; it takes effect only
+	// ModSec switches ModSecurity on for the domain; it takes effect only
 	// while the server allows ModSecurity (decision 42).
-	On *bool `json:"modsecurity,omitempty"`
-	// Engine is blocking or detection only (decision 41).
-	Engine *ModSecEngine `json:"modsecurity_engine,omitempty"`
-	// RemovedRules are the rules removed for the domain (S-4), on top of
-	// the server's list ([ServerModSecurity.RemovedRules]). A list on a
+	ModSec *bool `json:"modsecurity,omitempty"`
+	// ModSecEngine is blocking or detection only (decision 41).
+	ModSecEngine *ModSecEngine `json:"modsecurity_engine,omitempty"`
+	// ModSecRemovedRules are the rules removed for the domain (S-4), on top
+	// of the server's list ([ServerModSecurity.RemovedRules]). A list on a
 	// lower layer replaces the one above, like every other value.
-	RemovedRules *[]RuleID `json:"modsecurity_disabled_rules,omitempty"`
+	ModSecRemovedRules *[]RuleID `json:"modsecurity_disabled_rules,omitempty"`
 }
 
 func (s ModSecSettings) validate() error {
 	var errs []error
-	if s.Engine != nil {
-		errs = append(errs, s.Engine.Validate())
+	if s.ModSecEngine != nil {
+		errs = append(errs, s.ModSecEngine.Validate())
 	}
-	if s.RemovedRules != nil {
-		errs = append(errs, checkList(string(FieldModSecRemoveRule), *s.RemovedRules, maxRemovedRules))
+	if s.ModSecRemovedRules != nil {
+		errs = append(errs, checkList(string(FieldModSecRemoveRule), *s.ModSecRemovedRules, maxRemovedRules))
 	}
 	return errors.Join(errs...)
 }
 
 func (s ModSecSettings) diff(o ModSecSettings) []Field {
 	var out []Field
-	if !eqPtr(s.On, o.On) {
+	if !eqPtr(s.ModSec, o.ModSec) {
 		out = append(out, FieldModSecurity)
 	}
-	if !eqPtr(s.Engine, o.Engine) {
+	if !eqPtr(s.ModSecEngine, o.ModSecEngine) {
 		out = append(out, FieldModSecEngine)
 	}
-	if !eqList(s.RemovedRules, o.RemovedRules) {
+	if !eqList(s.ModSecRemovedRules, o.ModSecRemovedRules) {
 		out = append(out, FieldModSecRemoveRule)
 	}
 	return out
@@ -179,10 +179,10 @@ func resolveModSec(srv Server, u, d ModSecSettings) ModSecEffective {
 	s := srv.Defaults.ModSecSettings
 	a := srv.AccessFor
 	e := ModSecEffective{
-		On:     pick(a(FieldModSecurity), BuiltinModSecurity, s.On, u.On, d.On),
-		Engine: pick(a(FieldModSecEngine), BuiltinModSecEngine, s.Engine, u.Engine, d.Engine),
+		On:     pick(a(FieldModSecurity), BuiltinModSecurity, s.ModSec, u.ModSec, d.ModSec),
+		Engine: pick(a(FieldModSecEngine), BuiltinModSecEngine, s.ModSecEngine, u.ModSecEngine, d.ModSecEngine),
 	}
-	rr := pick(a(FieldModSecRemoveRule), nil, s.RemovedRules, u.RemovedRules, d.RemovedRules)
+	rr := pick(a(FieldModSecRemoveRule), nil, s.ModSecRemovedRules, u.ModSecRemovedRules, d.ModSecRemovedRules)
 	e.RemovedRules = Resolved[[]RuleID]{Value: rr.Value, From: rr.From}
 	if e.On.Value && !srv.ModSecurity.Allowed() {
 		e.On = Resolved[bool]{false, LayerServer}
@@ -205,7 +205,7 @@ func (e ModSecEffective) Validate() error {
 // while the server does not allow it (decision 42), as for the cache.
 // Switching it off or removing the value is always allowed.
 func clientMayChangeModSec(srv Server, f Field, after Settings) bool {
-	if f != FieldModSecurity || after.ModSecSettings.On == nil || !*after.ModSecSettings.On {
+	if f != FieldModSecurity || after.ModSec == nil || !*after.ModSec {
 		return true
 	}
 	return srv.ModSecurity.Allowed()

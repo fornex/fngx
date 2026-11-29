@@ -49,7 +49,7 @@ func TestRebuildModSecurity_S2(t *testing.T) {
 				t.Fatal(err)
 			}
 			m := model.ModeProxy
-			if err := e.store.SaveDomain("b.test", model.Settings{Mode: &m, ModSecSettings: model.ModSecSettings{On: &on}}); err != nil {
+			if err := e.store.SaveDomain("b.test", model.Settings{Mode: &m, ModSecSettings: model.ModSecSettings{ModSec: &on}}); err != nil {
 				t.Fatal(err)
 			}
 			rep := e.mustRun(baseFixture(), pipeline.Target{All: true})
@@ -82,7 +82,7 @@ func TestChange(t *testing.T) {
 			return nil, err
 		}
 		next := before
-		next.ModSecSettings.On = &on
+		next.ModSec = &on
 		if err := st.SaveDomain("b.test", next); err != nil {
 			return nil, err
 		}
@@ -108,7 +108,7 @@ func TestChange(t *testing.T) {
 	if !errors.Is(err, pipeline.ErrNotApplied) || !res.Changed || !res.Reverted {
 		t.Fatalf("failed reload: %+v %v", res, err)
 	}
-	if s, _ := e.store.LoadDomain("b.test"); s.ModSecSettings.On != nil {
+	if s, _ := e.store.LoadDomain("b.test"); s.ModSec != nil {
 		t.Fatal("change not undone")
 	}
 
@@ -117,7 +117,7 @@ func TestChange(t *testing.T) {
 	if err != nil || !res.Changed || res.Reverted || !res.Rebuild.Applied {
 		t.Fatalf("change: %+v %v", res, err)
 	}
-	if s, _ := e.store.LoadDomain("b.test"); s.ModSecSettings.On == nil || !*s.ModSecSettings.On {
+	if s, _ := e.store.LoadDomain("b.test"); s.ModSec == nil || !*s.ModSec {
 		t.Fatal("change not stored")
 	}
 

@@ -33,7 +33,7 @@ func writeTestFile(t *testing.T, p, data string) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil { //nolint:gosec // test path
 		t.Fatal(err)
 	}
 }
@@ -117,7 +117,7 @@ func TestModSecurityCommand(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.dir, "log", "modsecurity")); err != nil {
 		t.Fatalf("audit log directory: %v", err)
 	}
-	if b, err := os.ReadFile(filepath.Join(e.dir, "logrotate")); err != nil || !strings.Contains(string(b), "rotate 14") { //nolint:gosec // test file
+	if b, err := os.ReadFile(filepath.Join(e.dir, "logrotate")); err != nil || !strings.Contains(string(b), "rotate 14") {
 		t.Fatalf("logrotate file: %q %v", b, err)
 	}
 
@@ -162,8 +162,8 @@ func TestModSecurityCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ds, _ := st.LoadDomain("b.test"); ds.ModSecSettings.RemovedRules != nil {
-		t.Fatalf("restored rules still stored: %v", *ds.ModSecSettings.RemovedRules)
+	if ds, _ := st.LoadDomain("b.test"); ds.ModSecRemovedRules != nil {
+		t.Fatalf("restored rules still stored: %v", *ds.ModSecRemovedRules)
 	}
 	// Server default for domains without a choice (decision 42).
 	e.modsec(t, ExitOK, "set", "on", "server")
@@ -187,7 +187,7 @@ func TestModSecurityCommand(t *testing.T) {
 	if !res.Change.Reverted {
 		t.Fatalf("refused change: %+v", res)
 	}
-	if ds, _ := st.LoadDomain("b.test"); ds.ModSecSettings.On == nil || !*ds.ModSecSettings.On {
+	if ds, _ := st.LoadDomain("b.test"); ds.ModSec == nil || !*ds.ModSec {
 		t.Fatal("refused change was not undone")
 	}
 	writeTestFile(t, src, string(good))
