@@ -113,6 +113,7 @@ func TestTuningBuffers(t *testing.T) {
 		{ProxyBuffers: &two},
 		{ProxyBusyBuffers: sz("64k")},
 		{ProxyBufferSize: sz("32m"), ProxyBuffers: ptr(Buffers("4 32m"))},
+		{ProxyBuffers: ptr(Buffers("1024 16m"))},
 	} {
 		if err := res(ts); err == nil {
 			t.Errorf("%+v accepted", ts)

@@ -26,7 +26,8 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `state/http.conf` | Request limit zones of the domain states (U-14, [domain-state.md](domain-state.md)). Built-in only. |
 | `domains/<domain>/limit.conf` | Request limit of a request-limited domain, included in every location that passes requests to Apache or PHP-FPM. |
 | `domains/<domain>/redirect-http.conf`, `redirect-https.conf` | Redirects of the HTTP and HTTPS server: HTTP to HTTPS, www (U-8). See [Site features](#site-features-u-5-u-8). |
-| `domains/<domain>/site.conf` | Hotlink protection and directory listing of the domain (U-5), and its body limit and proxy values where they differ from the server's (U-2). |
+| `domains/<domain>/site.conf` | Hotlink protection and directory listing of the domain (U-5). |
+| `domains/<domain>/tuning-http.conf`, `tuning-https.conf` | Body limit and proxy values of the HTTP and HTTPS server where they differ from the server's (U-2). |
 
 A per-domain file exists only when its text is not empty. The files of one
 domain form one apply unit, so a broken domain does not block the others
@@ -273,19 +274,21 @@ customer decided on 29.11.2026: a body size of 2000m and proxy timeouts of
 The server's values are written once, in the `http` block of the main
 file; `proxy_http_version` moved there from `snippets/proxy.conf` so that a
 domain can override it. A domain whose value differs gets the directive at
-server level in its `site.conf`; locations inherit it. A directive the
-admin's rules (T-6) already set at server level is left out of
-`site.conf`, since nginx refuses a directive twice in one block; the
-admin's value applies. The buffer sizes must fit together as nginx
+server level in `domains/<domain>/tuning-http.conf` and
+`tuning-https.conf`, one per server block, included by the `site` helper;
+locations inherit it. A directive the admin's rules (T-6) of that block
+already set at server level is left out of the block's file, since nginx
+refuses a directive twice in one block; the admin's value applies there.
+The admin's rules are per scheme, so the two files can differ. The buffer sizes must fit together as nginx
 requires (`proxy_busy_buffers_size` at least `proxy_buffer_size` and one
 buffer, at most all buffers minus one; `proxy_temp_file_write_size` at
 least `proxy_buffer_size` and one buffer; a buffer at most
 `proxy_max_temp_file_size`, 1024m). The model checks this on the resolved
 values, taking nginx's defaults for the values that are not set (8 buffers
-of 4k, the busy and temp-file sizes twice the larger buffer): setting only
-`proxy_buffer_size 64k` is refused, because nginx would refuse it. A single
-buffer is limited to 16m, since nginx allocates the buffers for every
-request. `proxy_buffering off` also turns the proxy cache off; the
+of 4k, the page size on x86_64; the busy and temp-file sizes twice the
+larger buffer): setting only `proxy_buffer_size 64k` is refused, because
+nginx would refuse it. A buffer is limited to 16m and all of
+`proxy_buffers` to 256m, since nginx allocates them for every request. `proxy_buffering off` also turns the proxy cache off; the
 migration warns about it. nginx's own default body size of 1m would refuse uploads
 that Apache accepts.
 
@@ -395,6 +398,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].Limit` | Arg or nil | Include path of the request limit file of a request-limited domain (U-14). Use the `limit` helper in every location that passes requests to a backend. |
 | `.Servers[].Redirect` | Arg or nil | Include path of this server block's redirect file (U-8). Use the `site` helper. |
 | `.Servers[].Site` | Arg or nil | Include path of the domain's hotlink protection and listing file (U-5). Use the `site` helper. |
+| `.Servers[].Tuning` | Arg or nil | Include path of this block's body limit and proxy values that differ from the server's (U-2). Use the `site` helper. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |

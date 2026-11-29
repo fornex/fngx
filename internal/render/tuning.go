@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/product"
 )
 
 // Body limits and the tuning of requests to Apache (U-2). The server's
@@ -78,13 +79,44 @@ func tuningDirectives(e model.TuningEffective) []Directive {
 	return out
 }
 
+// TuningDomainData is the root of domains/<d>/tuning-<scheme>.conf.
+type TuningDomainData struct {
+	Product    Arg
+	Domain     Arg
+	Scheme     Arg
+	Directives []Directive
+}
+
+func tuningPath(d model.Domain, scheme string) string {
+	return domainDir(d) + "/tuning-" + scheme + ".conf"
+}
+
+// buildTuningDomain writes the tuning file of one server block, if the
+// block needs one, and returns its include path or nil. adminTexts are the
+// admin's rules of that block.
+func buildTuningDomain(s *Server, d *Domain, scheme string, adminTexts ...string) (*includeFile, *Arg, error) {
+	dirs := domainTuning(s, d, adminTexts...)
+	if len(dirs) == 0 {
+		return nil, nil, nil
+	}
+	text, err := execSite("tuning.conf.tmpl", &TuningDomainData{
+		Product: mustArg("product", product.Name), Domain: mustArg("server name", string(d.Name)),
+		Scheme: mustArg("scheme", scheme), Directives: dirs,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	p := tuningPath(d.Name, scheme)
+	return &includeFile{p, text}, argPtr(mustArg("include", p)), nil
+}
+
 // domainTuning returns the directives of d that differ from the server's.
 // The zero TuningEffective means "as the server", so a caller that sets no
 // tuning gets none. A directive the server sets and the domain leaves at the nginx default
 // cannot be expressed at server level and keeps the server's value; the
 // domain inherits the server layer, so this only happens when the caller
 // passes inconsistent inputs.
-func domainTuning(s *Server, d *Domain) []Directive {
+func domainTuning(s *Server, d *Domain, adminTexts ...string) []Directive {
 	if d.Settings.Tuning == (model.TuningEffective{}) {
 		return nil
 	}
@@ -92,7 +124,7 @@ func domainTuning(s *Server, d *Domain) []Directive {
 	for _, dir := range tuningDirectives(s.Tuning) {
 		srv[dir.Name.String()] = dir.key()
 	}
-	admin := adminServerDirectives(d.Admin)
+	admin := adminServerDirectives(adminTexts...)
 	var out []Directive
 	for _, dir := range tuningDirectives(d.Settings.Tuning) {
 		if srv[dir.Name.String()] != dir.key() && !admin[dir.Name.String()] {
@@ -103,15 +135,15 @@ func domainTuning(s *Server, d *Domain) []Directive {
 }
 
 // adminServerDirectives returns the names of the directives the admin's
-// rules (T-6) set at server level. A tuning directive the admin sets there
-// is left out of the domain's site.conf: both are at server level, and
-// nginx refuses a directive set twice in one block. The admin's value then
-// applies, as it did before the setting existed (Cpnginx's admin includes
-// often set client_max_body_size, for example). Text that does not parse is
-// left to nginx -t.
-func adminServerDirectives(a AdminRules) map[string]bool {
+// rules (T-6) of one server block set at server level. A tuning directive
+// the admin sets there is left out of the block's tuning file: both are at
+// server level, and nginx refuses a directive set twice in one block. The
+// admin's value then applies in that block, as it did before the setting
+// existed (Cpnginx's admin includes often set client_max_body_size, for
+// example). Text that does not parse is left to nginx -t.
+func adminServerDirectives(texts ...string) map[string]bool {
 	out := map[string]bool{}
-	for _, text := range []string{a.HTTPRewrite, a.HTTPInclude, a.HTTPSRewrite, a.HTTPSInclude} {
+	for _, text := range texts {
 		stmts, _, err := scanConf(text)
 		if err != nil {
 			continue

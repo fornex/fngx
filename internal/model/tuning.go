@@ -305,15 +305,16 @@ func (e TuningEffective) Validate() error {
 // Defaults nginx uses for the proxy buffers when they are not set
 // (https://nginx.org/en/docs/http/ngx_http_proxy_module.html): one memory
 // page for proxy_buffer_size and 8 pages for proxy_buffers. A page is 4k
-// on x86_64; a larger page only makes the defaults larger and the checks
-// below easier to pass, so 4k is the safe assumption.
+// on x86_64, the only architecture cPanel supports; on systems with larger
+// pages the defaults, and so the outcome of the checks, differ.
 const (
-	nginxPage           = int64(4 << 10)
-	nginxBufferCount    = 8
-	nginxMaxTempFileMax = int64(1024 << 20) // proxy_max_temp_file_size
-	// maxProxyBufferBytes bounds one proxy buffer: nginx allocates the
-	// buffers for every request.
-	maxProxyBufferBytes = int64(16 << 20)
+	nginxPage        = int64(4 << 10)
+	nginxBufferCount = 8
+	// maxProxyBufferBytes bounds one proxy buffer and maxProxyBuffersTotal
+	// all of them: nginx allocates the buffers for every request. The
+	// first also keeps a buffer below proxy_max_temp_file_size (1024m).
+	maxProxyBufferBytes  = int64(16 << 20)
+	maxProxyBuffersTotal = int64(256 << 20)
 )
 
 // checkBuffers checks the relations nginx enforces between the buffer
@@ -329,6 +330,12 @@ func checkBuffers(t TuningSettings) error {
 		n, _ := s.Bytes()
 		return n
 	}
+	show := func(s *Size, n int64) string {
+		if s != nil {
+			return string(*s)
+		}
+		return strconv.FormatInt(n, 10) + " bytes"
+	}
 	count, one := nginxBufferCount, nginxPage
 	if t.ProxyBuffers != nil {
 		c, sz, _ := t.ProxyBuffers.Parse()
@@ -339,13 +346,11 @@ func checkBuffers(t TuningSettings) error {
 	busy := bytes(t.ProxyBusyBuffers, 2*largest)
 	temp := bytes(t.ProxyTempFileSize, 2*largest)
 	var errs []error
-	for _, v := range []struct {
-		f Field
-		n int64
-	}{{FieldProxyBufferSize, bufSize}, {FieldProxyBuffers, one}} {
-		if v.n > maxProxyBufferBytes {
-			errs = append(errs, invalid(string(v.f), strconv.FormatInt(v.n, 10), "a buffer may be at most 16m"))
-		}
+	if bufSize > maxProxyBufferBytes {
+		errs = append(errs, invalid(string(FieldProxyBufferSize), show(t.ProxyBufferSize, bufSize), "may be at most 16m"))
+	}
+	if t.ProxyBuffers != nil && (one > maxProxyBufferBytes || int64(count)*one > maxProxyBuffersTotal) {
+		errs = append(errs, invalid(string(FieldProxyBuffers), string(*t.ProxyBuffers), "a buffer may be at most 16m, all of them at most 256m"))
 	}
 	// What nginx checks; the messages name the setting that was set, or the
 	// value nginx derives when it was not.
@@ -356,17 +361,14 @@ func checkBuffers(t TuningSettings) error {
 		return string(f) + " (nginx default: twice the larger of proxy_buffer_size and one of proxy_buffers)"
 	}
 	if busy < largest {
-		errs = append(errs, invalid(name(FieldProxyBusyBuffers, t.ProxyBusyBuffers != nil), strconv.FormatInt(busy, 10), "must be at least proxy_buffer_size and one of proxy_buffers"))
+		errs = append(errs, invalid(name(FieldProxyBusyBuffers, t.ProxyBusyBuffers != nil), show(t.ProxyBusyBuffers, busy), "must be at least proxy_buffer_size and one of proxy_buffers"))
 	}
 	if busy > int64(count-1)*one {
-		errs = append(errs, invalid(name(FieldProxyBusyBuffers, t.ProxyBusyBuffers != nil), strconv.FormatInt(busy, 10),
+		errs = append(errs, invalid(name(FieldProxyBusyBuffers, t.ProxyBusyBuffers != nil), show(t.ProxyBusyBuffers, busy),
 			fmt.Sprintf("must be at most the size of proxy_buffers minus one buffer (%d bytes with proxy_buffers %d x %d)", int64(count-1)*one, count, one)))
 	}
 	if temp < largest {
-		errs = append(errs, invalid(name(FieldProxyTempFileSize, t.ProxyTempFileSize != nil), strconv.FormatInt(temp, 10), "must be at least proxy_buffer_size and one of proxy_buffers"))
-	}
-	if largest > nginxMaxTempFileMax {
-		errs = append(errs, invalid(string(FieldProxyBufferSize), strconv.FormatInt(largest, 10), "must be at most proxy_max_temp_file_size (1024m)"))
+		errs = append(errs, invalid(name(FieldProxyTempFileSize, t.ProxyTempFileSize != nil), show(t.ProxyTempFileSize, temp), "must be at least proxy_buffer_size and one of proxy_buffers"))
 	}
 	return errors.Join(errs...)
 }

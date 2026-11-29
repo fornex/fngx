@@ -17,18 +17,23 @@ func TestTuningAdminDirectiveWins(t *testing.T) {
 	e := goldenEnv()
 	s := e.baseServer()
 	d := e.domain("example.com", model.ModeProxy)
+	d.TLS = e.tls("example.com")
 	d.Settings.Tuning = tuningEffective(model.Server{}, model.TuningSettings{
 		MaxBodySize: ptr(model.Size("10m")), ProxyReadTimeout: ptr(60),
 	})
+	// Only the HTTPS rules set it: the HTTP block keeps the domain's value.
 	d.Admin.HTTPSInclude = "client_max_body_size 100m;\nlocation = /x { proxy_read_timeout 5s; return 204; }\n"
-	site := unitFiles(t, r, &s, &d)[siteDomainPath(d.Name)]
-	if strings.Contains(site, "client_max_body_size") || !strings.Contains(site, "proxy_read_timeout 60s;") {
-		t.Errorf("site.conf:\n%s", site)
+	files := unitFiles(t, r, &s, &d)
+	if https := files[tuningPath(d.Name, "https")]; strings.Contains(https, "client_max_body_size") || !strings.Contains(https, "proxy_read_timeout 60s;") {
+		t.Errorf("tuning-https.conf:\n%s", https)
+	}
+	if http := files[tuningPath(d.Name, "http")]; !strings.Contains(http, "client_max_body_size 10m;") || !strings.Contains(http, "proxy_read_timeout 60s;") {
+		t.Errorf("tuning-http.conf:\n%s", http)
 	}
 	// Admin text that does not parse does not hide anything.
 	d.Admin.HTTPSInclude = "client_max_body_size 100m; {"
-	if site := unitFiles(t, r, &s, &d)[siteDomainPath(d.Name)]; !strings.Contains(site, "client_max_body_size 10m;") {
-		t.Errorf("unparsable admin text:\n%s", site)
+	if https := unitFiles(t, r, &s, &d)[tuningPath(d.Name, "https")]; !strings.Contains(https, "client_max_body_size 10m;") {
+		t.Errorf("unparsable admin text:\n%s", https)
 	}
 }
 

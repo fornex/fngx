@@ -96,6 +96,10 @@ type ServerData struct {
 	// helper.
 	Redirect *Arg
 	Site     *Arg
+	// Tuning is the include path of this block's body limit and proxy
+	// values that differ from the server's, or nil (U-2). Use the "site"
+	// helper.
+	Tuning *Arg
 }
 
 // ApacheData describes the backend (M-6).
@@ -293,6 +297,23 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	}
 	files = append(files, siteFiles...)
 	v.Media = media
+	tuneFile := func(scheme string, admin ...string) (*Arg, error) {
+		f, inc, err := buildTuningDomain(s, d, scheme, admin...)
+		if f != nil {
+			files = append(files, *f)
+		}
+		return inc, err
+	}
+	httpTuning, err := tuneFile("http", d.Admin.HTTPRewrite, d.Admin.HTTPInclude)
+	if err != nil {
+		return nil, nil, err
+	}
+	var httpsTuning *Arg
+	if d.TLS != nil {
+		if httpsTuning, err = tuneFile("https", d.Admin.HTTPSRewrite, d.Admin.HTTPSInclude); err != nil {
+			return nil, nil, err
+		}
+	}
 	file := func(name, text string) *Arg {
 		if strings.TrimSpace(text) == "" {
 			return nil
@@ -320,6 +341,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		Cache:        cacheServer,
 		Redirect:     httpRedirect,
 		Site:         siteInc,
+		Tuning:       httpTuning,
 	}
 	if v.Apache != nil {
 		httpSrv.Backend = &v.Apache.HTTP
@@ -343,6 +365,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			Cache:        cacheServer,
 			Redirect:     httpsRedirect,
 			Site:         siteInc,
+			Tuning:       httpsTuning,
 		}
 		if s.HTTP3 {
 			tlsSrv.QUIC = tlsSrv.Listen

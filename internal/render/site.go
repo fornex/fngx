@@ -20,9 +20,9 @@ import (
 //
 //	domains/<d>/redirect-http.conf   redirects of the HTTP server
 //	domains/<d>/redirect-https.conf  redirects of the HTTPS server
-//	domains/<d>/site.conf            hotlink protection, listing, and the
-//	                                 body limit and proxy values that
-//	                                 differ from the server's (U-2)
+//	domains/<d>/site.conf            hotlink protection and listing
+//	domains/<d>/tuning-http.conf     body limit and proxy values that
+//	domains/<d>/tuning-https.conf    differ from the server's (U-2)
 //
 // each written only when the domain needs it and included in the server
 // block by the "site" helper. The streaming locations come from the
@@ -55,9 +55,6 @@ type SiteDomainData struct {
 	HotlinkVar Arg
 	// Autoindex lists directories without an index file (nginx mode).
 	Autoindex bool
-	// Tuning lists the body limit and proxy directives whose value differs
-	// from the server's (U-2).
-	Tuning []Directive
 }
 
 // RedirectData is the root of domains/<d>/redirect-<scheme>.conf.
@@ -254,12 +251,11 @@ func buildSiteDomain(s *Server, d *Domain) (files []includeFile, site, httpRedir
 		Mode:       mustArg("mode", string(mode)),
 		HotlinkVar: siteVar("hotlink"),
 		Autoindex:  e.Autoindex.Value && mode == model.ModeNginx,
-		Tuning:     domainTuning(s, d),
 	}
 	if exts := s.Site.Values().HotlinkExtensions; e.Hotlink.Value && len(exts) > 0 {
 		data.Hotlink = argPtr(extRegex(exts))
 	}
-	if data.Hotlink != nil || data.Autoindex || len(data.Tuning) > 0 {
+	if data.Hotlink != nil || data.Autoindex {
 		text, err := execSite("site.conf.tmpl", data)
 		if err != nil {
 			return nil, nil, nil, nil, nil, err
@@ -347,7 +343,7 @@ func checkSite(e model.SiteEffective) error {
 func checkSiteIncluded(out []byte, v *VhostData) error {
 	need := false
 	for _, srv := range v.Servers {
-		need = need || srv.Site != nil || srv.Redirect != nil
+		need = need || srv.Site != nil || srv.Redirect != nil || srv.Tuning != nil
 	}
 	if !need {
 		return nil
@@ -360,7 +356,7 @@ func checkSiteIncluded(out []byte, v *VhostData) error {
 		return fmt.Errorf("%d server blocks, want %d (one per scheme)", servers, len(v.Servers))
 	}
 	for b, srv := range v.Servers {
-		for _, inc := range []*Arg{srv.Redirect, srv.Site} {
+		for _, inc := range []*Arg{srv.Redirect, srv.Site, srv.Tuning} {
 			if inc == nil {
 				continue
 			}
