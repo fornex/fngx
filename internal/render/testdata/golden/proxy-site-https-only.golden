@@ -4,6 +4,9 @@ set $fngx_redirect https://$host;
 if ($uri ~ "^/\.well-known/") {
     set $fngx_redirect "";
 }
+if ($request_uri ~ "^/\.well-known/") {
+    set $fngx_redirect "";
+}
 if ($fngx_redirect) {
     return 301 $fngx_redirect$request_uri;
 }

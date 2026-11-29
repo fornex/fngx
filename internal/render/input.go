@@ -202,6 +202,12 @@ type Domain struct {
 type TLS struct {
 	Cert string // certificate chain, PEM
 	Key  string // private key, PEM
+	// Names are the names the certificate is valid for (its subject
+	// alternative names), when the caller knows them. The HTTPS redirect
+	// (U-8) then sends only these names to HTTPS, so a name the
+	// certificate lacks (for example a parked domain that failed AutoSSL)
+	// keeps working over HTTP. nil sends every name.
+	Names []model.Domain
 	// Version identifies the content of the files, for example a hash.
 	// nginx reads the certificate only when it starts or reloads, and a
 	// new certificate in the same file leaves the configuration text as
@@ -477,6 +483,13 @@ func (d *Domain) Validate(s *Server) error {
 		add(checkPath("certificate", d.TLS.Cert))
 		add(checkPath("certificate key", d.TLS.Key))
 		add(checkCertVersion(d.TLS.Version))
+		if len(d.TLS.Names) > 2*maxAliases {
+			add(fmt.Errorf("certificate names: more than %d", 2*maxAliases))
+		}
+		for _, n := range d.TLS.Names {
+			// A wildcard name is only compared, never printed.
+			add(model.Domain(strings.TrimPrefix(string(n), "*.")).Validate())
+		}
 	}
 	add(checkServiceNames(d.ServiceNames))
 	mode := d.Settings.Mode.Value

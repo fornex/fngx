@@ -15,6 +15,9 @@ if ($host = www.parked.example) {
 if ($uri ~ "^/\.well-known/") {
     set $fngx_redirect "";
 }
+if ($request_uri ~ "^/\.well-known/") {
+    set $fngx_redirect "";
+}
 if ($fngx_redirect) {
     return 301 $fngx_redirect$request_uri;
 }
@@ -28,6 +31,9 @@ if ($host = www.parked.example) {
     set $fngx_redirect https://parked.example;
 }
 if ($uri ~ "^/\.well-known/") {
+    set $fngx_redirect "";
+}
+if ($request_uri ~ "^/\.well-known/") {
     set $fngx_redirect "";
 }
 if ($fngx_redirect) {

@@ -20,6 +20,9 @@ if ($host = example.org) {
 if ($uri ~ "^/\.well-known/") {
     set $fngx_redirect "";
 }
+if ($request_uri ~ "^/\.well-known/") {
+    set $fngx_redirect "";
+}
 if ($fngx_redirect) {
     return 301 $fngx_redirect$request_uri;
 }
@@ -30,6 +33,9 @@ if ($host = example.org) {
     set $fngx_redirect https://www.example.org;
 }
 if ($uri ~ "^/\.well-known/") {
+    set $fngx_redirect "";
+}
+if ($request_uri ~ "^/\.well-known/") {
     set $fngx_redirect "";
 }
 if ($fngx_redirect) {
@@ -78,11 +84,11 @@ server {
 
     location / {
         try_files $uri $uri/ =404;
-    }
 
-    location ~* \.mp4$ {
-        mp4;
-        try_files $uri =404;
+        location ~* \.mp4$ {
+            mp4;
+            try_files $uri =404;
+        }
     }
 
     location ~ \.php$ {
@@ -119,11 +125,11 @@ server {
 
     location / {
         try_files $uri $uri/ =404;
-    }
 
-    location ~* \.mp4$ {
-        mp4;
-        try_files $uri =404;
+        location ~* \.mp4$ {
+            mp4;
+            try_files $uri =404;
+        }
     }
 
     location ~ \.php$ {

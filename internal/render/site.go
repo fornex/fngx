@@ -150,18 +150,68 @@ func buildRedirect(s *Server, d *Domain, scheme string, toHTTPS bool) *RedirectD
 		Scheme:  mustArg("scheme", scheme),
 		Var:     siteVar("redirect"),
 	}
-	if toHTTPS {
+	covered := func(model.Domain) bool { return true }
+	if toHTTPS && d.TLS.Names != nil {
+		covered = func(n model.Domain) bool { return certCovers(d.TLS.Names, n) }
+	}
+	allCovered := true
+	for _, n := range names {
+		allCovered = allCovered && covered(n)
+	}
+	if toHTTPS && allCovered {
 		rd.Default = argPtr(rawArg("https://$host" + suffix))
 	}
 	for _, n := range names {
-		if t, ok := targets[n]; ok {
-			rd.Names = append(rd.Names, RedirectName{
-				From: mustArg("server name", string(n)),
-				To:   mustArg("redirect target", to+"://"+string(t)+suffix),
-			})
+		t, www := targets[n]
+		if !www {
+			t = n
+		}
+		switch {
+		case scheme == "http" && toHTTPS && !allCovered:
+			// Only names the certificate covers go to HTTPS, each to its
+			// final name when that is covered too; the others keep HTTP.
+			if !covered(n) {
+				if www {
+					rd.Names = append(rd.Names, redirectName(n, "http", t, portSuffix("http", s.HTTPPort)))
+				}
+				continue
+			}
+			if !covered(t) {
+				t = n
+			}
+			rd.Names = append(rd.Names, redirectName(n, "https", t, suffix))
+		case www:
+			rd.Names = append(rd.Names, redirectName(n, to, t, suffix))
 		}
 	}
+	if rd.Default == nil && len(rd.Names) == 0 {
+		return nil
+	}
 	return rd
+}
+
+func redirectName(from model.Domain, scheme string, to model.Domain, suffix string) RedirectName {
+	return RedirectName{
+		From: mustArg("server name", string(from)),
+		To:   mustArg("redirect target", scheme+"://"+string(to)+suffix),
+	}
+}
+
+// certCovers reports whether a certificate for names is valid for n: an
+// exact name, or a wildcard "*.<parent>" for one label below the parent
+// (RFC 6125 section 6.4.3, the form certificate authorities issue).
+func certCovers(names []model.Domain, n model.Domain) bool {
+	for _, c := range names {
+		if c == n {
+			return true
+		}
+		if parent, ok := strings.CutPrefix(string(c), "*."); ok {
+			if label, rest, ok := strings.Cut(string(n), "."); ok && label != "" && rest == parent {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // buildSiteDomain returns the per-domain site files of d, the include path
@@ -211,20 +261,32 @@ func buildSiteDomain(s *Server, d *Domain) (files []includeFile, site, httpRedir
 			return nil, nil, nil, nil, nil, err
 		}
 	}
-	if mode == model.ModeHybrid || mode == model.ModeNginx {
-		m := &MediaData{Fallback: mustArg("fallback", "=404")}
-		if mode == model.ModeHybrid {
-			m.Fallback = mustArg("fallback", "@backend")
+	// Streaming applies to files nginx serves: in hybrid mode only to the
+	// extensions of the static list, so an admin who leaves "mp4" out to
+	// have Apache (and its .htaccess) serve such files is not overruled;
+	// in nginx mode only under the default "location /", which an
+	// application template replaces.
+	serves := func(ext string) bool {
+		switch mode {
+		case model.ModeHybrid:
+			return slices.Contains(s.StaticExtensions, ext)
+		case model.ModeNginx:
+			return d.Settings.AppTemplate.Value == model.TemplateNone || d.Settings.AppTemplate.Value == ""
 		}
-		if e.MP4.Value {
-			m.Locations = append(m.Locations, MediaLocation{Regex: rawArg(`\.mp4$`), Directive: mustArg("directive", "mp4")})
-		}
-		if e.FLV.Value {
-			m.Locations = append(m.Locations, MediaLocation{Regex: rawArg(`\.flv$`), Directive: mustArg("directive", "flv")})
-		}
-		if len(m.Locations) > 0 {
-			media = m
-		}
+		return false
+	}
+	m := &MediaData{Fallback: mustArg("fallback", "=404")}
+	if mode == model.ModeHybrid {
+		m.Fallback = mustArg("fallback", "@backend")
+	}
+	if e.MP4.Value && serves("mp4") {
+		m.Locations = append(m.Locations, MediaLocation{Regex: rawArg(`\.mp4$`), Directive: mustArg("directive", "mp4")})
+	}
+	if e.FLV.Value && serves("flv") {
+		m.Locations = append(m.Locations, MediaLocation{Regex: rawArg(`\.flv$`), Directive: mustArg("directive", "flv")})
+	}
+	if len(m.Locations) > 0 {
+		media = m
 	}
 	return files, site, httpRedirect, httpsRedirect, media, nil
 }

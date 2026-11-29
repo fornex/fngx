@@ -9,7 +9,13 @@ request that needs both redirects gets one 301 to its final address.
 /.well-known/ is never redirected: AutoSSL and other certificate checks
 fetch files there over plain HTTP (cPanel documents
 /.well-known/acme-challenge/, /.well-known/pki-validation/ and
-/.well-known/cpanel-dcv/; docs/discovery/cpanel.md, section 8).
+/.well-known/cpanel-dcv/; docs/discovery/cpanel.md, section 8). $uri covers
+encoded forms, $request_uri the second pass of the server-level directives
+after an internal redirect (try_files falling back to /index.php, for
+example), when $uri no longer starts with /.well-known/.
+
+With the certificate's names known (TLS.Names), only names it covers go to
+HTTPS; otherwise every name of the block does.
 
 Directive references:
   set, if, return: https://nginx.org/en/docs/http/ngx_http_rewrite_module.html
@@ -27,6 +33,9 @@ if ($host = {{.From}}) {
 }
 {{- end}}
 if ($uri ~ "^/\.well-known/") {
+    set {{.Var}} "";
+}
+if ($request_uri ~ "^/\.well-known/") {
     set {{.Var}} "";
 }
 if ({{.Var}}) {

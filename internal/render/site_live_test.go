@@ -36,7 +36,8 @@ func TestSiteLive(t *testing.T) {
 	}))
 
 	s := te.baseServer()
-	s.StaticExtensions = []string{"txt"}
+	// mp4 is not in the static list: hybrid domains leave .mp4 to Apache.
+	s.StaticExtensions = []string{"txt", "flv"}
 
 	proxy := te.domain("site.example", model.ModeProxy)
 	proxy.Aliases = []model.Domain{"www.site.example", "parked.example", "www.parked.example"}
@@ -52,6 +53,9 @@ func TestSiteLive(t *testing.T) {
 
 	listing := te.domain("list.example", model.ModeNginx)
 	listing.Settings.Site = siteEffective(model.SiteSettings{Autoindex: ptr(true), FLV: ptr(true)})
+	// A client prefix location keeps its files: the streaming locations
+	// must not bypass its deny.
+	listing.Client = parseClientRules(t, "location /private/ { deny all; }\n")
 	plain := te.domain("plain.example", model.ModeNginx)
 	plain.Settings.Site = siteEffective(model.SiteSettings{MP4: ptr(false)})
 
@@ -65,6 +69,8 @@ func TestSiteLive(t *testing.T) {
 		writeFile(t, filepath.Join(d.DocRoot, "v.flv"), flv)
 		writeFile(t, filepath.Join(d.DocRoot, "v.mp4"), "not really an mp4 file")
 	}
+	writeFile(t, filepath.Join(listing.DocRoot, "private", "v.mp4"), "secret")
+	writeFile(t, filepath.Join(listing.DocRoot, "private", "v.flv"), "secret")
 	res, err := r.All(&s, domains)
 	if err != nil || len(res.Failed) > 0 {
 		t.Fatal(err, res.Failed)
@@ -170,8 +176,13 @@ func TestSiteLive(t *testing.T) {
 	}
 	expect(t, c, httpURL("list.example", "/v.mp4"), 200, "not really an mp4 file")
 	expect(t, c, httpURL("plain.example", "/v.mp4?start=1"), 200, "not really an mp4 file")
-	// Hybrid: a missing streaming file goes to Apache.
+	// Hybrid: a missing streaming file goes to Apache, and so does an
+	// extension that is not in the static list.
 	expect(t, c, httpURL("www.towww.example", "/none.flv"), 200, "apache www.towww.example /none.flv")
+	expect(t, c, httpURL("www.towww.example", "/v.mp4"), 200, "apache www.towww.example /v.mp4")
+	// nginx mode: the client's deny wins over the streaming locations.
+	expect(t, c, httpURL("list.example", "/private/v.mp4"), 403, "")
+	expect(t, c, httpURL("list.example", "/private/v.flv?start=2"), 403, "")
 
 	if t.Failed() {
 		if log, err := os.ReadFile(filepath.Join(te.work, "logs", "error.log")); err == nil {

@@ -48,7 +48,7 @@ the nginx documentation; the templates link the pages they rely on.
   included in place of the default `location /`.
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
   `firewall`, `firewall_http`, `cache`, `cache_http`, `site`, `media`,
-  `includes`, `proxy`, `limit`.
+  `media_nested`, `includes`, `proxy`, `limit`.
 - `state/blocked.conf.tmpl`: a blocked domain (U-16) whatever its mode:
   every name answers 444 ([domain-state.md](domain-state.md)). It cannot be
   replaced by a custom template.
@@ -105,8 +105,9 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
 - Likewise `{{template "site" .}}` in every server block, after `cache` and
   before the admin and client includes (U-5, U-8). Rendering fails for a
   domain with a redirect, hotlink protection or listing if a server block
-  lacks it. `{{template "media" $}}` adds the MP4 and FLV streaming
-  locations; it is not enforced, because without it the files are still
+  lacks it. `{{template "media" $}}` (server level, hybrid) or
+  `{{template "media_nested" $}}` (inside `location /`, nginx mode) adds
+  the MP4 and FLV streaming locations; it is not enforced, because without it the files are still
   served, only without seeking.
 - For a request-limited domain (U-14, [domain-state.md](domain-state.md)),
   every block with `proxy_pass`, `fastcgi_pass` (or another `*_pass`) must
@@ -279,7 +280,7 @@ customer decided on 29.11.2026: everything off except MP4.
 | `www_redirect` | `none`, `to_bare`, `to_www` | `none` | `www.<name>` redirects to `<name>` (or the reverse), for each pair of names the domain has: the primary name, its aliases and parked domains. A name whose pair is missing is not redirected, so a redirect never leaves the domain's names. |
 | `hotlink` | bool | off | A request for a file with one of the hotlink extensions gets `403` when its `Referer` names a site other than the domain's own names. No `Referer` passes. |
 | `autoindex` | bool | off | nginx mode: a directory without an index file is listed ([autoindex](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html)); otherwise it answers 403. In proxy and hybrid mode Apache answers for directories, as with Cpnginx in hybrid ([behaviour](discovery/cpnginx-behaviour.md)). |
-| `mp4`, `flv` | bool | on, off | Hybrid and nginx mode: `.mp4` and `.flv` files that nginx serves support seeking with the `start` argument ([mp4](https://nginx.org/en/docs/http/ngx_http_mp4_module.html), [flv](https://nginx.org/en/docs/http/ngx_http_flv_module.html)). In hybrid mode such a file is served by nginx even if its extension is not in the static list; a missing one goes to Apache. Proxy mode leaves the files to Apache. |
+| `mp4`, `flv` | bool | on, off | `.mp4` and `.flv` files that nginx serves support seeking with the `start` argument ([mp4](https://nginx.org/en/docs/http/ngx_http_mp4_module.html), [flv](https://nginx.org/en/docs/http/ngx_http_flv_module.html)): in hybrid mode when the extension is in the static list (a missing file goes to Apache), in nginx mode under the default `location /` (not with an application template, which replaces it). In nginx mode the locations are nested in `location /`, so a longer prefix location of the admin or client, such as one that denies a directory, keeps its files. In hybrid mode they are at server level, like the static location, so that they do not inherit the request limit of `location /` (U-14). Proxy mode leaves the files to Apache. |
 | `fw_xss_header` | bool | off | Sends `X-XSS-Protection: 1; mode=block` unless the response already has the header; part of the firewall file (S-6 row 22, [firewall.md](firewall.md)). |
 
 The hotlink extensions are a server setting, `site.hotlink_extensions` in
@@ -291,12 +292,22 @@ How it is built:
 - Redirects and hotlink protection are `if` blocks at server level, so they
   run before a location is chosen, in every mode, and before the admin and
   client rules (rewrite-module directives at server level run in order).
-  They come after the firewall, so a refused request is not redirected.
+  They come after the firewall's request filters (addresses, methods,
+  signatures), so a request those refuse is not redirected. The firewall's
+  request and connection limits run in a later phase, so a request over a
+  limit is still redirected.
 - The redirect target is collected in a variable, `$<product>_redirect`, and
   the redirect happens once: `http://www.example.com/x` with both redirects
   on goes straight to `https://example.com/x`. `/.well-known/` is never
   redirected, so AutoSSL and other certificate checks over plain HTTP keep
-  working ([cpanel.md](discovery/cpanel.md), section 8). cPanel's service
+  working ([cpanel.md](discovery/cpanel.md), section 8); the check looks at
+  `$request_uri` as well, because server-level directives run again after
+  an internal redirect.
+- The HTTPS redirect sends every name of the block to HTTPS, unless the
+  caller passes the certificate's names (`render.TLS.Names`): then only the
+  names the certificate covers (exact or one-label wildcard) are
+  redirected, so a parked domain or `mail.` name that AutoSSL left out keeps
+  working over HTTP. The cPanel adapter does not pass them yet. cPanel's service
   subdomains (`cpanel.`, `webmail.` ...) are separate Apache virtual hosts,
   not names of the domain's server block, so they are never redirected.
 - Hotlink protection uses `valid_referers none blocked server_names`
@@ -350,7 +361,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.App` | Arg or nil | Include path of the selected application template (nginx mode). |
 | `.FirewallHTTP` | Arg or nil | Include path of the domain's http-level firewall file (its own address list); goes outside the server blocks. Use the `firewall_http` helper. |
 | `.CacheHTTP` | Arg or nil | Include path of the domain's http-level cache file (cache directory and keys zone, browser expiry map); goes outside the server blocks. Use the `cache_http` helper. |
-| `.Media` | object or nil | MP4 and FLV streaming, in hybrid and nginx mode when either is on (U-5). Use the `media` helper. |
+| `.Media` | object or nil | MP4 and FLV streaming, in hybrid mode for extensions of the static list and in nginx mode without an application template, when either is on (U-5). Use the `media` helper (hybrid) or `media_nested` inside `location /` (nginx). |
 | `.Media.Locations[].Regex` | Arg | Location regex, for `location ~* {{.Regex}}`. |
 | `.Media.Locations[].Directive` | Arg | `mp4` or `flv`. |
 | `.Media.Fallback` | Arg | Last `try_files` parameter: `@backend` in hybrid mode, `=404` in nginx mode. |

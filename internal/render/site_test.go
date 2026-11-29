@@ -144,3 +144,77 @@ func TestSiteIncludedCustom(t *testing.T) {
 		t.Errorf("missing site include not refused: %v", err)
 	}
 }
+
+// U-8: with the certificate's names known, only covered names go to HTTPS.
+func TestCertCovers(t *testing.T) {
+	names := []model.Domain{"example.com", "www.example.com", "*.shop.example"}
+	for n, want := range map[model.Domain]bool{
+		"example.com": true, "www.example.com": true, "mail.example.com": false,
+		"a.shop.example": true, "shop.example": false, "a.b.shop.example": false,
+	} {
+		if got := certCovers(names, n); got != want {
+			t.Errorf("%s: %v, want %v", n, got, want)
+		}
+	}
+}
+
+func TestRedirectCertNames(t *testing.T) { // U-8
+	r := newRenderer(t)
+	e := goldenEnv()
+	s := e.baseServer()
+	d := e.domain("example.com", model.ModeProxy)
+	d.Aliases = []model.Domain{"www.example.com", "mail.example.com", "parked.example", "www.parked.example"}
+	d.TLS = e.tls("example.com")
+	d.TLS.Names = []model.Domain{"example.com", "www.example.com", "parked.example"}
+	d.Settings.Site = siteEffective(model.SiteSettings{HTTPSRedirect: ptr(true), WWWRedirect: ptr(model.WWWToBare)})
+	http := unitFiles(t, r, &s, &d)[redirectPath(d.Name, "http")]
+	for _, want := range []string{
+		"if ($host = example.com) {\n    set $fngx_redirect https://example.com;",
+		"if ($host = www.example.com) {\n    set $fngx_redirect https://example.com;",
+		"if ($host = parked.example) {\n    set $fngx_redirect https://parked.example;",
+		// Not covered: stays on HTTP, but the www redirect still applies.
+		"if ($host = www.parked.example) {\n    set $fngx_redirect http://parked.example;",
+	} {
+		if !strings.Contains(http, want) {
+			t.Errorf("missing %q in:\n%s", want, http)
+		}
+	}
+	if strings.Contains(http, "$host;") || strings.Contains(http, "mail.example.com") {
+		t.Errorf("uncovered name redirected:\n%s", http)
+	}
+	// All names covered: the compact form.
+	d.TLS.Names = []model.Domain{"example.com", "*.example.com", "parked.example", "www.parked.example"}
+	if http := unitFiles(t, r, &s, &d)[redirectPath(d.Name, "http")]; !strings.Contains(http, "set $fngx_redirect https://$host;") {
+		t.Errorf("covered names not redirected with $host:\n%s", http)
+	}
+	// N-6: certificate names are validated.
+	d.TLS.Names = []model.Domain{"bad name"}
+	if _, err := r.Domain(&s, &d); err == nil {
+		t.Error("bad certificate name accepted")
+	}
+}
+
+// U-5: streaming only for files nginx serves: the static list in hybrid
+// mode, the default location in nginx mode.
+func TestMediaScope(t *testing.T) {
+	r := newRenderer(t)
+	e := goldenEnv()
+	s := e.baseServer()
+	s.StaticExtensions = []string{"png", "flv"}
+	d := e.domain("example.com", model.ModeHybrid)
+	d.Settings.Site = siteEffective(model.SiteSettings{FLV: ptr(true)})
+	v := unitFiles(t, r, &s, &d)[vhostPath(d.Name)]
+	if strings.Contains(v, "mp4;") || !strings.Contains(v, "    location ~* \\.flv$ {\n        flv;") {
+		t.Errorf("hybrid streaming not limited to the static list:\n%s", v)
+	}
+	d = e.domain("example.com", model.ModeNginx)
+	d.Settings.AppTemplate.Value = "generic-php"
+	d.Settings.Site = siteEffective(model.SiteSettings{FLV: ptr(true)})
+	if v := unitFiles(t, r, ptr(e.baseServer()), &d)[vhostPath(d.Name)]; strings.Contains(v, "mp4;") || strings.Contains(v, "flv;") {
+		t.Errorf("streaming with an application template:\n%s", v)
+	}
+	d.Settings.AppTemplate.Value = model.TemplateNone
+	if v := unitFiles(t, r, ptr(e.baseServer()), &d)[vhostPath(d.Name)]; !strings.Contains(v, "        location ~* \\.mp4$ {\n            mp4;") {
+		t.Errorf("nginx mode streaming not nested in location /:\n%s", v)
+	}
+}

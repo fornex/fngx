@@ -375,7 +375,7 @@ func (p *Plan) siteSwitches(v Values, dom string, ss *model.SiteSettings) {
 		// Only "none" has been observed (docs/discovery/cpnginx-settings.md);
 		// the spelling of the other two values of the form is not known, so
 		// they are reported instead of guessed.
-		if strings.TrimSpace(s) == "none" || s == "" {
+		if sameSetting(strings.TrimSpace(strings.ToLower(s)), "none") || s == "" {
 			ss.WWWRedirect = ptr(model.WWWNone)
 		} else {
 			p.note(LevelError, dom, "WWW_REDIRECTION", "value %q is not known to the migration; not moved, set www_redirect (to_bare or to_www) by hand", short(s))
