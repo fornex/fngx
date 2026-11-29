@@ -299,7 +299,7 @@ func TestVersionsAndSignedBy(t *testing.T) {
 	if PinnedSHA256(DefaultVersion) == "" || CheckVersion(LatestPinned()) != nil {
 		t.Error("DefaultVersion is not pinned")
 	}
-	if compareVersions("4.9.0", "4.25.2") >= 0 || compareVersions("4.31.0", "4.25.2") <= 0 {
+	if CompareVersions("4.9.0", "4.25.2") >= 0 || CompareVersions("4.31.0", "4.25.2") <= 0 {
 		t.Error("compareVersions")
 	}
 	fpr := KeyFingerprint
@@ -318,7 +318,7 @@ func TestVersionsAndSignedBy(t *testing.T) {
 
 // TestFetchPinnedLive downloads the pinned releases from GitHub and checks
 // them against the pins and the real signing key. It needs the network and
-// runs only with FNGX_CRS_LIVE set (CI sets it in the ModSecurity job).
+// runs only with FNGX_CRS_LIVE set (the main CI job sets it).
 func TestFetchPinnedLive(t *testing.T) {
 	if os.Getenv("FNGX_CRS_LIVE") == "" {
 		t.Skip("FNGX_CRS_LIVE not set")

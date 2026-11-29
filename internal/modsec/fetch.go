@@ -230,7 +230,14 @@ func (f *Fetcher) verify(ctx context.Context, data, sig []byte) error {
 	if err != nil {
 		return fmt.Errorf("crs: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(home) }()
+	defer func() {
+		// gpg 2.4 may start keyboxd or gpg-agent for the home directory;
+		// they would keep running after it is gone.
+		if gc, err := exec.LookPath(filepath.Join(filepath.Dir(gpg), "gpgconf")); err == nil {
+			_ = exec.Command(gc, "--homedir", home, "--kill", "all").Run() //nolint:gosec // fixed arguments
+		}
+		_ = os.RemoveAll(home)
+	}()
 	key, fpr := trimKey(), KeyFingerprint
 	if f.Key != nil {
 		key, fpr = f.Key, f.Fingerprint

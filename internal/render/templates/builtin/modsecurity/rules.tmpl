@@ -2,7 +2,9 @@
 ModSecurity configuration loaded once at http level (S-1 to S-4,
 docs/modsecurity.md). It is ModSecurity's own language, not nginx's; the
 generator places it in one "modsecurity_rules" string, so it must contain
-no single quote and no backslash (checked). The engine itself is switched
+no single quote and no backslash, and stay below nginx's limit of 4096 bytes
+for one parameter (both checked). The removed rules follow in directives of
+their own (http.conf.tmpl). The engine itself is switched
 per domain (domain.tmpl): with SecRuleEngine unset here it is off.
 
 References:
@@ -55,7 +57,3 @@ SecAction "id:900000,phase:1,pass,t:none,nolog,setvar:tx.blocking_paranoia_level
 SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_threshold={{.InboundThreshold}},setvar:tx.outbound_anomaly_score_threshold={{.OutboundThreshold}}"
 SecAction "id:900990,phase:1,pass,t:none,nolog,setvar:tx.crs_setup_version={{.SetupVersion}}"
 Include {{.CRSRules}}
-{{- with .Removed}}
-# Rules removed for every domain (decision 43).
-SecRuleRemoveById{{range .}} {{.}}{{end}}
-{{- end}}

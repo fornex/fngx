@@ -4,6 +4,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -202,13 +203,56 @@ func (e ModSecEffective) Validate() error {
 }
 
 // clientMayChangeModSec refuses to let the client switch ModSecurity on
-// while the server does not allow it (decision 42), as for the cache.
-// Switching it off or removing the value is always allowed.
-func clientMayChangeModSec(srv Server, f Field, after Settings) bool {
-	if f != FieldModSecurity || after.ModSec == nil || !*after.ModSec {
-		return true
+// while the server does not allow it (decision 42), as for the cache;
+// switching it off or removing the value is always allowed. A rule the
+// client removes must pass ClientMayRemove (decision 43); entries already
+// in the stored layer, which the admin may have written, are kept.
+func clientMayChangeModSec(srv Server, f Field, before, after Settings) bool {
+	switch f {
+	case FieldModSecurity:
+		return after.ModSec == nil || !*after.ModSec || srv.ModSecurity.Allowed()
+	case FieldModSecRemoveRule:
+		if after.ModSecRemovedRules == nil {
+			return true
+		}
+		var had []RuleID
+		if before.ModSecRemovedRules != nil {
+			had = *before.ModSecRemovedRules
+		}
+		for _, id := range *after.ModSecRemovedRules {
+			if !slices.Contains(had, id) && ClientMayRemove(id) != nil {
+				return false
+			}
+		}
 	}
-	return srv.ModSecurity.Allowed()
+	return true
+}
+
+// Rules the client may not remove (decision 43: "only by rule numbers"):
+// below 100000 are the server's local rules, the generator's own among
+// them; the CRS setup and initialization (900000-901999) and the anomaly
+// evaluation and blocking rules (949000-949999, 959000-959999,
+// 980000-980999) would switch the whole rule set off for the domain
+// (https://coreruleset.org/docs/5-development/5-4-rule_ids/).
+var clientProtected = [][2]int{{1, 99999}, {900000, 901999}, {949000, 949999}, {959000, 959999}, {980000, 980999}}
+
+// ClientMayRemove reports why the client may not remove rule id, or nil:
+// the client removes single rules, not ranges, and none of the protected
+// rules (decision 43).
+func ClientMayRemove(id RuleID) error {
+	first, last, err := id.Range()
+	if err != nil {
+		return err
+	}
+	if first != last {
+		return invalid("rule id", string(id), "the client removes single rules, not ranges")
+	}
+	for _, p := range clientProtected {
+		if first >= p[0] && first <= p[1] {
+			return invalid("rule id", string(id), fmt.Sprintf("rules %d to %d cannot be removed by the client", p[0], p[1]))
+		}
+	}
+	return nil
 }
 
 // Anomaly scoring limits of the OWASP CRS. A request (or response) whose

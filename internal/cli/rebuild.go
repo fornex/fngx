@@ -76,8 +76,10 @@ func (p *paths) modsecInput(context.Context) (*render.ModSecInput, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(filepath.Dir(p.modsecLog)); err != nil {
-		return nil, fmt.Errorf("the audit log directory is missing (%w); run \"%s modsecurity crs install\"", err, product.Name)
+	// nginx -t fails when the audit log's directory is missing; a cleaned
+	// up /var/log must not switch ModSecurity off for every domain.
+	if err := os.MkdirAll(filepath.Dir(p.modsecLog), 0o750); err != nil {
+		return nil, fmt.Errorf("the audit log directory: %w", err)
 	}
 	return &render.ModSecInput{Module: mod, CRS: in.Dir, CRSVersion: in.Version, AuditLog: p.modsecLog}, nil
 }

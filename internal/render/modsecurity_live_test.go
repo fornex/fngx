@@ -134,8 +134,15 @@ func TestModSecurityLive(t *testing.T) {
 		h.CloseIdleConnections()
 		time.Sleep(300 * time.Millisecond)
 	}
+	// nginx starts with ModSecurity not allowed (S-3), then a reload
+	// loads the module (decision 42).
+	s.ModSecurity.Enabled = nil
 	apply1()
 	startNginx(t, te)
+	u0 := fmt.Sprintf("http://on.example:%d/?q=%%3Cscript%%3Ealert(1)%%3C%%2Fscript%%3E", te.httpPort)
+	expect(t, h, u0, 200, "apache on.example got 0 bytes")
+	s.ModSecurity.Enabled = ptr(true)
+	apply1()
 
 	u := func(host, p string) string { return fmt.Sprintf("http://%s:%d%s", host, te.httpPort, p) }
 	const xss = "/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E"
@@ -265,6 +272,12 @@ func TestModSecCheckConfigLive(t *testing.T) {
 	}
 	if err := check(); err != nil {
 		t.Fatalf("good release: %v", err)
+	}
+	// The longest server list the model accepts (decision 43).
+	rules := longestRules()
+	s.ModSecurity.RemovedRules = &rules
+	if err := check(); err != nil {
+		t.Fatalf("longest server list: %v", err)
 	}
 	writeFile(t, filepath.Join(crs.Dir, "rules", "ZZZ-BROKEN.conf"), "SecNoSuchDirective On\n")
 	if err := check(); err == nil {

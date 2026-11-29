@@ -3,6 +3,7 @@
 package render
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -224,5 +225,58 @@ func TestModSecCheckConfig(t *testing.T) {
 	s.ModSec = nil
 	if _, err := ModSecCheckConfig(&s, "/x"); err == nil {
 		t.Error("nil input accepted")
+	}
+}
+
+// longestRules returns 200 removed rules of the longest form, the most
+// the model accepts.
+func longestRules() []model.RuleID {
+	out := make([]model.RuleID, 200)
+	for i := range out {
+		out[i] = model.RuleID(fmt.Sprintf("%d-%d", 100000000+i*1000, 100000000+i*1000+999))
+	}
+	return out
+}
+
+// TestModSecurityParameterLimit: nginx refuses a parameter of 4096 bytes
+// or more, so no "modsecurity_rules" string may get there, whatever the
+// valid lists and paths (N-4: one bad server list would fail every domain).
+func TestModSecurityParameterLimit(t *testing.T) {
+	r := newRenderer(t)
+	e := goldenEnv()
+	s := modsecServer(e)
+	long := "/" + strings.Repeat("d", maxModSecPath-1)
+	s.ModSec.CRS, s.ModSec.AuditLog, s.ModSec.Module = long[:maxModSecPath-6]+"/4.2.1", long, long
+	rules := longestRules()
+	s.ModSecurity.RemovedRules = &rules
+	files, err := r.Common(&s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := e.domain("a.example", model.ModeNginx)
+	d.Settings.ModSecurity = modsecSettings(true, model.ModSecOn, rules...)
+	u, err := r.Domain(&s, &d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := ModSecCheckConfig(&s, "/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{"check": string(check)}
+	for _, f := range append(files, u.Files...) {
+		texts[f.Path] = string(f.Data)
+	}
+	for name, text := range texts {
+		for _, part := range strings.Split(text, "modsecurity_rules '")[1:] {
+			end := strings.IndexByte(part, '\'')
+			if end < 0 || end >= 4096 {
+				t.Errorf("%s: modsecurity_rules string of %d bytes", name, end)
+			}
+		}
+	}
+	s.ModSec.CRS = long + "x"
+	if _, err := r.Common(&s); err == nil {
+		t.Error("path longer than the limit accepted")
 	}
 }

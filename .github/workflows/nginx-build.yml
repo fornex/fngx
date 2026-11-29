@@ -12,16 +12,22 @@ on:
     branches: [main]
     paths:
       - "build/nginx/**"
+      # The ModSecurity live tests depend on the whole generator, the
+      # settings model and the apply engine.
       - "internal/modsec/**"
-      - "internal/render/modsecurity*"
-      - "internal/render/templates/builtin/modsecurity/**"
+      - "internal/render/**"
+      - "internal/model/**"
+      - "internal/apply/**"
       - ".github/workflows/nginx-build.yml"
   pull_request:
     paths:
       - "build/nginx/**"
+      # The ModSecurity live tests depend on the whole generator, the
+      # settings model and the apply engine.
       - "internal/modsec/**"
-      - "internal/render/modsecurity*"
-      - "internal/render/templates/builtin/modsecurity/**"
+      - "internal/render/**"
+      - "internal/model/**"
+      - "internal/apply/**"
       - ".github/workflows/nginx-build.yml"
   workflow_dispatch:
     inputs:

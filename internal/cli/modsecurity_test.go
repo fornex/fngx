@@ -62,6 +62,7 @@ type modsecJSON struct {
 		CRS       string `json:"crs_version"`
 		Domain    *struct {
 			On           bool     `json:"modsecurity"`
+			Generated    bool     `json:"generated"`
 			Engine       string   `json:"modsecurity_engine"`
 			RemovedRules []string `json:"disabled_rules"`
 		} `json:"domain"`
@@ -153,7 +154,7 @@ func TestModSecurityCommand(t *testing.T) {
 		t.Fatal("server rules missing")
 	}
 	res = e.modsec(t, ExitOK, "status", "b.test")
-	if d := res.Status.Domain; !res.Status.Available || res.Status.CRS != "4.25.2" || !d.On || d.Engine != "detection_only" ||
+	if d := res.Status.Domain; !res.Status.Available || res.Status.CRS != "4.25.2" || !d.On || !d.Generated || d.Engine != "detection_only" ||
 		strings.Join(d.RemovedRules, " ") != "920100-920199 920350 942100" {
 		t.Fatalf("status: %+v %+v", res.Status, res.Status.Domain)
 	}
@@ -175,8 +176,8 @@ func TestModSecurityCommand(t *testing.T) {
 		t.Fatal("a.test switched off still has ModSecurity")
 	}
 
-	// A change nginx refuses is undone: the server rule list cannot make
-	// nginx -t fail, so a broken admin include stands in for it.
+	// A change nginx refuses is undone; a broken admin include makes
+	// nginx -t fail for the domain.
 	src := filepath.Join(e.dir, "source.json")
 	good, err := os.ReadFile(src) //nolint:gosec // test file
 	if err != nil {
@@ -226,8 +227,11 @@ func TestModSecurityCommand(t *testing.T) {
 	if strings.Contains(e.live(t, "nginx.conf"), "load_module") {
 		t.Fatal("module still loaded after removing the rule set")
 	}
-	if entries, _ := os.ReadDir(filepath.Join(e.dir, "crs")); len(entries) > 1 { // the previous link may stay
-		t.Fatalf("releases left: %v", entries)
+	if entries, _ := os.ReadDir(filepath.Join(e.dir, "crs")); len(entries) != 0 {
+		t.Fatalf("releases or links left: %v", entries)
+	}
+	if res := e.modsec(t, ExitError, "crs", "rollback"); !strings.Contains(res.Error, "no previous rule set") {
+		t.Fatalf("rollback with nothing installed: %+v", res)
 	}
 	e.modsec(t, ExitOK, "allow", "off")
 	if s, _ := st.LoadServer(); s.ModSecurity.Allowed() {
@@ -270,5 +274,44 @@ func TestModSecurityInstallLive(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.dir, "crs", modsec.LatestPinned())); !os.IsNotExist(err) {
 		t.Fatal("refused release left installed")
+	}
+}
+
+// TestActivateUndo: the undo of an activation puts both links back
+// exactly, so a failed install does not lose the previous release.
+func TestActivateUndo(t *testing.T) {
+	e := modsecEnv(t)
+	for _, v := range []string{"4.25.2", "4.31.0", "4.32.0"} {
+		fakeRelease(t, e, v)
+	}
+	st := modsec.Store{Root: filepath.Join(e.dir, "crs")}
+	for _, v := range []string{"4.25.2", "4.31.0"} {
+		if err := st.Activate(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := st.Links()
+	if err != nil || before != (modsec.Links{Current: "4.31.0", Previous: "4.25.2"}) {
+		t.Fatalf("links: %+v %v", before, err)
+	}
+	undo, err := activate(st, "4.32.0")(nil)
+	if err != nil || undo == nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if l, _ := st.Links(); l != (modsec.Links{Current: "4.32.0", Previous: "4.31.0"}) {
+		t.Fatalf("after activate: %+v", l)
+	}
+	if err := undo(nil); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := st.Links(); l != before {
+		t.Fatalf("after undo: %+v, want %+v", l, before)
+	}
+	if undo, err := activate(st, "4.31.0")(nil); err != nil || undo != nil {
+		t.Fatalf("activating the active release: %v", err)
+	}
+	// "update" does not go back from a newer release to the default.
+	if res := e.modsec(t, ExitError, "crs", "update"); !strings.Contains(res.Error, "newer") {
+		t.Fatalf("update over a newer release: %+v", res)
 	}
 }

@@ -13,3 +13,9 @@ modsecurity off;
 modsecurity_transaction_id $request_id;
 modsecurity_rules '
 {{.Rules}}';
+{{- with .Removed}}
+# Rules removed for every domain (decision 43).
+{{- range .}}
+modsecurity_rules 'SecRuleRemoveById{{range .}} {{.}}{{end}}';
+{{- end}}
+{{- end}}

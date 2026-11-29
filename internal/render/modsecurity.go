@@ -58,6 +58,9 @@ type ModSecInput struct {
 	AuditLog string
 }
 
+// maxModSecPath bounds the paths printed into the rules string.
+const maxModSecPath = 512
+
 var crsVersionRe = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`)
 
 func (m *ModSecInput) validate() error {
@@ -70,6 +73,10 @@ func (m *ModSecInput) validate() error {
 	for _, p := range []struct{ what, p string }{{"module", m.Module}, {"CRS", m.CRS}, {"audit log", m.AuditLog}} {
 		if err := checkPath("modsecurity "+p.what, p.p); err != nil {
 			return err
+		}
+		// Keeps the rules string below nginx's parameter limit.
+		if len(p.p) > maxModSecPath {
+			return fmt.Errorf("modsecurity %s %q: longer than %d bytes", p.what, p.p, maxModSecPath)
 		}
 	}
 	return nil
@@ -91,10 +98,12 @@ type ModSecRuleIDs struct {
 }
 
 // ModSecHTTPData is the root of modsecurity/http.conf; Rules is the
-// ModSecurity text from ModSecRulesData.
+// ModSecurity text from ModSecRulesData. Removed are the rules removed for
+// every domain, in groups of at most removedPerDirective.
 type ModSecHTTPData struct {
 	Product Arg
 	Rules   string
+	Removed [][]Arg
 }
 
 // ModSecRulesData is the root of the ModSecurity text inside
@@ -109,8 +118,6 @@ type ModSecRulesData struct {
 	// InboundThreshold and OutboundThreshold are the anomaly score
 	// thresholds.
 	InboundThreshold, OutboundThreshold int
-	// Removed are the rules removed for every domain.
-	Removed []Arg
 }
 
 // ModSecDomainData is the root of domains/<d>/modsecurity.conf.
@@ -118,13 +125,31 @@ type ModSecDomainData struct {
 	Product Arg
 	Domain  Arg
 	Engine  Arg // On or DetectionOnly
-	Removed []Arg
+	// Removed are the domain's removed rules, in groups of at most
+	// removedPerDirective.
+	Removed [][]Arg
 }
 
-func ruleArgs(ids []model.RuleID) []Arg {
-	out := make([]Arg, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, mustArg("rule id", string(id)))
+// removedPerDirective bounds the rule IDs of one "modsecurity_rules"
+// string: at most 20 bytes each (a range of two 9-digit IDs and a space),
+// so a group stays far below nginx's limit of 4096 bytes for one parameter
+// (NGX_CONF_BUFFER in src/core/ngx_conf_file.c).
+const removedPerDirective = 50
+
+// maxModSecString is the longest "modsecurity_rules" string the generator
+// writes, with room left below nginx's 4096 bytes.
+const maxModSecString = 3900
+
+// ruleGroups returns ids as arguments in groups of removedPerDirective.
+func ruleGroups(ids []model.RuleID) [][]Arg {
+	var out [][]Arg
+	for i := 0; i < len(ids); i += removedPerDirective {
+		end := min(i+removedPerDirective, len(ids))
+		g := make([]Arg, 0, end-i)
+		for _, id := range ids[i:end] {
+			g = append(g, mustArg("rule id", string(id)))
+		}
+		out = append(out, g)
 	}
 	return out
 }
@@ -150,7 +175,6 @@ func modsecRules(s *Server) (string, error) {
 		ParanoiaLevel:     v.ParanoiaLevel,
 		InboundThreshold:  v.InboundThreshold,
 		OutboundThreshold: v.OutboundThreshold,
-		Removed:           ruleArgs(model.ModSecRemoved(v.RemovedRules, nil)),
 	}
 	if v.AuditLog {
 		data.AuditLog = argPtr(mustArg("audit log", m.AuditLog))
@@ -166,6 +190,9 @@ func modsecRules(s *Server) (string, error) {
 	if strings.ContainsAny(text, `'\`) {
 		return "", fmt.Errorf("render: modsecurity rules contain a quote or a backslash")
 	}
+	if len(text) > maxModSecString {
+		return "", fmt.Errorf("render: modsecurity rules are %d bytes, longer than %d (shorter paths are needed)", len(text), maxModSecString)
+	}
 	return text, nil
 }
 
@@ -179,7 +206,10 @@ func buildModSecHTTP(s *Server) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	text, err := execModSec("http.conf.tmpl", ModSecHTTPData{Product: mustArg("product", product.Name), Rules: rules})
+	text, err := execModSec("http.conf.tmpl", ModSecHTTPData{
+		Product: mustArg("product", product.Name), Rules: rules,
+		Removed: ruleGroups(model.ModSecRemoved(s.ModSecurity.Values().RemovedRules, nil)),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +231,7 @@ func buildModSecDomain(s *Server, d *Domain) ([]includeFile, *Arg, error) {
 		Product: mustArg("product", product.Name),
 		Domain:  mustArg("domain", string(d.Name)),
 		Engine:  mustArg("engine", engine),
-		Removed: ruleArgs(model.ModSecRemoved(nil, m.RemovedRules.Value)),
+		Removed: ruleGroups(model.ModSecRemoved(nil, m.RemovedRules.Value)),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -262,7 +292,15 @@ func ModSecCheckConfig(s *Server, prefix string) ([]byte, error) {
 		return nil, err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "load_module %s;\npid %s/nginx.pid;\nerror_log stderr;\nevents {}\nhttp {\n    modsecurity on;\n    modsecurity_rules '\n%s';\n}\n",
+	fmt.Fprintf(&b, "load_module %s;\npid %s/nginx.pid;\nerror_log stderr;\nevents {}\nhttp {\n    modsecurity on;\n    modsecurity_rules '\n%s';\n",
 		mustArg("module", s.ModSec.Module), mustArg("prefix", prefix), rules)
+	for _, g := range ruleGroups(model.ModSecRemoved(s.ModSecurity.Values().RemovedRules, nil)) {
+		b.WriteString("    modsecurity_rules 'SecRuleRemoveById")
+		for _, id := range g {
+			b.WriteString(" " + id.String())
+		}
+		b.WriteString("';\n")
+	}
+	b.WriteString("}\n")
 	return []byte(b.String()), nil
 }

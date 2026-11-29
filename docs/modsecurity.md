@@ -65,9 +65,9 @@ fngx modsecurity crs remove VERSION|all
 | `rules remove\|restore server ID...` | `modsecurity.disabled_rules` in `server.json`: removed for every domain | every domain |
 | `rules remove\|restore DOMAIN ID...` | the domain's `modsecurity_disabled_rules` | the domain |
 | `crs install` | downloads a release, tests it, makes it the active one | every domain |
-| `crs update` | `crs install` of the default release of this fngx version | every domain |
+| `crs update` | `crs install` of the default release of this fngx version; refused when the active release is newer | every domain |
 | `crs rollback` | makes the previously active release active again | every domain |
-| `crs remove VERSION` | deletes an installed release that is not active | — |
+| `crs remove VERSION` | deletes an installed release that is neither active nor included by the live configuration | — |
 | `crs remove all` | deactivates the rule set, then deletes every release; ModSecurity is then off for every domain | every domain |
 
 A rule ID is `942100` or an inclusive range `942100-942199`, the two forms
@@ -91,8 +91,16 @@ Domain settings, with the usual layers server default → user → domain
 
 The client cannot switch ModSecurity on while the server does not allow it
 (`model.CheckClientChange`), as with the cache; switching it off is always
-allowed. The admin locks or restricts any of these keys in the `access`
-table of `server.json`. A domain's `modsecurity_disabled_rules` replaces a
+allowed. A rule the client removes must be a single rule, not a range, and
+not one of the rules that would switch the whole rule set off for the
+domain: the server's local rules below 100000 (the generator's own among
+them), the CRS setup and initialization rules 900000–901999 and the anomaly
+evaluation and blocking rules 949xxx, 959xxx and 980xxx
+(`model.ClientMayRemove`, decision 43: "only by rule numbers"). Entries the
+admin wrote into the domain's list stay when the client edits it. The
+admin locks or restricts any of these keys in the `access` table of
+`server.json`; as for every setting, values the client stored before stay
+in the file, and take effect again if the access level is opened again. A domain's `modsecurity_disabled_rules` replaces a
 list on the user or default layer; the server's own list
 (`modsecurity.disabled_rules`) always applies on top.
 
@@ -120,8 +128,8 @@ The generator writes ([templates.md](templates.md)):
 
 - `nginx.conf`: `load_module .../ngx_http_modsecurity_module.so` and
   `include modsecurity/http.conf` — only while the server allows
-  ModSecurity **and** the module, an active CRS release and the audit log
-  directory exist. Otherwise nothing of ModSecurity is generated, the
+  ModSecurity **and** the module and an active CRS release exist (the
+  audit log directory is created when missing). Otherwise nothing of ModSecurity is generated, the
   rebuild warns, and domains that switched it on run without it: a missing
   rule set never fails a domain.
 - `modsecurity/http.conf` (http level): `modsecurity off`,
@@ -136,6 +144,13 @@ The generator writes ([templates.md](templates.md)):
   `modsecurity on;` and `SecRuleEngine On|DetectionOnly` plus the domain's
   `SecRuleRemoveById`. A custom vhost template without the helper is
   refused for such a domain.
+
+nginx refuses a parameter of 4096 bytes or more (its configuration buffer,
+`NGX_CONF_BUFFER`), so the removed rules go into `modsecurity_rules`
+directives of their own, 50 IDs each, and the paths in the rules string
+are limited to 512 bytes; a test renders the longest lists the model
+accepts and checks every string, and the live test loads 200 ranges with
+`nginx -t`.
 
 The release directory is printed with its version
 (`/opt/fngx/crs/4.25.2/rules/*.conf`), never through the `current` link,
@@ -239,9 +254,10 @@ the release is activated, `nginx -t` loads the module and the release in a
 minimal configuration with the server's settings; a release that
 libmodsecurity cannot load is not activated and, if it was just
 downloaded, deleted again (**verified**: an unknown directive in a rule
-file fails the check, `TestModSecCheckConfigLive`; and libmodsecurity
-3.0.14 from Ubuntu 26.04 fails it for CRS 4.25.2, which needs 3.0.16 or
-later according to the CRS 4.25.1 release notes). Then every domain is
+file fails the check, `TestModSecCheckConfigLive`). Observed by hand, not
+in a test: libmodsecurity 3.0.14 from Ubuntu 26.04 fails the check for CRS
+4.25.2, which needs 3.0.16 or later according to the CRS 4.25.1 release
+notes. Then every domain is
 rebuilt with the new release; when that is not applied, the previous
 release becomes active again.
 
@@ -276,9 +292,13 @@ release that was active before (the `previous` link), after the same
 - Every change is tested with `nginx -t` and applied atomically; a change
   that does not apply is undone (`pipeline.Change`).
 - No rule set, a release that fails the presence check (its
-  `REQUEST-901` and `REQUEST-949` files), no module or no audit log
-  directory: nothing of ModSecurity is generated and the rebuild warns.
-  Domains keep working, without ModSecurity.
+  `REQUEST-901` and `REQUEST-949` files) or no module: nothing of
+  ModSecurity is generated and the rebuild warns. Domains keep working,
+  without ModSecurity. A missing audit log directory is created again by
+  the next rebuild.
+- A release is deleted only under the operation lock, and never while it is
+  active or the live configuration includes it; an undo puts the
+  `current` and `previous` links back exactly as they were.
 - A release that is damaged after it was activated (files edited by hand)
   makes `nginx -t` fail for the whole set: no change is applied, nginx keeps
   running the previous configuration, and every rebuild reports the error
@@ -288,21 +308,25 @@ release that was active before (the `previous` link), after the same
 
 ## Performance
 
-**Measured** in the live test on 1,000 domains, half with ModSecurity on,
-in a Debian sid container (arm64) with the distribution's nginx 1.30.6,
-libmodsecurity 3.0.16 and connector 1.0.4, CRS 4.25.2:
+**Measured** by `TestModSecurityManyDomainsLive` in the nginx build
+workflow (30 November 2026, GitHub runners, the build of `build/nginx`
+with libmodsecurity 3.0.17 and connector 1.0.4, CRS 4.25.2) on 2,000
+domains without TLS, half with ModSecurity on:
 
-| | `nginx -t` | master RSS after start |
+| Image | `nginx -t`, not allowed → allowed | master RSS, not allowed → allowed |
 | --- | --- | --- |
-| ModSecurity not allowed | 80 ms | 74 MB |
-| ModSecurity allowed | 275 ms | 206 MB |
+| almalinux:8 | 0.50 s → 1.07 s | 124 MB → 342 MB |
+| almalinux:9 | 0.33 s → 0.73 s | 124 MB → 341 MB |
+| almalinux:10 | 0.51 s → 1.06 s | 124 MB → 340 MB |
+| ubuntu:22.04 | 0.40 s → 0.75 s | 125 MB → 342 MB |
+| ubuntu:24.04 | 0.35 s → 0.75 s | 124 MB → 342 MB |
 
 The connector 1.0.4 gives every server and location block its own copy of
 the list of rules loaded at http level, whether or not the block uses
 ModSecurity ([ModSecurity-nginx PR #399](https://github.com/owasp-modsecurity/ModSecurity-nginx/pull/399),
 open, reports 267 MB → 112 MB for 500 servers with 20 locations). So the
 memory grows with the number of domains as soon as the server allows
-ModSecurity, about 0.13 MB per domain here. **Assumption**: about 1.3 GB
+ModSecurity, about 0.11 MB per domain here. **Assumption**: about 1.1 GB
 more for the master on a server with 10,000 domains (N-1); workers share
 these pages with the master until they write to them. The live test
 `TestModSecurityManyDomainsLive` logs the numbers in CI on every
@@ -332,7 +356,10 @@ large production server.
   detection only, removed rules of a domain and of the server, a static
   file in hybrid mode, XML, form and JSON bodies (JSON only where
   libmodsecurity has YAJL, not on EL10), a 20 MB upload, the audit log, a
-  release switch with reload, and the server switch off. The main CI job's
+  release switch with reload, the server switch on and off with a reload,
+  and the longest removed-rule list. The workflow runs on changes to
+  `build/nginx`, `internal/modsec`, `internal/render`, `internal/model`
+  and `internal/apply`. The main CI job's
   nginx (nginx.org packages) has no ModSecurity module, so the live test is
   skipped there.
 

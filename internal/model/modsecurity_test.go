@@ -138,8 +138,25 @@ func TestModSecClientChange(t *testing.T) {
 	before := Settings{Mode: ptr(ModeNginx)}
 	with := func(m ModSecSettings) Settings { s := before; s.ModSecSettings = m; return s }
 
-	if err := CheckClientChange(on, before, with(ModSecSettings{ModSec: ptr(true), ModSecRemovedRules: &[]RuleID{"942100", "920100-920199"}})); err != nil {
+	if err := CheckClientChange(on, before, with(ModSecSettings{ModSec: ptr(true), ModSecRemovedRules: &[]RuleID{"942100", "920350"}})); err != nil {
 		t.Errorf("client switch and rule removal refused: %v", err)
+	}
+	// Decision 43: single rules only, none that switch the rule set off.
+	for _, id := range []RuleID{"920100-920199", "1-999999999", "949110", "959100", "980170", "900990", "901001", "10003", "1"} {
+		if err := CheckClientChange(on, before, with(ModSecSettings{ModSecRemovedRules: &[]RuleID{id}})); !errors.Is(err, ErrNotPermitted) {
+			t.Errorf("client removes %s: want ErrNotPermitted, got %v", id, err)
+		}
+		if ClientMayRemove(id) == nil {
+			t.Errorf("ClientMayRemove(%s) = nil", id)
+		}
+	}
+	// A range the admin stored stays when the client adds a rule.
+	adminSet := with(ModSecSettings{ModSecRemovedRules: &[]RuleID{"920100-920199"}})
+	if err := CheckClientChange(on, adminSet, with(ModSecSettings{ModSecRemovedRules: &[]RuleID{"920100-920199", "942100"}})); err != nil {
+		t.Errorf("client adds a rule next to the admin's range: %v", err)
+	}
+	if err := CheckClientChange(on, adminSet, before); err != nil {
+		t.Errorf("client clears the list: %v", err)
 	}
 	if err := CheckClientChange(off, before, with(ModSecSettings{ModSec: ptr(true)})); !errors.Is(err, ErrNotPermitted) {
 		t.Errorf("switch on without the server switch: want ErrNotPermitted, got %v", err)

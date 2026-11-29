@@ -98,8 +98,13 @@ type modsecStatus struct {
 }
 
 type modsecDomainStatus struct {
-	Domain       model.Domain       `json:"domain"`
-	User         model.User         `json:"user,omitempty"`
+	Domain model.Domain `json:"domain"`
+	User   model.User   `json:"user,omitempty"`
+	// Note says when the owner's layer could not be included.
+	Note string `json:"note,omitempty"`
+	// Generated: ModSecurity is on for the domain and available, so nginx
+	// gets it (S-1).
+	Generated    bool               `json:"generated"`
 	On           bool               `json:"modsecurity"`
 	OnFrom       string             `json:"modsecurity_from"`
 	Engine       model.ModSecEngine `json:"modsecurity_engine"`
@@ -245,12 +250,12 @@ func runModSec(args []string, stdout, stderr io.Writer) int {
 			if v == "" {
 				v = modsec.DefaultVersion
 			}
-			out.CRS, out.Change, out.Warnings, err = f.install(ctx, v)
+			out.CRS, out.Change, out.Warnings, err = f.install(ctx, v, pos[1] == "update")
 		case "rollback":
 			if len(pos) != 2 {
 				return usageErr(errors.New(`"rollback" takes no arguments`))
 			}
-			out.Change, err = f.rollback(ctx)
+			out.Change, out.Warnings, err = f.rollback(ctx)
 		case "list":
 			out.List, err = f.list()
 		case "remove":
@@ -450,17 +455,23 @@ func (f *modsecFlags) ensureFiles() []string {
 // install fetches release v, tests it with nginx -t and activates it with
 // a rebuild of every domain; a release that fails either step is not
 // activated, and one that was downloaded for this is removed again.
-func (f *modsecFlags) install(ctx context.Context, v string) (*modsec.Result, *pipeline.ChangeResult, []string, error) {
+// update refuses to replace a newer active release.
+func (f *modsecFlags) install(ctx context.Context, v string, update bool) (*modsec.Result, *pipeline.ChangeResult, []string, error) {
 	var warnings []string
 	st := modsec.Store{Root: f.p.crs}
+	if cur, err := st.Active(); update && err == nil && modsec.CompareVersions(cur.Version, v) > 0 {
+		return nil, nil, nil, fmt.Errorf("the active rule set %s is newer than %s, the default of this version; use \"crs install -version\" to change it", cur.Version, v)
+	}
 	fetcher := &modsec.Fetcher{Store: st, BaseURL: f.baseURL, Warn: func(s string) { warnings = append(warnings, s) }}
 	res, err := fetcher.Fetch(ctx, modsec.Source{Version: v, Archive: f.archive, Signature: f.signature, SHA256: f.sha256})
 	if err != nil {
 		return nil, nil, warnings, err
 	}
+	// A release downloaded for this command goes again when it is not
+	// activated, unless the live configuration uses it anyway.
 	discard := func() {
 		if res.New {
-			_ = st.Remove(v)
+			_ = withPipelineLock(ctx, f.p.settings, func() error { return f.removeRelease(st, v) })
 		}
 	}
 	warnings = append(warnings, f.ensureFiles()...)
@@ -479,26 +490,20 @@ func (f *modsecFlags) install(ctx context.Context, v string) (*modsec.Result, *p
 }
 
 // activate returns a change that makes v the active release; its undo
-// restores the release that was active before, or none.
+// puts both links back as they were.
 func activate(st modsec.Store, v string) pipeline.ChangeFunc {
 	return func(*store.Store) (func(*store.Store) error, error) {
-		prev, err := st.Active()
-		hadPrev := err == nil
-		if err != nil && !errors.Is(err, modsec.ErrNotInstalled) {
+		links, err := st.Links()
+		if err != nil {
 			return nil, err
 		}
-		if hadPrev && prev.Version == v {
+		if links.Current == v {
 			return nil, nil
 		}
 		if err := st.Activate(v); err != nil {
 			return nil, err
 		}
-		return func(*store.Store) error {
-			if hadPrev {
-				return st.Activate(prev.Version)
-			}
-			return st.Deactivate()
-		}, nil
+		return func(*store.Store) error { return st.Restore(links) }, nil
 	}
 }
 
@@ -541,53 +546,78 @@ func (f *modsecFlags) check(ctx context.Context, in modsec.Installed) error {
 	return nil
 }
 
-func (f *modsecFlags) rollback(ctx context.Context) (*pipeline.ChangeResult, error) {
+func (f *modsecFlags) rollback(ctx context.Context) (*pipeline.ChangeResult, []string, error) {
 	st := modsec.Store{Root: f.p.crs}
 	prev, err := st.Previous()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := modsec.Check(prev.Dir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	warnings := f.ensureFiles()
 	if err := f.check(ctx, prev); err != nil {
-		return nil, err
+		return nil, warnings, err
 	}
-	return f.apply(ctx, pipeline.Target{All: true}, activate(st, prev.Version))
+	ch, err := f.apply(ctx, pipeline.Target{All: true}, activate(st, prev.Version))
+	return ch, warnings, err
+}
+
+// liveUses reports whether the live configuration includes release v.
+func (f *modsecFlags) liveUses(st modsec.Store, v string) bool {
+	b, err := os.ReadFile(filepath.Join(f.p.root, "live", "modsecurity", "http.conf"))
+	return err == nil && strings.Contains(string(b), filepath.Join(st.Root, v)+"/rules/")
+}
+
+// removeRelease deletes release v unless it is active or the live
+// configuration still includes it (after an undo that failed, the two can
+// differ); the caller holds the pipeline lock.
+func (f *modsecFlags) removeRelease(st modsec.Store, v string) error {
+	if f.liveUses(st, v) {
+		return fmt.Errorf("crs: the live configuration uses %s; rebuild first", v)
+	}
+	return st.Remove(v)
 }
 
 func (f *modsecFlags) remove(ctx context.Context, what string) (*pipeline.ChangeResult, error) {
 	st := modsec.Store{Root: f.p.crs}
 	if what != "all" {
-		return nil, st.Remove(what)
-	}
-	ch, err := f.apply(ctx, pipeline.Target{All: true}, func(*store.Store) (func(*store.Store) error, error) {
-		prev, err := st.Active()
-		if errors.Is(err, modsec.ErrNotInstalled) {
-			return nil, nil
-		}
-		if err != nil {
-			// A broken active release: no undo can bring it back anyway.
-			return nil, st.Deactivate()
-		}
-		if err := st.Deactivate(); err != nil {
+		if err := modsec.CheckVersion(what); err != nil {
 			return nil, err
 		}
-		return func(*store.Store) error { return st.Activate(prev.Version) }, nil
+		return nil, withPipelineLock(ctx, f.p.settings, func() error { return f.removeRelease(st, what) })
+	}
+	ch, err := f.apply(ctx, pipeline.Target{All: true}, func(*store.Store) (func(*store.Store) error, error) {
+		links, err := st.Links()
+		if err != nil {
+			return nil, err
+		}
+		if links.Current == "" {
+			return nil, nil
+		}
+		if err := st.Restore(modsec.Links{}); err != nil {
+			return nil, err
+		}
+		return func(*store.Store) error { return st.Restore(links) }, nil
 	})
 	if err != nil {
 		return ch, err
 	}
-	list, err := st.List()
-	if err != nil {
-		return ch, err
-	}
-	for _, in := range list {
-		if err := st.Remove(in.Version); err != nil {
-			return ch, err
+	return ch, withPipelineLock(ctx, f.p.settings, func() error {
+		if err := st.Restore(modsec.Links{}); err != nil {
+			return err
 		}
-	}
-	return ch, nil
+		list, err := st.List()
+		if err != nil {
+			return err
+		}
+		for _, in := range list {
+			if err := f.removeRelease(st, in.Version); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (f *modsecFlags) list() ([]modsecInstalledVersion, error) {
@@ -644,17 +674,21 @@ func (f *modsecFlags) status(ctx context.Context, args []string) (*modsecStatus,
 	}
 	dst := &modsecDomainStatus{Domain: d}
 	var user model.Settings
+	dst.Note = "the owner is unknown: the account's own settings are not included"
 	if src, _, closeSrc, err := openSource(&f.p, f.source); err == nil {
 		if owner, err := src.Owner(ctx, d); err == nil {
-			dst.User = owner
+			dst.User, dst.Note = owner, ""
 			if u, err := st.LoadUser(owner); err == nil {
 				user = u
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				dst.Note = fmt.Sprintf("the settings of %s cannot be read (%v): not included", owner, err)
 			}
 		}
 		closeSrc()
 	}
 	eff := model.Resolve(srv, user, ds).ModSecurity
 	dst.On, dst.OnFrom, dst.Engine = eff.On.Value, eff.On.From.String(), eff.Engine.Value
+	dst.Generated = dst.On && s.Available
 	dst.RemovedRules = model.ModSecRemoved(s.Server.RemovedRules, eff.RemovedRules.Value)
 	s.Domain = dst
 	return s, nil
@@ -691,11 +725,18 @@ func printModSec(stdout, stderr io.Writer, out *modsecOutput) {
 			fmt.Fprintf(stdout, "rules removed for every domain: %s\n", joinRules(v.RemovedRules))
 		}
 		if d := s.Domain; d != nil {
-			fmt.Fprintf(stdout, "%s: %s (from %s), engine %s", d.Domain, onOff(d.On), d.OnFrom, d.Engine)
+			gen := ""
+			if d.On && !d.Generated {
+				gen = ", not generated: ModSecurity is not available"
+			}
+			fmt.Fprintf(stdout, "%s: %s (from %s)%s, engine %s", d.Domain, onOff(d.On), d.OnFrom, gen, d.Engine)
 			if len(d.RemovedRules) > 0 {
 				fmt.Fprintf(stdout, ", rules removed: %s", joinRules(d.RemovedRules))
 			}
 			fmt.Fprintln(stdout)
+			if d.Note != "" {
+				fmt.Fprintf(stdout, "%s: %s\n", d.Domain, d.Note)
+			}
 		}
 	}
 	for _, in := range out.List {

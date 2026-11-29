@@ -205,11 +205,13 @@ func (s Store) List() ([]Installed, error) {
 			out = append(out, Installed{Version: e.Name(), Dir: s.dir(e.Name())})
 		}
 	}
-	slices.SortFunc(out, func(a, b Installed) int { return compareVersions(a.Version, b.Version) })
+	slices.SortFunc(out, func(a, b Installed) int { return CompareVersions(a.Version, b.Version) })
 	return out, nil
 }
 
-func compareVersions(a, b string) int {
+// CompareVersions compares two release versions "X.Y.Z" like
+// strings.Compare.
+func CompareVersions(a, b string) int {
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
 	for i := range pa {
 		if c := len(pa[i]) - len(pb[i]); c != 0 {
@@ -244,6 +246,49 @@ func (s Store) Activate(v string) error {
 		}
 	}
 	return s.setLink(currentLink, v)
+}
+
+// Links are the targets of the current and previous links, "" for a
+// link that does not exist. Restore puts back exactly what Links
+// returned, so that an undo leaves both links as they were.
+type Links struct{ Current, Previous string }
+
+// Links returns the targets of both links.
+func (s Store) Links() (Links, error) {
+	var l Links
+	for _, x := range []struct {
+		name string
+		dst  *string
+	}{{currentLink, &l.Current}, {previousLink, &l.Previous}} {
+		t, err := os.Readlink(filepath.Join(s.Root, x.name))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return l, fmt.Errorf("crs: %w", err)
+		default:
+			*x.dst = t
+		}
+	}
+	return l, nil
+}
+
+// Restore sets both links to l.
+func (s Store) Restore(l Links) error {
+	for _, x := range []struct{ name, target string }{{currentLink, l.Current}, {previousLink, l.Previous}} {
+		if x.target == "" {
+			if err := os.Remove(filepath.Join(s.Root, x.name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("crs: %w", err)
+			}
+			continue
+		}
+		if err := CheckVersion(x.target); err != nil {
+			return err
+		}
+		if err := s.setLink(x.name, x.target); err != nil {
+			return err
+		}
+	}
+	return syncDir(s.Root)
 }
 
 // Deactivate removes the current link: no release is active afterwards.
