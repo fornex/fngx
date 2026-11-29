@@ -317,6 +317,20 @@ once the account exists and `nobody` before. When the kernel has IPv6,
 place at the top of `OUTPUT`) or the block is missing while nginx is
 enabled.
 
+Checked on the test server (CloudLinux 9.9, CSF v14.24, iptables 1.8.10
+nf_tables, proxy mode), with requests sent as a cPanel account to a page
+showing `REMOTE_ADDR`. Before: straight to `main-address:9080` with
+`X-Forwarded-For: 198.51.100.7`, and through nginx on the main address,
+127.0.0.1 and `::1`, the forged address was taken. After `enable`: the
+connections to 9080 on the main address, 127.0.0.1 and `::1` were refused
+(curl exit code 7), also as `nobody`, while root and chkservd still
+reached Apache; through nginx `REMOTE_ADDR` was the address the account
+connected from (main address, 127.0.0.1, `::1`), also with a forged
+Cloudflare-style list or `CF-Connecting-IP`. A visitor from outside with
+forged `X-Forwarded-For` or `CF-Connecting-IP` was recorded with its own
+address. After `fngx guard remove`, running `csfpost.sh` put the rule back
+as the first `OUTPUT` rule in iptables and ip6tables.
+
 The server's addresses and the Cloudflare ranges are read at every
 rebuild; the periodic reconcile ([hooks.md](hooks.md)) brings in a change
 of `includes/cloudflare.conf` within 15 minutes. Entries of that file that
