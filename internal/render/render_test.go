@@ -81,6 +81,7 @@ func TestInjection(t *testing.T) {
 		"alias":   func(_ *Server, d *Domain, v string) { d.Aliases = []model.Domain{model.Domain(v)} },
 		"user":    func(_ *Server, d *Domain, v string) { d.User = model.User("a" + v) },
 		"srvuser": func(s *Server, _ *Domain, v string) { s.User = "a" + v },
+		"group":   func(s *Server, _ *Domain, v string) { s.Group = "a" + v },
 		"ext":     func(s *Server, _ *Domain, v string) { s.StaticExtensions = []string{"png" + v} },
 		"app": func(s *Server, d *Domain, v string) {
 			d.Settings.Mode.Value = model.ModeNginx
@@ -502,6 +503,9 @@ func TestServerValidate(t *testing.T) {
 		"body size 2":    func(s *Server) { s.Tuning.MaxBodySize.Value = "" },
 		"body size 3":    func(s *Server) { s.Tuning.MaxBodySize.Value = "m" },
 		"buffers":        func(s *Server) { s.Tuning.ProxyBuffers.Value = "1 4k" },
+		"group no user":  func(s *Server) { s.User = "" },
+		"local range":    func(s *Server) { s.Local = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/24")} },
+		"cf mapped":      func(s *Server) { s.Cloudflare = []netip.Prefix{netip.MustParsePrefix("::ffff:192.0.2.0/120")} },
 	}
 	for name, f := range bad {
 		s := e.baseServer()
