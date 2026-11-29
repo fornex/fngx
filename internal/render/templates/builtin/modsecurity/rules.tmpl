@@ -21,13 +21,16 @@ SecRequestBodyLimitAction ProcessPartial
 # Response bodies are not inspected (cost; compressed responses from Apache
 # could not be read anyway).
 SecResponseBodyAccess Off
-# XML and JSON bodies are parsed so that the rules see their values; a body
+# XML and JSON bodies are parsed so that the rules see their values. A body
 # that cannot be parsed, or a malformed multipart body, is refused, as it
-# could hide an attack from the rules.
+# could hide an attack from the rules; except a body above the limit, which
+# was cut at the limit (INBOUND_DATA_ERROR) and so cannot parse.
 SecRule REQUEST_HEADERS:Content-Type "@rx ^(?:application(?:/soap[+]|/)|text/)xml" "id:{{.IDs.XML}},phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=XML"
 SecRule REQUEST_HEADERS:Content-Type "@rx ^application/(?:[a-z0-9.-]+[+])?json" "id:{{.IDs.JSON}},phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=JSON"
-SecRule REQBODY_ERROR "!@eq 0" "id:{{.IDs.BodyError}},phase:2,t:none,log,deny,status:400,msg:REQBODY_ERROR"
-SecRule MULTIPART_STRICT_ERROR "!@eq 0" "id:{{.IDs.Multipart}},phase:2,t:none,log,deny,status:400,msg:MULTIPART_STRICT_ERROR"
+SecRule REQBODY_ERROR "!@eq 0" "id:{{.IDs.BodyError}},phase:2,t:none,log,deny,status:400,msg:REQBODY_ERROR,chain"
+    SecRule INBOUND_DATA_ERROR "@eq 0" "t:none"
+SecRule MULTIPART_STRICT_ERROR "!@eq 0" "id:{{.IDs.Multipart}},phase:2,t:none,log,deny,status:400,msg:MULTIPART_STRICT_ERROR,chain"
+    SecRule INBOUND_DATA_ERROR "@eq 0" "t:none"
 {{- if .AuditLog}}
 # Audit log: requests that triggered a rule or got an error status other
 # than 404 (decision 44). Request bodies (part C) are left out: they hold
