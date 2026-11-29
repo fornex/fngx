@@ -64,7 +64,14 @@ func (p *paths) module() string {
 // modsecInput locates the parts of ModSecurity for the generator (S-1).
 // It fails when one is missing, and the pipeline then generates no
 // ModSecurity.
-func (p *paths) modsecInput(context.Context) (*render.ModSecInput, error) {
+func (p *paths) modsecInput(ctx context.Context) (*render.ModSecInput, error) {
+	return p.locateModSec(ctx, true)
+}
+
+// locateModSec is modsecInput; create says whether a missing audit log
+// directory is created (rebuilds) or reported (status, which changes
+// nothing).
+func (p *paths) locateModSec(_ context.Context, create bool) (*render.ModSecInput, error) {
 	mod := p.module()
 	if _, err := os.Stat(mod); err != nil {
 		return nil, fmt.Errorf("the ModSecurity module is missing (%w); rebuild nginx with build/nginx", err)
@@ -78,8 +85,12 @@ func (p *paths) modsecInput(context.Context) (*render.ModSecInput, error) {
 	}
 	// nginx -t fails when the audit log's directory is missing; a cleaned
 	// up /var/log must not switch ModSecurity off for every domain.
-	if err := os.MkdirAll(filepath.Dir(p.modsecLog), 0o750); err != nil {
-		return nil, fmt.Errorf("the audit log directory: %w", err)
+	if create {
+		if err := os.MkdirAll(filepath.Dir(p.modsecLog), 0o750); err != nil {
+			return nil, fmt.Errorf("the audit log directory: %w", err)
+		}
+	} else if _, err := os.Stat(filepath.Dir(p.modsecLog)); err != nil {
+		return nil, fmt.Errorf("the audit log directory is missing (%w); the next rebuild creates it", err)
 	}
 	return &render.ModSecInput{Module: mod, CRS: in.Dir, CRSVersion: in.Version, AuditLog: p.modsecLog}, nil
 }

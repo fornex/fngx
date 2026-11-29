@@ -604,6 +604,13 @@ func (f *modsecFlags) remove(ctx context.Context, what string) (*pipeline.Change
 		return ch, err
 	}
 	return ch, withPipelineLock(ctx, f.p.settings, func() error {
+		links, err := st.Links()
+		if err != nil {
+			return err
+		}
+		if links.Current != "" {
+			return fmt.Errorf("crs: %s was activated meanwhile; nothing removed", links.Current)
+		}
 		if err := st.Restore(modsec.Links{}); err != nil {
 			return err
 		}
@@ -651,7 +658,7 @@ func (f *modsecFlags) status(ctx context.Context, args []string) (*modsecStatus,
 		return nil, fmt.Errorf("settings: %w", err)
 	}
 	s := &modsecStatus{Allowed: srv.ModSecurity.Allowed(), Module: f.p.module(), Server: srv.ModSecurity.Values()}
-	if in, err := f.p.modsecInput(ctx); err != nil {
+	if in, err := f.p.locateModSec(ctx, false); err != nil {
 		s.Problem = err.Error()
 	} else {
 		s.Available, s.CRS = true, in.CRSVersion

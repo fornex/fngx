@@ -234,7 +234,9 @@ func (f *Fetcher) verify(ctx context.Context, data, sig []byte) error {
 		// gpg 2.4 may start keyboxd or gpg-agent for the home directory;
 		// they would keep running after it is gone.
 		if gc, err := exec.LookPath(filepath.Join(filepath.Dir(gpg), "gpgconf")); err == nil {
-			_ = exec.Command(gc, "--homedir", home, "--kill", "all").Run() //nolint:gosec // fixed arguments
+			kctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = exec.CommandContext(kctx, gc, "--homedir", home, "--kill", "all").Run() //nolint:gosec // fixed arguments
+			cancel()
 		}
 		_ = os.RemoveAll(home)
 	}()
