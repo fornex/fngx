@@ -51,11 +51,14 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends nginx
           /usr/sbin/nginx -V
+      # FNGX_CRS_LIVE: download the pinned OWASP CRS releases and check them
+      # against their pins and the CRS signing key (S-1).
       - name: Test
         env:
           NGINX_TEST_REQUIRED: "1"
           NGINX_TEST_REQUIRE_HTTP3: "1"
           NGINX_TEST_BINARY: /usr/sbin/nginx
+          FNGX_CRS_LIVE: "1"
         run: go test -race -count=1 ./...
       # The symbolic link ownership checks of the live render test (Q-6)
       # need root to give files another owner.

@@ -25,6 +25,7 @@ import (
 	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/modsec"
 	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/pipeline/fixture"
@@ -36,6 +37,9 @@ import (
 // the constants of the packages that own them.
 type paths struct {
 	settings, root, nginx, pid, log string
+	// ModSecurity (S-1): the OWASP CRS releases, the connector module
+	// (empty: ../modules/ next to the nginx binary) and the audit log.
+	crs, modsecModule, modsecLog string
 }
 
 func (p *paths) register(fs *flag.FlagSet) {
@@ -44,11 +48,44 @@ func (p *paths) register(fs *flag.FlagSet) {
 	fs.StringVar(&p.nginx, "nginx", apply.DefaultNginxBinary, "nginx binary")
 	fs.StringVar(&p.pid, "pid", apply.DefaultPIDFile, "nginx PID file")
 	fs.StringVar(&p.log, "log", apply.DefaultLogFile, "operation journal")
+	fs.StringVar(&p.crs, "crs-dir", modsec.DefaultRoot, "directory of the OWASP CRS releases (S-1)")
+	fs.StringVar(&p.modsecModule, "modsec-module", "", "ModSecurity module (default: ../modules/"+render.ModSecModuleName+" next to the nginx binary)")
+	fs.StringVar(&p.modsecLog, "modsec-log", modsec.DefaultAuditLog, "ModSecurity audit log")
+}
+
+// module returns the ModSecurity module path.
+func (p *paths) module() string {
+	if p.modsecModule != "" {
+		return p.modsecModule
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(p.nginx)), "modules", render.ModSecModuleName)
+}
+
+// modsecInput locates the parts of ModSecurity for the generator (S-1).
+// It fails when one is missing, and the pipeline then generates no
+// ModSecurity.
+func (p *paths) modsecInput(context.Context) (*render.ModSecInput, error) {
+	mod := p.module()
+	if _, err := os.Stat(mod); err != nil {
+		return nil, fmt.Errorf("the ModSecurity module is missing (%v); rebuild nginx with build/nginx", err)
+	}
+	in, err := modsec.Store{Root: p.crs}.Active()
+	if errors.Is(err, modsec.ErrNotInstalled) {
+		return nil, fmt.Errorf("no OWASP CRS is installed; run \"%s modsecurity crs install\"", product.Name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Dir(p.modsecLog)); err != nil {
+		return nil, fmt.Errorf("the audit log directory is missing (%v); run \"%s modsecurity crs install\"", err, product.Name)
+	}
+	return &render.ModSecInput{Module: mod, CRS: in.Dir, CRSVersion: in.Version, AuditLog: p.modsecLog}, nil
 }
 
 func (p *paths) check() error {
 	for _, v := range []struct{ flag, path string }{
 		{"-settings", p.settings}, {"-root", p.root}, {"-nginx", p.nginx}, {"-pid", p.pid}, {"-log", p.log},
+		{"-crs-dir", p.crs}, {"-modsec-module", p.module()}, {"-modsec-log", p.modsecLog},
 	} {
 		if !filepath.IsAbs(v.path) {
 			return fmt.Errorf("%s: %q is not an absolute path", v.flag, v.path)
@@ -291,7 +328,7 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 	}
 	pl, err = pipeline.New(pipeline.Config{
 		Store: st, Source: src, Extras: extras, Renderer: r, Server: srv, Engine: eng,
-		Logger: logger,
+		Logger: logger, ModSecurity: p.modsecInput,
 	})
 	if err != nil {
 		return nil, nil, err

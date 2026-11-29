@@ -69,6 +69,13 @@ var signingKey []byte
 // DefaultRoot is where the releases are installed.
 var DefaultRoot = "/opt/" + product.Name + "/crs"
 
+// DefaultAuditLog is the ModSecurity audit log (decision 44), and
+// DefaultLogrotate rotates it.
+var (
+	DefaultAuditLog  = "/var/log/" + product.Name + "/modsecurity/audit.log"
+	DefaultLogrotate = "/etc/logrotate.d/" + product.Name + "-modsecurity"
+)
+
 // DefaultBaseURL is where releases are downloaded from:
 // <base>/v<version>/coreruleset-<version>-minimal.tar.gz and ".asc".
 const DefaultBaseURL = "https://github.com/coreruleset/coreruleset/releases/download"
