@@ -7,9 +7,9 @@ Location order matters only among regex locations, which are checked in
 order of appearance (ngx_http_core_module.html#location):
   - the PHP location comes after the includes, so a client may refine it for
     own paths (shadowing it affects only the client's own site);
-  - the streaming locations (U-5) are nested in the default "location /",
-    so a longer prefix location of the admin or client keeps its files; an
-    application template replaces "location /" and has no streaming.
+  - the streaming locations (U-5) are nested in the default "location /";
+    they are rendered only without an application template and without
+    client or admin location blocks, which they could otherwise override.
 try_files $uri =404 in the PHP location stops a request for a script that
 does not exist from reaching PHP-FPM.
 */ -}}

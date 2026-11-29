@@ -53,13 +53,15 @@ func TestSiteLive(t *testing.T) {
 
 	listing := te.domain("list.example", model.ModeNginx)
 	listing.Settings.Site = siteEffective(model.SiteSettings{Autoindex: ptr(true), FLV: ptr(true)})
-	// A client prefix location keeps its files: the streaming locations
-	// must not bypass its deny.
-	listing.Client = parseClientRules(t, "location /private/ { deny all; }\n")
+	// Client locations keep their files: the streaming locations must not
+	// bypass a deny in a prefix or a regex location.
+	private := te.domain("private.example", model.ModeNginx)
+	private.Settings.Site = siteEffective(model.SiteSettings{FLV: ptr(true)})
+	private.Client = parseClientRules(t, "location /private/ { deny all; }\nlocation ~ ^/secret/ { deny all; }\n")
 	plain := te.domain("plain.example", model.ModeNginx)
 	plain.Settings.Site = siteEffective(model.SiteSettings{MP4: ptr(false)})
 
-	domains := []Domain{proxy, toWWW, listing, plain}
+	domains := []Domain{proxy, toWWW, listing, plain, private}
 	for i := range domains {
 		te.prepare(t, &domains[i])
 	}
@@ -69,8 +71,11 @@ func TestSiteLive(t *testing.T) {
 		writeFile(t, filepath.Join(d.DocRoot, "v.flv"), flv)
 		writeFile(t, filepath.Join(d.DocRoot, "v.mp4"), "not really an mp4 file")
 	}
-	writeFile(t, filepath.Join(listing.DocRoot, "private", "v.mp4"), "secret")
-	writeFile(t, filepath.Join(listing.DocRoot, "private", "v.flv"), "secret")
+	for _, dir := range []string{"private", "secret"} {
+		writeFile(t, filepath.Join(private.DocRoot, dir, "v.mp4"), "secret")
+		writeFile(t, filepath.Join(private.DocRoot, dir, "v.flv"), "secret")
+	}
+	writeFile(t, filepath.Join(private.DocRoot, "v.flv"), flv)
 	res, err := r.All(&s, domains)
 	if err != nil || len(res.Failed) > 0 {
 		t.Fatal(err, res.Failed)
@@ -180,9 +185,12 @@ func TestSiteLive(t *testing.T) {
 	// extension that is not in the static list.
 	expect(t, c, httpURL("www.towww.example", "/none.flv"), 200, "apache www.towww.example /none.flv")
 	expect(t, c, httpURL("www.towww.example", "/v.mp4"), 200, "apache www.towww.example /v.mp4")
-	// nginx mode: the client's deny wins over the streaming locations.
-	expect(t, c, httpURL("list.example", "/private/v.mp4"), 403, "")
-	expect(t, c, httpURL("list.example", "/private/v.flv?start=2"), 403, "")
+	// nginx mode: the client's deny wins; the domain has no streaming, the
+	// files are served as they are.
+	for _, p := range []string{"/private/v.mp4", "/private/v.flv?start=2", "/secret/v.mp4", "/secret/v.flv?start=2"} {
+		expect(t, c, httpURL("private.example", p), 403, "")
+	}
+	expect(t, c, httpURL("private.example", "/v.flv?start=4"), 200, flv)
 
 	if t.Failed() {
 		if log, err := os.ReadFile(filepath.Join(te.work, "logs", "error.log")); err == nil {

@@ -84,11 +84,6 @@ server {
 
     location / {
         try_files $uri $uri/ =404;
-
-        location ~* \.mp4$ {
-            mp4;
-            try_files $uri =404;
-        }
     }
 
     location ~ \.php$ {
@@ -125,11 +120,6 @@ server {
 
     location / {
         try_files $uri $uri/ =404;
-
-        location ~* \.mp4$ {
-            mp4;
-            try_files $uri =404;
-        }
     }
 
     location ~ \.php$ {

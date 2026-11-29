@@ -172,8 +172,8 @@ func TestRedirectCertNames(t *testing.T) { // U-8
 		"if ($host = example.com) {\n    set $fngx_redirect https://example.com;",
 		"if ($host = www.example.com) {\n    set $fngx_redirect https://example.com;",
 		"if ($host = parked.example) {\n    set $fngx_redirect https://parked.example;",
-		// Not covered: stays on HTTP, but the www redirect still applies.
-		"if ($host = www.parked.example) {\n    set $fngx_redirect http://parked.example;",
+		// Not covered, but its www target is: straight to HTTPS there.
+		"if ($host = www.parked.example) {\n    set $fngx_redirect https://parked.example;",
 	} {
 		if !strings.Contains(http, want) {
 			t.Errorf("missing %q in:\n%s", want, http)
@@ -186,6 +186,18 @@ func TestRedirectCertNames(t *testing.T) { // U-8
 	d.TLS.Names = []model.Domain{"example.com", "*.example.com", "parked.example", "www.parked.example"}
 	if http := unitFiles(t, r, &s, &d)[redirectPath(d.Name, "http")]; !strings.Contains(http, "set $fngx_redirect https://$host;") {
 		t.Errorf("covered names not redirected with $host:\n%s", http)
+	}
+	// The www name of an uncovered name stays on HTTP; over HTTPS a www
+	// redirect only goes to a covered name.
+	d.Aliases = []model.Domain{"www.example.com", "other.example", "www.other.example"}
+	d.TLS.Names = []model.Domain{"example.com", "www.example.com", "www.other.example"}
+	files := unitFiles(t, r, &s, &d)
+	if http := files[redirectPath(d.Name, "http")]; !strings.Contains(http, "if ($host = www.other.example) {\n    set $fngx_redirect https://www.other.example;") ||
+		strings.Contains(http, "other.example;") && !strings.Contains(http, "https://www.other.example;") {
+		t.Errorf("http:\n%s", http)
+	}
+	if https := files[redirectPath(d.Name, "https")]; strings.Contains(https, "https://other.example") {
+		t.Errorf("https www redirect to an uncovered name:\n%s", https)
 	}
 	// N-6: certificate names are validated.
 	d.TLS.Names = []model.Domain{"bad name"}
@@ -216,5 +228,28 @@ func TestMediaScope(t *testing.T) {
 	d.Settings.AppTemplate.Value = model.TemplateNone
 	if v := unitFiles(t, r, ptr(e.baseServer()), &d)[vhostPath(d.Name)]; !strings.Contains(v, "        location ~* \\.mp4$ {\n            mp4;") {
 		t.Errorf("nginx mode streaming not nested in location /:\n%s", v)
+	}
+}
+
+// U-5: in nginx mode no nested streaming locations next to client or admin
+// location blocks, which they could override.
+func TestMediaNotWithLocations(t *testing.T) {
+	r := newRenderer(t)
+	e := goldenEnv()
+	s := e.baseServer()
+	for name, set := range map[string]func(d *Domain){
+		"client": func(d *Domain) { d.Client = parseClientRules(t, "location ~ ^/private/ { deny all; }\n") },
+		"admin":  func(d *Domain) { d.Admin.HTTPSInclude = "location ~ ^/x/ { deny all; }\n" },
+	} {
+		d := e.domain("example.com", model.ModeNginx)
+		d.TLS = e.tls("example.com")
+		d.Settings.Site = siteEffective(model.SiteSettings{})
+		set(&d)
+		if v := unitFiles(t, r, &s, &d)[vhostPath(d.Name)]; strings.Contains(v, "mp4;") {
+			t.Errorf("%s: streaming next to a location:\n%s", name, v)
+		}
+	}
+	if !adminHasLocation(AdminRules{HTTPRewrite: "rewrite ^ /x;location = /a { return 204; }"}) || adminHasLocation(AdminRules{HTTPInclude: "add_header X-Location 1;"}) {
+		t.Error("adminHasLocation")
 	}
 }

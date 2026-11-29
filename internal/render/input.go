@@ -206,7 +206,9 @@ type TLS struct {
 	// alternative names), when the caller knows them. The HTTPS redirect
 	// (U-8) then sends only these names to HTTPS, so a name the
 	// certificate lacks (for example a parked domain that failed AutoSSL)
-	// keeps working over HTTP. nil sends every name.
+	// keeps working over HTTP; a www redirect over HTTPS also only goes
+	// to a covered name. nil sends every name. The caller lower-cases the
+	// names and removes a trailing dot; "*.<name>" is a wildcard.
 	Names []model.Domain
 	// Version identifies the content of the files, for example a hash.
 	// nginx reads the certificate only when it starts or reloads, and a

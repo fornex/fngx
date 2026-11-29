@@ -4,6 +4,7 @@ package render
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -168,19 +169,19 @@ func buildRedirect(s *Server, d *Domain, scheme string, toHTTPS bool) *RedirectD
 		}
 		switch {
 		case scheme == "http" && toHTTPS && !allCovered:
-			// Only names the certificate covers go to HTTPS, each to its
-			// final name when that is covered too; the others keep HTTP.
-			if !covered(n) {
-				if www {
-					rd.Names = append(rd.Names, redirectName(n, "http", t, portSuffix("http", s.HTTPPort)))
-				}
-				continue
+			// Only names the certificate covers are reached over HTTPS:
+			// a name goes to its www target over HTTPS when the target is
+			// covered, to itself over HTTPS when only it is covered, and
+			// otherwise stays on HTTP (with the www redirect, if any).
+			switch {
+			case covered(t):
+				rd.Names = append(rd.Names, redirectName(n, "https", t, suffix))
+			case covered(n):
+				rd.Names = append(rd.Names, redirectName(n, "https", n, suffix))
+			case www:
+				rd.Names = append(rd.Names, redirectName(n, "http", t, portSuffix("http", s.HTTPPort)))
 			}
-			if !covered(t) {
-				t = n
-			}
-			rd.Names = append(rd.Names, redirectName(n, "https", t, suffix))
-		case www:
+		case www && (scheme == "http" || certOK(d, t)):
 			rd.Names = append(rd.Names, redirectName(n, to, t, suffix))
 		}
 	}
@@ -190,11 +191,31 @@ func buildRedirect(s *Server, d *Domain, scheme string, toHTTPS bool) *RedirectD
 	return rd
 }
 
+// adminLocation finds a location block in admin text, conservatively: a
+// "location" word at the start of a statement, comments included. A false
+// match only leaves the streaming locations out.
+var adminLocation = regexp.MustCompile(`(?m)(^|[;{}])\s*location\b`)
+
+func adminHasLocation(a AdminRules) bool {
+	for _, t := range []string{a.HTTPRewrite, a.HTTPInclude, a.HTTPSRewrite, a.HTTPSInclude} {
+		if adminLocation.MatchString(t) {
+			return true
+		}
+	}
+	return false
+}
+
 func redirectName(from model.Domain, scheme string, to model.Domain, suffix string) RedirectName {
 	return RedirectName{
 		From: mustArg("server name", string(from)),
 		To:   mustArg("redirect target", scheme+"://"+string(to)+suffix),
 	}
+}
+
+// certOK reports whether the domain's certificate is valid for n, or its
+// names are not known.
+func certOK(d *Domain, n model.Domain) bool {
+	return d.TLS == nil || d.TLS.Names == nil || certCovers(d.TLS.Names, n)
 }
 
 // certCovers reports whether a certificate for names is valid for n: an
@@ -263,15 +284,19 @@ func buildSiteDomain(s *Server, d *Domain) (files []includeFile, site, httpRedir
 	}
 	// Streaming applies to files nginx serves: in hybrid mode only to the
 	// extensions of the static list, so an admin who leaves "mp4" out to
-	// have Apache (and its .htaccess) serve such files is not overruled;
-	// in nginx mode only under the default "location /", which an
-	// application template replaces.
+	// have Apache (and its .htaccess) serve such files is not overruled.
+	// In nginx mode the locations are nested in the default "location /",
+	// where nginx checks them before the server's regex locations; so they
+	// are left out whenever another location could be meant to control
+	// such files: an application template (it replaces "location /"), or
+	// client or admin rules with a location block.
 	serves := func(ext string) bool {
 		switch mode {
 		case model.ModeHybrid:
 			return slices.Contains(s.StaticExtensions, ext)
 		case model.ModeNginx:
-			return d.Settings.AppTemplate.Value == model.TemplateNone || d.Settings.AppTemplate.Value == ""
+			app := d.Settings.AppTemplate.Value
+			return (app == model.TemplateNone || app == "") && d.Client.CheckNoLocation() == nil && !adminHasLocation(d.Admin)
 		}
 		return false
 	}

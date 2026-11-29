@@ -90,8 +90,10 @@ while the domain uses a redirect, hotlink protection or listing.
 (U-5); both are called with the VhostData value.
   - "media_nested" goes inside "location /" (nginx mode). Nested there, a
     regex location is only checked when "/" is the longest matching prefix,
-    so a longer prefix location of the admin or the client (for example one
-    that denies a directory) keeps control of its files.
+    so a longer prefix location keeps control of its files; but nginx then
+    checks it before the server's regex locations, so the generator sets
+    .Media only for domains whose client and admin rules have no location
+    block at all.
   - "media" goes at server level (hybrid mode), before the static location,
     which it must precede. Nesting it in "location /" would make it inherit
     the request limit of that location (U-14), which files nginx serves are
