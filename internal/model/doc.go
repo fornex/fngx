@@ -50,6 +50,13 @@
 // of the server file. site.go has their code; docs/templates.md describes
 // them.
 //
+// # Body limit, proxy tuning, TLS
+//
+// The body sizes and the values of requests to Apache (U-2) are the
+// embedded [TuningSettings], the admin's by default; the SSL protocols of
+// the server (M-1) are [ServerTLS], the "tls" object of the server file.
+// tuning.go has their code.
+//
 // # Safety
 //
 // Values are checked against narrow character sets so they are safe to

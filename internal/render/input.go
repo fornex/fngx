@@ -42,10 +42,12 @@ type Server struct {
 	TempDir string
 	// WorkerConnections is the "worker_connections" value.
 	WorkerConnections int
-	// ClientMaxBodySize is the largest request body nginx accepts
-	// ("client_max_body_size", for example "1g"; "0" means no limit). The
-	// nginx default of 1m would break uploads that Apache accepts.
-	ClientMaxBodySize string
+	// Tuning holds the server's body limits and proxy values (U-2), as
+	// model.Resolve returns them for the server layer alone. They go into
+	// the http block of the main file; domains whose values differ get
+	// their own. The nginx default body size of 1m would break uploads
+	// that Apache accepts, so the built-in value is 2000m.
+	Tuning model.TuningEffective
 
 	// Addresses are the shared addresses nginx listens on. Empty means
 	// all IPv4 addresses (and IPv6 with IPv6 set).
@@ -66,7 +68,9 @@ type Server struct {
 	HTTP2 bool
 	HTTP3 bool
 	// SSLProtocols is the "ssl_protocols" list (M-1), from TLSv1, TLSv1.1,
-	// TLSv1.2, TLSv1.3. HTTP/3 needs TLSv1.3.
+	// TLSv1.2, TLSv1.3. HTTP/3 needs TLSv1.3. With TLSv1 or TLSv1.1 the
+	// main file lowers OpenSSL's security level for the whole server,
+	// which OpenSSL 3 needs for them (customer, 29.11.2026).
 	SSLProtocols []string
 
 	// Apache is the backend of proxy and hybrid domains (M-6). nil means
@@ -124,9 +128,7 @@ func DefaultServer() Server {
 		AccessLog:         "/var/log/" + product.Name + "/nginx/access.log",
 		MimeTypes:         "/etc/" + product.Name + "/nginx/mime.types",
 		WorkerConnections: 4096,
-		// Assumption: Apache 2.4.54 and later default LimitRequestBody to
-		// 1 GiB; to compare with cPanel's Apache on the test server.
-		ClientMaxBodySize: "1g",
+		Tuning:            model.Resolve(model.Server{}, model.Settings{}, model.Settings{}).Tuning,
 		HTTPPort:          80,
 		HTTPSPort:         443,
 		HTTP2:             true,
@@ -332,7 +334,10 @@ func (s *Server) Validate() error {
 	if s.WorkerConnections < 1 || s.WorkerConnections > 1<<20 {
 		add(fmt.Errorf("worker connections %d: out of range", s.WorkerConnections))
 	}
-	add(checkSize("client max body size", s.ClientMaxBodySize))
+	add(checkTuning("server tuning", s.Tuning))
+	if s.Tuning.MaxBodySize.Value == "" {
+		add(errors.New("server tuning: client max body size: empty"))
+	}
 	add(checkPort("http port", s.HTTPPort))
 	add(checkPort("https port", s.HTTPSPort))
 	if s.HTTPPort == s.HTTPSPort {
@@ -402,16 +407,6 @@ func (s *Server) Validate() error {
 	add(s.DomainState.Validate())
 	add(s.Site.Validate())
 	return errors.Join(errs...)
-}
-
-// checkSize accepts an nginx size: digits with an optional k, m or g
-// suffix (https://nginx.org/en/docs/syntax.html).
-func checkSize(what, v string) error {
-	n := strings.TrimRight(v, "kKmMgG")
-	if len(v)-len(n) > 1 || n == "" || len(n) > 12 || strings.Trim(n, "0123456789") != "" {
-		return fmt.Errorf("%s %q: must be digits with an optional k, m or g suffix", what, v)
-	}
-	return nil
 }
 
 // checkNotListened refuses a backend address that nginx itself listens on:
@@ -528,6 +523,7 @@ func (d *Domain) Validate(s *Server) error {
 	}
 	add(checkFirewall(d.Settings.Firewall))
 	add(checkSite(d.Settings.Site))
+	add(checkTuning("tuning", d.Settings.Tuning))
 	add(checkCache(s, d))
 	add(checkAdminText("admin HTTP rewrite", d.Admin.HTTPRewrite))
 	add(checkAdminText("admin HTTP include", d.Admin.HTTPInclude))

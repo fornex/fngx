@@ -142,6 +142,9 @@ Cpnginx, even while the migration reads it. So (N-6):
 | `DIRECTORY_LIST`, `HOT_LINK_PROTECTION`, `MOD_MP4`, `MOD_FLV`, `HTTPS_REDIRECTION` | `autoindex`, `hotlink`, `mp4`, `flv`, `https_redirect` ([templates.md](templates.md#site-features-u-5-u-8)). Hotlink protection is reported once with the plugin's extension list: Cpnginx's list is not documented. |
 | `WWW_REDIRECTION` | `www_redirect`: `none` moves; only that value has been observed, so the other two values of Cpnginx's form are reported as errors (warnings in a client's file) and must be set by hand (`to_bare` or `to_www`). |
 | `deny.json` | The server's `deny` list. |
+| `MAX_BODY_SIZE`, `BODY_BUFFER_SIZE`, `PROXY_BUFFERING`, `PROXY_CONNECT_TIMEOUT`, `PROXY_SEND_TIMEOUT`, `PROXY_READ_TIMEOUT`, `PROXY_BUFFER_SIZE`, `PROXY_BUFFERS`, `PROXY_BUSY_BUFFERS_SIZE`, `PROXY_TEMP_FILE_WRITE_SIZE`, `PROXY_HTTP_VERSION` | `max_body_size`, `body_buffer_size`, `proxy_*` ([templates.md](templates.md#body-limit-and-proxy-tuning-u-2)): server values from `settings.json`, a domain's from its file in `/etc/cpnginx/domains/` where they differ. Buffer sizes that nginx would refuse together are reported. |
+| `PROXY_SET_HEADER_CONNECTION` | Not moved; reported when not `0`: the plugin always sets `Connection` for the WebSocket upgrade. |
+| `SSL_PROTOCOLS` | The server's `tls.protocols`. With TLS 1.0 or 1.1 a warning: the plugin then lowers OpenSSL's security level for the whole server (customer, 29.11.2026). Without TLSv1.3, HTTP/3 is off. |
 
 Server values become the server defaults; a domain's switch is written into
 the domain only when it differs from the server, so later changes on the
@@ -151,7 +154,7 @@ Reported and not moved, because the plugin has no equivalent yet:
 `PROTECT_COMMON_EXPLOITS`,
 `RANGE_PROTECTION` and `HTTP_METHOD_ENABLE` (Cpnginx's limits are not
 documented), `SLOWLORIS_DOS`, `SYMLINK_ATTACK`, userdir,
-ModSecurity, proxy tuning, body sizes, `SSL_PROTOCOLS` with TLS 1.0/1.1,
+ModSecurity,
 the list of static extensions of hybrid mode. PageSpeed is not migrated
 (SPEC section 8).
 

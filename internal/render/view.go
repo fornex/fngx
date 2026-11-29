@@ -131,8 +131,12 @@ type MainData struct {
 	Temp              *TempData
 	WorkerConnections int
 	WorkerNoFile      int // worker_rlimit_nofile: twice WorkerConnections
-	ClientMaxBodySize Arg
-	SSLProtocols      []Arg
+	// Tuning lists the server's body limit and proxy directives (U-2).
+	Tuning       []Directive
+	SSLProtocols []Arg
+	// SSLCiphers is set when SSLProtocols include TLSv1 or TLSv1.1: nginx's
+	// default cipher list at OpenSSL security level 0.
+	SSLCiphers *Arg
 	// Defaults lists one default server per listening address: HTTP and
 	// HTTPS.
 	Defaults []DefaultData
@@ -363,7 +367,7 @@ func buildMain(s *Server) *MainData {
 		MimeTypes:         mustArg("mime types", s.MimeTypes),
 		WorkerConnections: s.WorkerConnections,
 		WorkerNoFile:      2 * s.WorkerConnections,
-		ClientMaxBodySize: mustArg("client max body size", s.ClientMaxBodySize),
+		Tuning:            tuningDirectives(s.Tuning),
 	}
 	if s.User != "" {
 		m.User = argPtr(mustArg("user", s.User))
@@ -380,6 +384,9 @@ func buildMain(s *Server) *MainData {
 	}
 	for _, p := range s.SSLProtocols {
 		m.SSLProtocols = append(m.SSLProtocols, mustArg("ssl protocol", p))
+	}
+	if hasLegacyTLS(s.SSLProtocols) {
+		m.SSLCiphers = argPtr(mustArg("ssl ciphers", legacyCiphers))
 	}
 	if s.Apache != nil {
 		m.Apache = argPtr(mustArg("apache", "http://"+s.Apache.HTTP.String()))

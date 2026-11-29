@@ -297,6 +297,10 @@ func (p *Plan) mapServer(d *Data) {
 	// Site features (U-5, U-8): server defaults of the domain settings.
 	p.siteSwitches(st, "", &srv.Defaults.SiteSettings)
 	p.hotlinkNote("", srv.Defaults.Hotlink)
+	// Body limit and proxy values (U-2), SSL protocols (M-1).
+	p.tuningKeys(st, "", &srv.Defaults.TuningSettings)
+	p.checkTuning("", model.Resolve(*srv, model.Settings{}, model.Settings{}).Tuning)
+	p.sslProtocols(st, &srv.TLS)
 	p.unsupported(st, fw, "")
 }
 
@@ -383,6 +387,104 @@ func (p *Plan) siteSwitches(v Values, dom string, ss *model.SiteSettings) {
 	}
 }
 
+// tuningKeys maps the body limit and proxy values of v into ts (U-2).
+// Cpnginx writes nginx's own syntax (docs/discovery/cpnginx-settings.md).
+func (p *Plan) tuningKeys(v Values, dom string, ts *model.TuningSettings) {
+	size := func(key string, dst **model.Size, positive bool) {
+		s, ok := v.get(key)
+		if !ok {
+			return
+		}
+		z := model.Size(strings.ToLower(strings.TrimSpace(s)))
+		n, err := z.Bytes()
+		if err != nil || positive && n == 0 {
+			p.note(LevelError, dom, key, "value %q is not a size; not moved", short(s))
+			return
+		}
+		*dst = &z
+	}
+	secs := func(key string, dst **int) {
+		s, ok := v.get(key)
+		if !ok {
+			return
+		}
+		n, ok := seconds(s)
+		if !ok || n < 1 || n > model.MaxProxyTimeout {
+			p.note(LevelError, dom, key, "value %q is not a time of 1 second to 1 day; not moved", short(s))
+			return
+		}
+		*dst = &n
+	}
+	size("MAX_BODY_SIZE", &ts.MaxBodySize, false)
+	size("BODY_BUFFER_SIZE", &ts.BodyBufferSize, true)
+	p.boolKey(v, dom, "PROXY_BUFFERING", &ts.ProxyBuffering)
+	secs("PROXY_CONNECT_TIMEOUT", &ts.ProxyConnTimeout)
+	secs("PROXY_SEND_TIMEOUT", &ts.ProxySendTimeout)
+	secs("PROXY_READ_TIMEOUT", &ts.ProxyReadTimeout)
+	size("PROXY_BUFFER_SIZE", &ts.ProxyBufferSize, true)
+	size("PROXY_BUSY_BUFFERS_SIZE", &ts.ProxyBusyBuffers, true)
+	size("PROXY_TEMP_FILE_WRITE_SIZE", &ts.ProxyTempFileSize, true)
+	if s, ok := v.get("PROXY_BUFFERS"); ok {
+		b := model.Buffers(strings.ToLower(strings.Join(strings.Fields(s), " ")))
+		if b.Validate() != nil {
+			p.note(LevelError, dom, "PROXY_BUFFERS", "value %q is not \"<count> <size>\"; not moved", short(s))
+		} else {
+			ts.ProxyBuffers = &b
+		}
+	}
+	if s, ok := v.get("PROXY_HTTP_VERSION"); ok {
+		hv := model.HTTPVersion(strings.TrimSpace(s))
+		if hv.Validate() != nil {
+			p.note(LevelError, dom, "PROXY_HTTP_VERSION", "value %q is not 1.0 or 1.1; not moved", short(s))
+		} else {
+			ts.ProxyHTTPVersion = &hv
+		}
+	}
+	if s, ok := v.get("PROXY_SET_HEADER_CONNECTION"); ok && !sameSetting(s, "0") {
+		p.note(LevelInfo, dom, "PROXY_SET_HEADER_CONNECTION", "%q in Cpnginx; the plugin always sets Connection for the WebSocket upgrade (snippets/proxy.conf)", short(s))
+	}
+}
+
+// checkTuning reports resolved buffer sizes that do not fit together as
+// nginx requires; the domain or server would fail nginx -t.
+func (p *Plan) checkTuning(dom string, e model.TuningEffective) {
+	if err := e.Validate(); err != nil {
+		p.note(LevelError, dom, "PROXY_BUFFERS", "the proxy buffer sizes do not fit together: %v; fix them in the plugin's settings", err)
+	}
+}
+
+// sslProtocols maps SSL_PROTOCOLS into the server's TLS settings (M-1).
+// TLS 1.0 and 1.1 are kept: the generator lowers OpenSSL's security level
+// for them (customer, 29.11.2026).
+func (p *Plan) sslProtocols(v Values, t *model.ServerTLS) {
+	s, ok := v.get("SSL_PROTOCOLS")
+	if !ok {
+		return
+	}
+	var list []model.TLSProtocol
+	for _, f := range strings.Fields(s) {
+		pr := model.TLSProtocol(f)
+		if pr.Validate() != nil {
+			p.note(LevelError, "", "SSL_PROTOCOLS", "protocol %q is not supported; the protocols are not moved", short(f))
+			return
+		}
+		if !slices.Contains(list, pr) {
+			list = append(list, pr)
+		}
+	}
+	if len(list) == 0 {
+		p.note(LevelError, "", "SSL_PROTOCOLS", "empty; the protocols are not moved")
+		return
+	}
+	t.Protocols = &list
+	if slices.ContainsFunc(list, model.TLSProtocol.Legacy) {
+		p.note(LevelWarning, "", "SSL_PROTOCOLS", "%q moved; TLS 1.0 and 1.1 need OpenSSL's security level 0, which the plugin sets for the whole server (weaker keys and SHA-1 signatures are then accepted for every protocol)", short(s))
+	}
+	if !slices.Contains(list, model.TLSv13) {
+		p.note(LevelWarning, "", "SSL_PROTOCOLS", "no TLSv1.3: HTTP/3 is turned off")
+	}
+}
+
 // hotlinkNote says which files the plugin's hotlink protection guards:
 // Cpnginx's list is not documented.
 func (p *Plan) hotlinkNote(dom string, on *bool) {
@@ -456,16 +558,6 @@ func (p *Plan) unsupported(v, fw Values, dom string) {
 			p.note(n.level, dom, n.key, "%q in Cpnginx; %s", short(s), n.why)
 		}
 	}
-	if s, ok := v.get("SSL_PROTOCOLS"); ok && (strings.Contains(s+" ", "TLSv1 ") || strings.Contains(s, "TLSv1.1")) {
-		p.note(LevelWarning, dom, "SSL_PROTOCOLS", "Cpnginx allows %q; the plugin allows TLSv1.2 and TLSv1.3 only, so very old clients lose HTTPS", short(s))
-	}
-	if s, ok := v.get("MAX_BODY_SIZE"); ok {
-		l := LevelInfo
-		if n, ok := sizeBytes(s); !ok || n > 1<<30 {
-			l = LevelWarning // uploads Cpnginx accepted would get 413
-		}
-		p.note(l, dom, "MAX_BODY_SIZE", "Cpnginx: %q; the plugin's client_max_body_size is 1g", short(s))
-	}
 	if s, ok := v.get("HTTP2"); ok && sameSetting(s, "0") {
 		p.note(LevelWarning, dom, "HTTP2", "off in Cpnginx; the plugin always offers HTTP/2")
 	}
@@ -477,13 +569,6 @@ func (p *Plan) unsupported(v, fw Values, dom string) {
 	}
 	if s, ok := v.get("STATIC_FILES"); ok {
 		p.note(LevelInfo, dom, "STATIC_FILES", "Cpnginx serves %d extensions itself in hybrid mode; the plugin uses its own list (M-7)", len(strings.Split(s, "|")))
-	}
-	for _, k := range []string{"BODY_BUFFER_SIZE", "PROXY_BUFFERING", "PROXY_SEND_TIMEOUT", "PROXY_READ_TIMEOUT", "PROXY_CONNECT_TIMEOUT",
-		"PROXY_BUFFER_SIZE", "PROXY_BUFFERS", "PROXY_BUSY_BUFFERS_SIZE", "PROXY_TEMP_FILE_WRITE_SIZE", "PROXY_HTTP_VERSION",
-		"PROXY_SET_HEADER_CONNECTION"} {
-		if s, ok := v.get(k); ok {
-			p.note(LevelInfo, dom, k, "Cpnginx: %q; proxy tuning (U-2) is not configurable in the plugin yet", short(s))
-		}
 	}
 	if dom == "" {
 		if s, ok := v.get("PHP_FPM"); ok {
@@ -590,10 +675,15 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 	p.unsupported(diffValues(client, d.Settings, d.Firewall), diffValues(client, d.Settings, d.Firewall), n)
 	p.client = false
 
-	// Admin part: values the admin changed for this domain (I-10).
+	// Admin part: values the admin changed for this domain (I-10). The
+	// body limit and proxy values move (U-2); the rest is reported.
 	if admin, ok := d.Admin[n]; ok {
 		diff := diffValues(admin, d.Settings, nil)
+		p.tuningKeys(diff, n, &st.TuningSettings)
 		p.unsupported(diff, Values{}, n)
+		if st.TuningSettings != (model.TuningSettings{}) {
+			p.checkTuning(n, model.Resolve(p.Server, model.Settings{}, st).Tuning)
+		}
 	}
 
 	// States set in the plugin since its installation (billing, U-14) stay.
@@ -724,23 +814,4 @@ func normalizePHP(s string) string {
 		return "ea-" + s
 	}
 	return s
-}
-
-// sizeBytes parses an nginx size: a number with an optional k, m or g.
-func sizeBytes(s string) (int64, bool) {
-	s = strings.ToLower(strings.TrimSpace(s))
-	mult := int64(1)
-	switch {
-	case strings.HasSuffix(s, "k"):
-		mult, s = 1<<10, strings.TrimSuffix(s, "k")
-	case strings.HasSuffix(s, "m"):
-		mult, s = 1<<20, strings.TrimSuffix(s, "m")
-	case strings.HasSuffix(s, "g"):
-		mult, s = 1<<30, strings.TrimSuffix(s, "g")
-	}
-	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || n < 0 || n > 1<<40/mult {
-		return 0, false
-	}
-	return n * mult, true
 }

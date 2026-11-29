@@ -498,9 +498,10 @@ func TestServerValidate(t *testing.T) {
 		"app none":       func(s *Server) { s.AppTemplates = map[model.TemplateName]string{"none": ""} },
 		"apache on 80":   func(s *Server) { s.Apache.HTTP = netip.MustParseAddrPort("127.0.0.1:80") },
 		"apache on ded.": func(s *Server) { s.Apache.HTTPS = netip.AddrPortFrom(e.dedicated4, 443) },
-		"body size":      func(s *Server) { s.ClientMaxBodySize = "1gb" },
-		"body size 2":    func(s *Server) { s.ClientMaxBodySize = "" },
-		"body size 3":    func(s *Server) { s.ClientMaxBodySize = "m" },
+		"body size":      func(s *Server) { s.Tuning.MaxBodySize.Value = "1gb" },
+		"body size 2":    func(s *Server) { s.Tuning.MaxBodySize.Value = "" },
+		"body size 3":    func(s *Server) { s.Tuning.MaxBodySize.Value = "m" },
+		"buffers":        func(s *Server) { s.Tuning.ProxyBuffers.Value = "1 4k" },
 	}
 	for name, f := range bad {
 		s := e.baseServer()
@@ -516,8 +517,8 @@ func TestServerValidate(t *testing.T) {
 	// Apache on port 80 of an address nginx does not listen on is fine.
 	s.Addresses = []netip.Addr{netip.MustParseAddr("203.0.113.5")}
 	s.Apache.HTTP = netip.MustParseAddrPort("127.0.0.1:80")
-	for _, v := range []string{"0", "512", "10k", "1M", "2g"} {
-		s.ClientMaxBodySize = v
+	for _, v := range []model.Size{"0", "512", "10k", "1m", "2g"} {
+		s.Tuning.MaxBodySize.Value = v
 		if err := s.Validate(); err != nil {
 			t.Errorf("%s: %v", v, err)
 		}

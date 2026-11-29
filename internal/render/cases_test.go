@@ -317,6 +317,19 @@ var cases = []renderCase{
 		d.Settings.Site = siteEffective(model.SiteSettings{HTTPSRedirect: ptr(true), Autoindex: ptr(true), FLV: ptr(true)})
 		return e.baseServer(), d
 	}},
+	// U-2: a domain whose body limit and proxy values differ from the
+	// server's gets its own; the values equal to the server's are left out.
+	{"proxy-tuning", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		srv := model.Server{Defaults: model.Settings{TuningSettings: cpnginxTuning()}}
+		s.Tuning = tuningEffective(srv, model.TuningSettings{})
+		d := e.domain("example.com", model.ModeProxy)
+		d.Settings.Tuning = tuningEffective(srv, model.TuningSettings{
+			MaxBodySize: ptr(model.Size("10m")), ProxyBuffering: ptr(false), ProxyReadTimeout: ptr(900),
+			ProxyHTTPVersion: ptr(model.HTTP10), ProxyBuffers: ptr(model.Buffers("16 64k")),
+		})
+		return s, d
+	}},
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -421,4 +434,27 @@ var mainCases = []mainCase{
 		s.StaticExtensions = nil
 		return s
 	}},
+	{"main-tls-legacy-tuning", func(e *env) Server { // M-1, U-2, customer 29.11.2026
+		s := e.baseServer()
+		s.SSLProtocols = []string{"TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"}
+		s.Tuning = tuningEffective(model.Server{}, cpnginxTuning())
+		return s
+	}},
+}
+
+// cpnginxTuning is the tuning observed in Cpnginx's settings.json
+// (docs/discovery/cpnginx-settings.md).
+func cpnginxTuning() model.TuningSettings {
+	b := model.Buffers("32 64k")
+	return model.TuningSettings{
+		MaxBodySize: ptr(model.Size("2000m")), BodyBufferSize: ptr(model.Size("512k")), ProxyBuffering: ptr(true),
+		ProxyConnTimeout: ptr(300), ProxySendTimeout: ptr(300), ProxyReadTimeout: ptr(300),
+		ProxyBufferSize: ptr(model.Size("64k")), ProxyBuffers: &b, ProxyBusyBuffers: ptr(model.Size("128k")),
+		ProxyTempFileSize: ptr(model.Size("128k")),
+	}
+}
+
+// tuningEffective resolves tuning set on a domain layer below srv.
+func tuningEffective(srv model.Server, dom model.TuningSettings) model.TuningEffective {
+	return model.Resolve(srv, model.Settings{}, model.Settings{TuningSettings: dom}).Tuning
 }

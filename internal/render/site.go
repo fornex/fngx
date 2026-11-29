@@ -20,7 +20,9 @@ import (
 //
 //	domains/<d>/redirect-http.conf   redirects of the HTTP server
 //	domains/<d>/redirect-https.conf  redirects of the HTTPS server
-//	domains/<d>/site.conf            hotlink protection and listing
+//	domains/<d>/site.conf            hotlink protection, listing, and the
+//	                                 body limit and proxy values that
+//	                                 differ from the server's (U-2)
 //
 // each written only when the domain needs it and included in the server
 // block by the "site" helper. The streaming locations come from the
@@ -53,6 +55,9 @@ type SiteDomainData struct {
 	HotlinkVar Arg
 	// Autoindex lists directories without an index file (nginx mode).
 	Autoindex bool
+	// Tuning lists the body limit and proxy directives whose value differs
+	// from the server's (U-2).
+	Tuning []Directive
 }
 
 // RedirectData is the root of domains/<d>/redirect-<scheme>.conf.
@@ -249,11 +254,12 @@ func buildSiteDomain(s *Server, d *Domain) (files []includeFile, site, httpRedir
 		Mode:       mustArg("mode", string(mode)),
 		HotlinkVar: siteVar("hotlink"),
 		Autoindex:  e.Autoindex.Value && mode == model.ModeNginx,
+		Tuning:     domainTuning(s, d),
 	}
 	if exts := s.Site.Values().HotlinkExtensions; e.Hotlink.Value && len(exts) > 0 {
 		data.Hotlink = argPtr(extRegex(exts))
 	}
-	if data.Hotlink != nil || data.Autoindex {
+	if data.Hotlink != nil || data.Autoindex || len(data.Tuning) > 0 {
 		text, err := execSite("site.conf.tmpl", data)
 		if err != nil {
 			return nil, nil, nil, nil, nil, err
