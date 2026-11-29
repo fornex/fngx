@@ -415,7 +415,6 @@ var mainCases = []mainCase{
 	}},
 	{"main-local-cloudflare", func(e *env) Server { // M-6
 		s := e.baseServer()
-		s.User, s.Group = "fngx-nginx", "nobody"
 		s.Local = []netip.Prefix{
 			netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"),
 			netip.MustParsePrefix("192.0.2.10/32"), netip.MustParsePrefix("127.0.0.1/32"),

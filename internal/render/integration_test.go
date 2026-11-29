@@ -160,7 +160,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	te.server = func() Server {
 		s := DefaultServer()
-		s.User = ""
+		s.User, s.Group = "", ""
 		if os.Geteuid() == 0 {
 			// As root nginx would start workers as "nobody", which cannot
 			// read the test's private temporary directory.

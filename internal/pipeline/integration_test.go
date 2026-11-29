@@ -146,7 +146,7 @@ func TestIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := render.DefaultServer()
-	srv.User = ""
+	srv.User, srv.Group = "", ""
 	if os.Geteuid() == 0 {
 		srv.User = "root" // workers as "nobody" cannot read the private temp dir
 	}
