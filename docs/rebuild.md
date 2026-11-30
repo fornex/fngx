@@ -21,9 +21,10 @@ The admin's rules (T-6) are read from `SETTINGS/admin-rules/<domain>/`
 (`/etc/fngx/settings/admin-rules` by default), where `fngx migrate
 cpnginx` puts the rules of Cpnginx ([migrate.md](migrate.md)).
 
-> **Not ready for production.** PHP-FPM sockets, client rules and
-> application templates have no source yet outside the fixture file, so
-> domains in nginx mode fail for lack of a PHP-FPM socket.
+> **Not ready for production.** Client rules (T-7) and application
+> templates (T-2) have no source yet outside the fixture file; a domain
+> that selects an application template fails. Domains in nginx mode need
+> their PHP version set up with `fngx php add` ([php-fpm.md](php-fpm.md)).
 
 ## Commands
 

@@ -66,10 +66,12 @@ Apache; the settings of a removed domain are kept; new domains follow M-4
 ### New domains and PHP-FPM
 
 New domains get the default mode for new domains: **nginx** unless the
-administrator changed it (M-4). Until the PHP-FPM part of the plugin
-exists, a domain in nginx mode cannot be rendered (no PHP-FPM socket) and
-is not served by nginx; `fngx install` warns about it. On such a server
-set the default to proxy in `/etc/fngx/settings/server.json`:
+administrator changed it (M-4). A domain in nginx mode needs its PHP
+version set up with `fngx php add` ([php-fpm.md](php-fpm.md)); until then
+it cannot be rendered (no PHP-FPM socket) and is not served by nginx.
+`fngx install` warns when the default is nginx and no version is set up.
+Set the versions up, or set the default to proxy in
+`/etc/fngx/settings/server.json`:
 
 ```json
 {"version": 1, "defaults": {"mode": "proxy"}}
