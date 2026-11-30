@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -645,7 +646,7 @@ func TestMapStaticFiles(t *testing.T) {
 	fsys := serverFS()
 	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"APPS":["none"]`,
 		`"APPS":["none"],"STATIC_FILES":["jpg|JPEG| png |.css||js|jpg|we*b"]`, 1))
-	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"STATIC_FILES":["jpg|png"]}`)
+	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"STATIC_FILES":["jpg||png|"]}`)
 	p := mustPlan(t, fsys)
 	got := p.Server.Site.StaticExtensions
 	if got == nil || !slices.Equal(*got, []model.Extension{"jpg", "jpeg", "png", "css", "js"}) {
@@ -661,7 +662,7 @@ func TestMapStaticFiles(t *testing.T) {
 	if !slices.Equal(levels, []Level{LevelError, LevelInfo}) {
 		t.Errorf("server notes: %+v", notes(p, "", "STATIC_FILES"))
 	}
-	if n := notes(p, "example.com", "STATIC_FILES"); len(n) != 1 || n[0].Level != LevelWarning {
+	if n := notes(p, "example.com", "STATIC_FILES"); len(n) != 1 || n[0].Level != LevelWarning || !strings.Contains(n[0].Msg, " 2 extensions") {
 		t.Errorf("domain note: %+v", n)
 	}
 
@@ -674,6 +675,26 @@ func TestMapStaticFiles(t *testing.T) {
 	}
 	if n := notes(p, "", "STATIC_FILES"); len(n) != 2 || n[1].Level != LevelError {
 		t.Errorf("unusable list notes: %+v", n)
+	}
+
+	// Empty in Cpnginx: kept, with a warning.
+	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"APPS":["none"]`,
+		`"APPS":["none"],"STATIC_FILES":[" | "]`, 1))
+	p = mustPlan(t, fsys)
+	if n := notes(p, "", "STATIC_FILES"); p.Server.Site.StaticExtensions != nil || len(n) != 1 || n[0].Level != LevelWarning {
+		t.Errorf("empty list: %v %+v", p.Server.Site.StaticExtensions, n)
+	}
+
+	// Too many: kept, with an error.
+	many := make([]string, model.MaxStaticExtensions+1)
+	for i := range many {
+		many[i] = "e" + strconv.Itoa(i)
+	}
+	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"APPS":["none"]`,
+		`"APPS":["none"],"STATIC_FILES":["`+strings.Join(many, "|")+`"]`, 1))
+	p = mustPlan(t, fsys)
+	if n := notes(p, "", "STATIC_FILES"); p.Server.Site.StaticExtensions != nil || len(n) != 1 || n[0].Level != LevelError {
+		t.Errorf("long list: %+v", n)
 	}
 
 	// No key: nothing moved, nothing said.

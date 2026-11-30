@@ -163,8 +163,10 @@ documented), `SLOWLORIS_DOS`, `SYMLINK_ATTACK`. PageSpeed is not migrated
 in hybrid mode (M-7), becomes the server's `site.static_extensions` and
 replaces the plugin's list. Letters are lower-cased and a leading dot is
 removed; an extension the plugin cannot take (anything but 1 to 16 letters
-and digits) is left out with an error, and a list with nothing usable is
-not moved. A `STATIC_FILES` in a domain's file is reported: the plugin has
+and digits) is left out with an error. A list with nothing usable or with
+more than 200 extensions is not moved, and an empty one is reported, since
+what Cpnginx does with it is not documented; the plugin's list stays in
+these cases. A `STATIC_FILES` in a domain's file is reported: the plugin has
 one list for the server.
 
 The admin's rules are stored in `/etc/fngx/settings/admin-rules/<domain>/`

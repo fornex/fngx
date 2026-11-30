@@ -89,7 +89,10 @@ type Server struct {
 	Cloudflare []netip.Prefix
 
 	// StaticExtensions are the file extensions nginx serves itself in
-	// hybrid mode (M-7): lower-case letters and digits.
+	// hybrid mode (M-7) and the files static_expires applies to (C-6):
+	// lower-case letters and digits. This field is the only one the
+	// generator uses; Site.StaticExtensions, the server setting it comes
+	// from, is not read here (internal/pipeline copies it over).
 	StaticExtensions []string
 
 	// Firewall holds the server-wide firewall settings (S-5, S-6, U-3);

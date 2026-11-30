@@ -521,13 +521,15 @@ func (p *Plan) staticFiles(v Values, site *model.ServerSite) {
 	if !ok {
 		return
 	}
+	entries := staticEntries(s)
+	if len(entries) == 0 {
+		// What Cpnginx does with an empty list is not documented.
+		p.note(LevelWarning, "", "STATIC_FILES", "empty in Cpnginx; the plugin's list is kept (set site.static_extensions to [] to have Apache serve every file of hybrid domains)")
+		return
+	}
 	var list []model.Extension
 	seen := map[model.Extension]bool{}
-	for _, f := range strings.Split(s, "|") {
-		f = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(f)), ".")
-		if f == "" {
-			continue
-		}
+	for _, f := range entries {
 		e := model.Extension(f)
 		if err := e.Validate(); err != nil {
 			p.note(LevelError, "", "STATIC_FILES", "extension %q: %v; left out", short(f), err)
@@ -548,6 +550,18 @@ func (p *Plan) staticFiles(v Values, site *model.ServerSite) {
 	}
 	site.StaticExtensions = &list
 	p.note(LevelInfo, "", "STATIC_FILES", "moved: nginx serves %d extensions itself in hybrid mode (site.static_extensions in the server file)", len(list))
+}
+
+// staticEntries splits a STATIC_FILES value into its non-empty entries,
+// lower-cased and without a leading dot.
+func staticEntries(s string) []string {
+	var out []string
+	for _, f := range strings.Split(s, "|") {
+		if f = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(f)), "."); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // userdir maps USERDIR_STATUS (admin's file and server, U-5).
@@ -639,7 +653,7 @@ func (p *Plan) unsupported(v, fw Values, dom string) {
 	if s, ok := v.get("STATIC_FILES"); ok && dom != "" {
 		// Cpnginx keeps the list in its server settings; a domain value is
 		// not documented, and the plugin has a server list only.
-		p.note(LevelWarning, dom, "STATIC_FILES", "Cpnginx has %d extensions for this domain; the plugin has one list for the server (site.static_extensions), which this domain uses", len(strings.Split(s, "|")))
+		p.note(LevelWarning, dom, "STATIC_FILES", "Cpnginx has %d extensions for this domain; the plugin has one list for the server (site.static_extensions), which this domain uses", len(staticEntries(s)))
 	}
 	if dom == "" {
 		if s, ok := v.get("PHP_FPM"); ok {
