@@ -146,6 +146,7 @@ Cpnginx, even while the migration reads it. So (N-6):
 | `MAX_BODY_SIZE`, `BODY_BUFFER_SIZE`, `PROXY_BUFFERING`, `PROXY_CONNECT_TIMEOUT`, `PROXY_SEND_TIMEOUT`, `PROXY_READ_TIMEOUT`, `PROXY_BUFFER_SIZE`, `PROXY_BUFFERS`, `PROXY_BUSY_BUFFERS_SIZE`, `PROXY_TEMP_FILE_WRITE_SIZE`, `PROXY_HTTP_VERSION` | `max_body_size`, `body_buffer_size`, `proxy_*` ([templates.md](templates.md#body-limit-and-proxy-tuning-u-2)): server values from `settings.json`, a domain's from its file in `/etc/cpnginx/domains/` where they differ. Buffer sizes that nginx would refuse together are reported. |
 | `PROXY_SET_HEADER_CONNECTION` | Not moved; reported when not `0`: the plugin always sets `Connection` for the WebSocket upgrade. |
 | `MOD_SECURITY` | On in `settings.json`: ModSecurity allowed on the server (`modsecurity.enabled`) and on by default (`defaults.modsecurity`). On or off for a domain where it differs from the server: the domain's `modsecurity`; a domain with it on also allows it on the server. Cpnginx's rule set and rule exclusions are not moved: install the OWASP CRS with `fngx modsecurity crs install` ([modsecurity.md](modsecurity.md)); until then ModSecurity stays off, and the report says so. |
+| `STATIC_FILES` | The server's `site.static_extensions` ([templates.md](templates.md#static-files-in-hybrid-mode-m-7)), replacing the plugin's list; see below. |
 | `SSL_PROTOCOLS` | The server's `tls.protocols`. With TLS 1.0 or 1.1 a warning: the plugin then lowers OpenSSL's security level for the whole server (customer, 29.11.2026). Without TLSv1.3, HTTP/3 is off. |
 
 Server values become the server defaults; a domain's switch is written into
@@ -155,9 +156,16 @@ server still reach it.
 Reported and not moved, because the plugin has no equivalent yet:
 `PROTECT_COMMON_EXPLOITS`,
 `RANGE_PROTECTION` and `HTTP_METHOD_ENABLE` (Cpnginx's limits are not
-documented), `SLOWLORIS_DOS`, `SYMLINK_ATTACK`,
-the list of static extensions of hybrid mode. PageSpeed is not migrated
+documented), `SLOWLORIS_DOS`, `SYMLINK_ATTACK`. PageSpeed is not migrated
 (SPEC section 8).
+
+`STATIC_FILES` of the server settings, the extensions nginx serves itself
+in hybrid mode (M-7), becomes the server's `site.static_extensions` and
+replaces the plugin's list. Letters are lower-cased and a leading dot is
+removed; an extension the plugin cannot take (anything but 1 to 16 letters
+and digits) is left out with an error, and a list with nothing usable is
+not moved. A `STATIC_FILES` in a domain's file is reported: the plugin has
+one list for the server.
 
 The admin's rules are stored in `/etc/fngx/settings/admin-rules/<domain>/`
 (`http-rewrite.conf`, `http-include.conf`, `https-rewrite.conf`,
