@@ -42,6 +42,14 @@ cPanel action ──> hook event ──> fngx hook event ──> queue file
    the test server), so the first reconcile after an installation or a
    boot could be put off for hours.
 
+Drains and reconciles wait while `install`, `enable`, `disable` or
+`uninstall` runs (they take its lock, `/var/lib/fngx/install.lock`): an
+enable rebuilds the configuration before it moves Apache to its internal
+ports, and a rebuild in between would read Apache's old ports from cPanel
+and send nginx's requests back to nginx. A hook run that waited through an
+uninstall stops with an error and leaves its events, which the next drain
+drops.
+
 A batch that may have removed domains, or whose event could not be read
 as expected, is reconciled like the timer does: every account. A change is
 therefore never lost because an event looked different than expected; it
@@ -222,7 +230,7 @@ account and domain names it needs and never writes the data anywhere.
 - Which API the Jupiter interface calls for each action: the test used the
   command-line tools `uapi`, `cpapi2` and `whmapi1` as the account owner
   and as root. An action that fires none of the events above is caught by
-  the reconcile within 15 minutes.
+  the reconcile within about a quarter of an hour.
 - `Accounts::Modify`, `Accounts::SiteIP::set`, `ParkAdmin::*` and
   `AutoSSL::installssl` were not seen firing.
 - Whether cPanel waits for a `post` hook and with what timeout is not

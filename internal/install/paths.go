@@ -166,5 +166,11 @@ func DefaultPaths() Paths {
 func (p Paths) stateFile() string { return p.State + "/install.json" }
 func (p Paths) lockFile() string  { return p.State + "/install.lock" }
 
+// OperationLock is the lock file every lifecycle operation holds while it
+// runs. The hook drain and the periodic reconcile take it too, so that
+// they never render between the first rebuild of an enable and the move
+// of Apache's ports, with the ports cPanel still lists (A-2, M-6).
+func (p Paths) OperationLock() string { return p.lockFile() }
+
 // leftoversDir keeps Cpnginx leftovers moved aside by -clean-cpnginx.
 func (p Paths) leftoversDir() string { return p.State + "/cpnginx-leftovers" }

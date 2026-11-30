@@ -72,7 +72,8 @@ func checkUnitPath(p string) error {
 //     (OnActiveSec=) count again from every "systemctl daemon-reload"
 //     until their first run (systemd 252 on the test server), and cPanel
 //     reloads systemd on account changes, 22 times in 90 minutes there,
-//     so the first reconcile after install or boot never came. A start
+//     which put the first reconcile after install or boot off for as long
+//     as the changes went on. A start
 //     while a run is still active does not start a second one, so runs
 //     never overlap (systemd.timer(5)). RandomizedDelaySec= spreads the
 //     runs of many servers.
@@ -109,11 +110,12 @@ ExecStart=%[3]s hook drain %[4]s
 		{ReconcileServiceName, head + fmt.Sprintf(`[Unit]
 Description=%[1]s: bring the nginx configuration in line with cPanel
 Documentation=%[2]s
+After=%[5]s
 
 [Service]
 Type=oneshot
 ExecStart=%[3]s hook reconcile %[4]s
-`, product.FullName, doc, p.Program, hookFlags(p, false, templates))},
+`, product.FullName, doc, p.Program, hookFlags(p, false, templates), UnitName)},
 		{ReconcileTimerName, head + fmt.Sprintf(`[Unit]
 Description=%[1]s: periodic reconcile with cPanel
 Documentation=%[2]s

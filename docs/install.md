@@ -333,7 +333,7 @@ as the first `OUTPUT` rule in iptables and ip6tables.
 
 The server's addresses and the Cloudflare ranges are read at every
 rebuild; the periodic reconcile ([hooks.md](hooks.md)) brings in a change
-of `includes/cloudflare.conf` within 15 minutes. Entries of that file that
+of `includes/cloudflare.conf` within about a quarter of an hour. Entries of that file that
 are not addresses or ranges (mod_remoteip also takes host names) are left
 out.
 
