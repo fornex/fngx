@@ -54,6 +54,7 @@ fngx-queue.service` and `journalctl -u fngx-reconcile.service`.
 | Account, subdomain or addon domain created | The new domains get the default mode for new domains (M-4) and are served. |
 | Parked domain (alias) added or removed | The `server_name` of the domain it is parked on changes. |
 | Document root changed | The domain is rebuilt with the new root. |
+| PHP version changed in MultiPHP (for a virtual host or the system default) | The domains are rebuilt; a domain in nginx mode without a `php_version` setting of its own moves to the new version's pool if that version is set up with `fngx php add`, and otherwise fails and keeps its configuration ([php-fpm.md](php-fpm.md)). |
 | Certificate installed, replaced or removed (by the client, the admin or AutoSSL) | The domain is rebuilt and nginx reloads with the new certificate. |
 | Account suspended | Every domain of the account is passed to Apache, uncached, whatever its mode; Apache answers with cPanel's suspension page. The domain's admin and client rules are left out with the mode, so that no rule serves the site past the suspension page. A blocked domain (U-16) stays blocked. |
 | Account unsuspended | The domains are served in their own modes again. |
@@ -178,7 +179,7 @@ and were not seen firing.
 | Category / event | Account taken from | Handled as | Status |
 | --- | --- | --- | --- |
 | `Whostmgr` `Accounts::Create` | `user` | that account | observed (`whmapi1 createacct`) |
-| `Whostmgr` `Accounts::Modify` | — | every account (may rename) | documented |
+| `Whostmgr` `Accounts::Modify` | — | every account (may rename) | observed firing (`whmapi1 modifyacct`); its data were not recorded, a full reconcile does not use them |
 | `Whostmgr` `Accounts::Remove` | — | every account (removes domains) | observed (`whmapi1 removeacct`) |
 | `Whostmgr` `Accounts::suspendacct` | `args.user` (`user` is the caller, `root`) | that account | observed (`whmapi1 suspendacct`) |
 | `Whostmgr` `Accounts::unsuspendacct` | `args.user` | that account | observed (`whmapi1 unsuspendacct`) |
@@ -191,11 +192,14 @@ and were not seen firing.
 | `Whostmgr` `SSL::installssl` | owner of `domain` | that account | observed (`whmapi1 installssl`) |
 | `Whostmgr` `SSL::delssl` | `domainowner` | that account | observed (`whmapi1 delete_ssl_vhost`) |
 | `Whostmgr` `AutoSSL::installssl` | `username` | that account | documented |
+| `Whostmgr` `Lang::PHP::set_vhost_versions` | owner of `vhost`, or of each of `vhost-1`, `vhost-2`, ... when several virtual hosts change at once | those accounts | observed (`whmapi1 php_set_vhost_versions`, one and two virtual hosts) |
+| `Whostmgr` `Lang::PHP::set_system_default_version` | — | every account | observed (`whmapi1 php_set_system_default_version`) |
 | `Cpanel` `Api2::AddonDomain::deladdondomain` | `user`; `args.domain` rebuilt by name | that account | observed (`cpapi2 AddonDomain deladdondomain`) |
 | `Cpanel` `Api2::Park::unpark` | `user` | that account | observed (`cpapi2 Park unpark`) |
 | `Cpanel` `Api2::SubDomain::changedocroot` | `user` | that account | observed (`cpapi2 SubDomain changedocroot`) |
 | `Cpanel` `UAPI::SSL::install_ssl` | `user` | that account | observed (`uapi SSL install_ssl`); no `Whostmgr` event fired |
 | `Cpanel` `UAPI::SSL::delete_ssl` | `user` | that account | observed (`uapi SSL delete_ssl`); no `Whostmgr` event fired |
+| `Cpanel` `UAPI::LangPHP::php_set_vhost_versions` | `user` | that account | observed (`uapi LangPHP php_set_vhost_versions`); no `Whostmgr` event fired |
 
 The `Whostmgr` events fire for the same actions started as the cPanel
 user, so the `Cpanel` events are registered only where no `Whostmgr` event
@@ -222,8 +226,8 @@ account and domain names it needs and never writes the data anywhere.
   command-line tools `uapi`, `cpapi2` and `whmapi1` as the account owner
   and as root. An action that fires none of the events above is caught by
   the reconcile within 15 minutes.
-- `Accounts::Modify`, `Accounts::SiteIP::set`, `ParkAdmin::*` and
-  `AutoSSL::installssl` were not seen firing.
+- `Accounts::SiteIP::set`, `ParkAdmin::*` and `AutoSSL::installssl` were
+  not seen firing.
 - Whether cPanel waits for a `post` hook and with what timeout is not
   documented; the hook only writes a file and returns.
 - Whether the registrations survive a cPanel update (`upcp`).

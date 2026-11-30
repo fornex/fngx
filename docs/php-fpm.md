@@ -97,6 +97,10 @@ MultiPHP assigns to its virtual host, read once per operation from WHM API 1
 which resolves inheritance (observed: `"version":"ea-php83"` with
 `"phpversion_source":{"system_default":1}`). An addon domain's virtual host
 is its service subdomain, so that name is looked up second.
+A change in MultiPHP reaches the domain through the cPanel hooks
+([hooks.md](hooks.md)), so the pool follows within seconds when the new
+version is set up (on the test server: 3 s for a change in WHM, 4 s for
+one made by the account).
 
 A domain whose version is not set up fails with
 `PHP version ea-php74 is not set up; run "fngx php add ea-php74"` and keeps
