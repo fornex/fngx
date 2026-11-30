@@ -187,6 +187,10 @@ func (f *reconcileFlags) register(fs *flag.FlagSet, withQueue bool) {
 	fs.BoolVar(&f.asJSON, "json", false, "print the reports as JSON")
 }
 
+// errNotInstalled: the plugin was uninstalled, or its state lost, while a
+// hook run waited for the installer's lock.
+var errNotInstalled = errors.New("the plugin is not installed any more")
+
 // installed reports whether hooks may change anything: the plugin is
 // installed and the sites that existed at installation have their proxy
 // mode (M-5). Before that, registering domains would give existing sites
@@ -346,6 +350,20 @@ func runHookReconcile(args []string, stdout, stderr io.Writer) int {
 // earlier one cached, and runs Reconcile on the target that target
 // returns.
 func (f *reconcileFlags) reconcile(ctx context.Context, target func(pipeline.Source) (pipeline.Target, []string)) (*pipeline.Report, error) {
+	// An install, enable or disable runs under the installer's lock and
+	// changes Apache's ports after its own rebuild; a rebuild in between
+	// would read the ports cPanel lists before the move and point nginx
+	// at itself. Waiting for the lock keeps the hooks out of that window.
+	ip := install.DefaultPaths()
+	ip.State = f.state
+	unlock, err := install.Host{}.Lock(ctx, ip.OperationLock())
+	if err != nil {
+		return nil, fmt.Errorf("installer lock: %w", err)
+	}
+	defer func() { _ = unlock() }()
+	if ok, err := f.installed(); err != nil || !ok {
+		return nil, errors.Join(errNotInstalled, err)
+	}
 	src, extras, closeSrc, err := openSource(&f.p, f.source)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)

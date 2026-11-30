@@ -16,11 +16,11 @@ import (
 	"github.com/fornex/fngx/internal/product"
 )
 
-// ReconcileInterval is how long the reconcile timer waits after one
-// reconcile ends before the next starts. Proposal of the developer: a
+// ReconcileSchedule is when the reconcile timer runs: every quarter of an
+// hour (systemd.time(7) calendar event). Proposal of the developer: a
 // full reconcile reads every account (seconds for 10 000 domains,
 // docs/cpanel-source.md) and reloads nginx only when something changed.
-const ReconcileInterval = "15min"
+const ReconcileSchedule = "*:00/15"
 
 // hookUnit is one unit file of the hook queue and the reconcile.
 type hookUnit struct {
@@ -69,10 +69,15 @@ func checkUnitPath(p string) error {
 //     the queue and exits, and systemd starts it again if entries arrived
 //     meanwhile;
 //   - the timer runs a full reconcile periodically, for changes no hook
-//     reports. OnActiveSec= makes the first run come one interval after
-//     the timer starts (at boot, or when install starts it), not while
-//     install is still enabling; OnUnitInactiveSec= counts from the end
-//     of the last run, so runs never overlap (systemd.timer(5)).
+//     reports. It uses a calendar event: monotonic timers
+//     (OnActiveSec=) count again from every "systemctl daemon-reload"
+//     until their first run (systemd 252 on the test server), and cPanel
+//     reloads systemd on account changes, 22 times in 90 minutes there,
+//     which put the first reconcile after install or boot off for as long
+//     as the changes went on. A start
+//     while a run is still active does not start a second one, so runs
+//     never overlap (systemd.timer(5)). RandomizedDelaySec= spreads the
+//     runs of many servers.
 //
 // StartLimitIntervalSec=0 keeps systemd from giving up on the drain when
 // the path unit starts it often; the drain itself waits before it exits
@@ -106,23 +111,23 @@ ExecStart=%[3]s hook drain %[4]s
 		{ReconcileServiceName, head + fmt.Sprintf(`[Unit]
 Description=%[1]s: bring the nginx configuration in line with cPanel
 Documentation=%[2]s
+After=%[5]s
 
 [Service]
 Type=oneshot
 ExecStart=%[3]s hook reconcile %[4]s
-`, product.FullName, doc, p.Program, hookFlags(p, false, templates))},
+`, product.FullName, doc, p.Program, hookFlags(p, false, templates), UnitName)},
 		{ReconcileTimerName, head + fmt.Sprintf(`[Unit]
 Description=%[1]s: periodic reconcile with cPanel
 Documentation=%[2]s
 
 [Timer]
-OnActiveSec=%[3]s
-OnUnitInactiveSec=%[3]s
+OnCalendar=%[3]s
 RandomizedDelaySec=60
 
 [Install]
 WantedBy=timers.target
-`, product.FullName, doc, ReconcileInterval)},
+`, product.FullName, doc, ReconcileSchedule)},
 	}
 }
 

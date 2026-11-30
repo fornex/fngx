@@ -57,7 +57,7 @@ func TestInstallRegistersHooks(t *testing.T) {
 	if got := s.read(path.Join(p.SystemdDir, QueuePathName)); !strings.Contains(got, "DirectoryNotEmpty=/var/lib/fngx/queue\n") {
 		t.Errorf("path unit:\n%s", got)
 	}
-	if got := s.read(path.Join(p.SystemdDir, ReconcileTimerName)); !strings.Contains(got, "OnActiveSec=15min\nOnUnitInactiveSec=15min\n") {
+	if got := s.read(path.Join(p.SystemdDir, ReconcileTimerName)); !strings.Contains(got, "\nOnCalendar=*:00/15\n") || strings.Contains(got, "OnActiveSec") || strings.Contains(got, "OnUnitInactiveSec") {
 		t.Errorf("timer:\n%s", got)
 	}
 	if got := s.read(path.Join(p.SystemdDir, ReconcileServiceName)); !strings.Contains(got, " hook reconcile -settings ") || strings.Contains(got, "-queue") {

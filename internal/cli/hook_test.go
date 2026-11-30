@@ -4,12 +4,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 )
@@ -300,5 +303,42 @@ func TestHookDrainNotInstalledCreatesNothing(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(e.dir, p)); err == nil {
 			t.Errorf("%s created", p)
 		}
+	}
+}
+
+// A reconcile waits while an install, enable or disable holds the
+// installer's lock, so it never renders with Apache's ports of before the
+// move (A-2, M-6), and goes on once the operation ends.
+func TestHookReconcileWaitsForInstaller(t *testing.T) {
+	e := hookEnv(t, "", "false")
+	e.writeState(t, true)
+	unlock, err := apply.Lock(context.Background(), filepath.Join(e.dir, "state", "install.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		code     int
+		out, err string
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, out, errOut := e.hook(t, "", "reconcile")
+		done <- result{code, out, errOut}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("reconcile ran while the installer held its lock: %d\n%s\n%s", r.code, r.out, r.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.code != ExitOK || !strings.Contains(r.out, "target: all") {
+			t.Fatalf("reconcile after the lock: %d\n%s\n%s", r.code, r.out, r.err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("reconcile did not go on after the lock was released")
 	}
 }
