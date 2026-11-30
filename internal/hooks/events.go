@@ -58,6 +58,11 @@ type Event struct {
 	// SubDomain, when set, names the paths of a subdomain label and its
 	// parent domain; the subdomain is rebuilt by name, like Domains.
 	SubDomain *[2]string
+	// Numbered (KindName only): the event may instead name several values
+	// as "<field>-1", "<field>-2" and so on at the top of the data, the
+	// form of a repeated argument in cPanel's APIs (observed for
+	// Lang::PHP::set_vhost_versions); every one becomes a name.
+	Numbered bool
 }
 
 // Events are the hooks the plugin registers. The Whostmgr events also
@@ -89,8 +94,8 @@ var Events = []Event{
 	{Category: "Whostmgr", Name: "AutoSSL::installssl", Kind: KindUser, Fields: []string{"username"}},
 	// MultiPHP: the PHP version of a virtual host decides the pool of a
 	// domain in nginx mode (PHP-1). Several virtual hosts come as
-	// "vhost-1", "vhost-2" and so on, which ends in a full reconcile.
-	{Category: "Whostmgr", Name: "Lang::PHP::set_vhost_versions", Kind: KindName, Fields: []string{"vhost"}},
+	// "vhost-1", "vhost-2" and so on.
+	{Category: "Whostmgr", Name: "Lang::PHP::set_vhost_versions", Kind: KindName, Fields: []string{"vhost"}, Numbered: true},
 	// The system default reaches every domain without a version of its own.
 	{Category: "Whostmgr", Name: "Lang::PHP::set_system_default_version", Kind: KindFull},
 	{Category: "Cpanel", Name: "Api2::AddonDomain::deladdondomain", Escalate: true, Kind: KindUser, Fields: []string{"user"}, Domains: []string{"args.domain"}},

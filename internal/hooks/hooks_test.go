@@ -90,6 +90,8 @@ func TestParseFallsBackToFull(t *testing.T) {
 		"args not object":                 `{"context":{"category":"Whostmgr","event":"Accounts::suspendacct","stage":"post"},"data":{"args":"x"}}`,
 		"invalid domain":                  `{"context":{"category":"Whostmgr","event":"SSL::installssl","stage":"post"},"data":{"domain":"a b"}}`,
 		"empty":                           ``,
+		"invalid numbered vhost":          `{"context":{"category":"Whostmgr","event":"Lang::PHP::set_vhost_versions","stage":"post"},"data":{"vhost-1":"example.com","vhost-2":"a b"}}`,
+		"no vhost":                        `{"context":{"category":"Whostmgr","event":"Lang::PHP::set_vhost_versions","stage":"post"},"data":{"version":"ea-php83"}}`,
 		"delsubdomain without rootdomain": `{"context":{"category":"Whostmgr","event":"Domain::delsubdomain","stage":"post"},"data":{"user":"user1","subdomain":"shop"}}`,
 	}
 	for name, in := range tests {
@@ -433,8 +435,8 @@ func TestQueueFullDuringBatch(t *testing.T) {
 }
 
 // A MultiPHP change of several virtual hosts at once names them
-// "vhost-1", "vhost-2" and so on (observed); it becomes a full reconcile
-// rather than a lost change (PHP-1).
+// "vhost-1", "vhost-2" and so on (observed); every one becomes a name, in
+// order (PHP-1).
 func TestParseSeveralVhosts(t *testing.T) {
 	f, err := os.Open(filepath.Join("testdata", "whostmgr-php-vhosts.json"))
 	if err != nil {
@@ -445,7 +447,12 @@ func TestParseSeveralVhosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !e.Full || len(e.Names) > 0 || len(e.Users) > 0 {
-		t.Errorf("entry = %+v; want a full reconcile", e)
+	want := []model.Domain{"example.com", "shop.example.com"}
+	if e.Full || e.Reason != "" || !slices.Equal(e.Names, want) {
+		t.Errorf("entry = %+v; want names %v", e, want)
+	}
+	in := `{"context":{"category":"Whostmgr","event":"Lang::PHP::set_vhost_versions","stage":"post"},"data":{"vhost-2":"b.example.com","vhost-10":"c.example.com","vhost-1":"a.example.com","vhost-x":"ignored..","version":"ea-php83"}}`
+	if e, _ := Parse(strings.NewReader(in), now); !slices.Equal(e.Names, []model.Domain{"a.example.com", "b.example.com", "c.example.com"}) || e.Full {
+		t.Errorf("numbered order: %+v", e)
 	}
 }
