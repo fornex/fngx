@@ -100,7 +100,9 @@ NAME="$PRODUCT-$VERSION-linux-amd64"
 ARCHIVE="$NAME.tar.gz"
 BUNDLE="$PRODUCT-$VERSION.sigstore.json"
 
-mkdir -p -- "$DIR" 2>/dev/null && [ -w "$DIR" ] || die "cannot write to $DIR; choose another with --dir"
+if ! mkdir -p -- "$DIR" 2>/dev/null || [ ! -w "$DIR" ]; then
+	die "cannot write to $DIR; choose another with --dir"
+fi
 DIR="$(cd -- "$DIR" && pwd)"
 TMP="$(mktemp -d "$DIR/.$PRODUCT-get.XXXXXX")"
 trap 'rm -rf -- "$TMP"' EXIT
