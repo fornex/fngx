@@ -10,11 +10,13 @@ to install the plugin, how to switch nginx on and off, and how to remove it
 
 ## In short
 
+As root, with a version from the
+[releases page](https://github.com/fornex/fngx/releases):
+
 ```sh
-tar xzf fngx-VERSION-linux-amd64.tar.gz
-cd fngx-VERSION-linux-amd64
-./install.sh -- -check             # only checks the server, changes nothing
-./install.sh                       # checks, builds nginx, installs, enables
+curl -fsSLO https://github.com/fornex/fngx/releases/download/VERSION/get.sh
+bash get.sh --version VERSION -- -check   # only checks the server, changes nothing
+bash get.sh --version VERSION             # checks, builds nginx, installs, enables
 ```
 
 Afterwards, as root:
@@ -37,6 +39,65 @@ fngx uninstall        # removes the plugin, keeps a backup
   on ports 80 and 443.
 - A firewall that keeps Apache's internal ports closed from outside (see
   [Ports and the firewall](#ports-and-the-firewall)).
+
+## Getting a release (I-1, I-3)
+
+Each release on GitHub has these files (VERSION is the tag, for example
+`v0.1.0` or `v0.1.0-rc.1`):
+
+| File | Content |
+| --- | --- |
+| `fngx-VERSION-linux-amd64.tar.gz` | the program, `install.sh`, the nginx build scripts, docs |
+| `fngx-VERSION-linux-amd64` | the program alone |
+| `get.sh` | downloads, checks and installs a release |
+| `SHA256SUMS` | SHA-256 checksums of the files above |
+| `fngx-VERSION.sigstore.json` | build attestation: proof that the release workflow of this repository built the files from the tag |
+
+The program comes ready-built; only nginx is compiled on the server.
+
+`get.sh` downloads the archive to `/usr/local/src`, checks its SHA-256,
+unpacks it there and runs `install.sh`. Its options:
+
+| Option | Meaning |
+| --- | --- |
+| `--version VERSION` | release to install; without it, the latest release. Pre-releases (`-rc.N`) are never "latest" and need this option. |
+| `--dir DIR` | unpack into DIR instead of `/usr/local/src` |
+| `--download-only` | download, check and unpack; do not install |
+| `--require-attestation` | stop if the attestation cannot be checked |
+
+Everything else goes to `install.sh` unchanged, for example
+`bash get.sh --version VERSION --skip-build` or `-- -check`.
+
+If the [GitHub CLI](https://cli.github.com/) (`gh`) is installed, `get.sh`
+also checks the attestation with `gh attestation verify`; no GitHub login is
+needed. Without `gh` only the checksum is checked, which catches a damaged
+download but not files replaced in the release itself. To check the
+attestation on another computer, download the archive and
+`fngx-VERSION.sigstore.json` there and run:
+
+```sh
+gh attestation verify fngx-VERSION-linux-amd64.tar.gz --repo fornex/fngx \
+  --bundle fngx-VERSION.sigstore.json --source-ref refs/tags/VERSION
+```
+
+Without `get.sh`, by hand:
+
+```sh
+curl -fsSLO https://github.com/fornex/fngx/releases/download/VERSION/fngx-VERSION-linux-amd64.tar.gz
+curl -fsSLO https://github.com/fornex/fngx/releases/download/VERSION/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar xzf fngx-VERSION-linux-amd64.tar.gz
+cd fngx-VERSION-linux-amd64
+./install.sh -- -check
+./install.sh
+```
+
+### Upgrading
+
+Run `get.sh` with the new version, the same way as for the first
+installation. `install.sh` builds nginx again; `--skip-build` keeps the
+nginx already built, for example when the new release does not change
+`build/nginx/`. The settings and sites stay as they are (see "What install changes").
 
 ## Installing
 

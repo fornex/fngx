@@ -46,6 +46,20 @@ from Cpnginx.
 
 Tested versions will be listed with the first release.
 
+## Installing
+
+As root on the server, with a version from the
+[releases page](https://github.com/fornex/fngx/releases):
+
+```sh
+curl -fsSLO https://github.com/fornex/fngx/releases/download/VERSION/get.sh
+bash get.sh --version VERSION -- -check   # only checks the server
+bash get.sh --version VERSION             # installs or upgrades
+```
+
+Details: [docs/install.md](docs/install.md). How releases are made and
+checked: [docs/releases.md](docs/releases.md).
+
 ## Building from source
 
 You need [Go](https://go.dev/dl/) (the version in `go.mod`) and `make`.
