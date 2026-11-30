@@ -31,11 +31,16 @@ cPanel action ──> hook event ──> fngx hook event ──> queue file
    - those accounts are rebuilt as by `fngx rebuild user`, with one
      `nginx -t` and one reload for the whole batch (A-6).
    Events that arrive meanwhile make the next batch.
-3. `fngx-reconcile.timer` runs `fngx hook reconcile` 15 minutes after the
-   timer starts (at boot, or when install starts it) and then 15 minutes
-   after each run ended: the same for every account, as by
-   `fngx rebuild all`. It catches changes no hook reported
-   and removes domains that no longer exist in cPanel.
+3. `fngx-reconcile.timer` runs `fngx hook reconcile` every quarter of an
+   hour (`OnCalendar=*:00/15`, up to a minute later at random): the same
+   for every account, as by `fngx rebuild all`. It catches changes no hook
+   reported and removes domains that no longer exist in cPanel. A run that
+   lasts longer than 15 minutes is not started twice. The timer does not
+   count from its start (`OnActiveSec=`): such a timer starts counting
+   again at every `systemctl daemon-reload` until it first runs, and
+   cPanel reloads systemd on account changes (22 times in 90 minutes on
+   the test server), so the first reconcile after an installation or a
+   boot could be put off for hours.
 
 A batch that may have removed domains, or whose event could not be read
 as expected, is reconciled like the timer does: every account. A change is
