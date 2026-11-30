@@ -70,8 +70,10 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-[ "$(uname -m)" = x86_64 ] || die "only x86_64 is supported"
-[ "$DOWNLOAD_ONLY" -eq 1 ] || [ "$(id -u)" -eq 0 ] || die "run as root (or use --download-only)"
+if [ "$DOWNLOAD_ONLY" -eq 0 ]; then
+	[ "$(uname -m)" = x86_64 ] || die "only x86_64 is supported"
+	[ "$(id -u)" -eq 0 ] || die "run as root (or use --download-only)"
+fi
 for c in curl sha256sum tar; do
 	command -v "$c" >/dev/null || die "$c not found"
 done
@@ -98,7 +100,7 @@ NAME="$PRODUCT-$VERSION-linux-amd64"
 ARCHIVE="$NAME.tar.gz"
 BUNDLE="$PRODUCT-$VERSION.sigstore.json"
 
-mkdir -p -- "$DIR"
+mkdir -p -- "$DIR" 2>/dev/null && [ -w "$DIR" ] || die "cannot write to $DIR; choose another with --dir"
 DIR="$(cd -- "$DIR" && pwd)"
 TMP="$(mktemp -d "$DIR/.$PRODUCT-get.XXXXXX")"
 trap 'rm -rf -- "$TMP"' EXIT
@@ -121,12 +123,12 @@ actual="$(sha256sum "$TMP/$ARCHIVE" | awk '{ print $1 }')"
 if command -v gh >/dev/null; then
 	log "checking the attestation with gh"
 	fetch "$BUNDLE"
-	# With --bundle, gh checks offline against the Sigstore public-good
-	# root and needs no GitHub login.
+	# With --bundle, gh needs no GitHub login; it still fetches the
+	# Sigstore trusted root over the network.
 	gh attestation verify "$TMP/$ARCHIVE" --bundle "$TMP/$BUNDLE" \
 		--repo "$REPO" --signer-workflow "$REPO/$WORKFLOW" \
 		--source-ref "refs/tags/$VERSION" >/dev/null ||
-		die "the attestation of $ARCHIVE does not match; do not install it"
+		die "the attestation check of $ARCHIVE failed (see gh's message above); do not install it"
 elif [ "$REQUIRE_ATTESTATION" -eq 1 ]; then
 	die "gh (GitHub CLI) is not installed; cannot check the attestation"
 else

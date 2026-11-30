@@ -77,7 +77,8 @@ attestation on another computer, download the archive and
 
 ```sh
 gh attestation verify fngx-VERSION-linux-amd64.tar.gz --repo fornex/fngx \
-  --bundle fngx-VERSION.sigstore.json --source-ref refs/tags/VERSION
+  --bundle fngx-VERSION.sigstore.json --source-ref refs/tags/VERSION \
+  --signer-workflow fornex/fngx/.github/workflows/release.yml
 ```
 
 Without `get.sh`, by hand:

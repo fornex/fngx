@@ -15,9 +15,15 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "build/release/**"
+      # Everything make dist and this workflow read.
       - "Makefile"
       - "go.mod"
       - "go.sum"
+      - "internal/product/**"
+      - "build/nginx/**"
+      - "docs/**"
+      - "LICENSE"
+      - "README.md"
 
 permissions:
   contents: read
@@ -38,7 +44,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # No module or build cache: a release is built from scratch.
+      # Go is the toolchain line of go.mod. No module or build cache: a
+      # release is built from scratch.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

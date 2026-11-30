@@ -27,5 +27,6 @@ To check the files by hand:
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 gh attestation verify @PRODUCT@-@VERSION@-linux-amd64.tar.gz --repo @REPO@ \
-  --bundle @PRODUCT@-@VERSION@.sigstore.json --source-ref refs/tags/@VERSION@
+  --bundle @PRODUCT@-@VERSION@.sigstore.json --source-ref refs/tags/@VERSION@ \
+  --signer-workflow @REPO@/.github/workflows/release.yml
 ```

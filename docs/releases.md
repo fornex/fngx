@@ -70,5 +70,11 @@ make dist VERSION=v0.1.0
 sha256sum dist/*.tar.gz
 ```
 
-The checksum matches the release's `SHA256SUMS` when your Go version is the
-one the release was built with (`go version -m` on the program shows it).
+The program (`bin/fngx-linux-amd64`) matches `fngx-VERSION-linux-amd64` in
+the release's `SHA256SUMS`: `make` uses the Go version of the `toolchain`
+line in `go.mod`, and `go version -m` on the program shows it. The archive
+matches too when GNU tar and gzip pack it the same way as on the workflow's
+runner (Ubuntu 24.04); other versions may differ.
+
+The `toolchain` line in `go.mod` decides which Go builds a release; raise it
+for Go security fixes before tagging.
