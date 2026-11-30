@@ -584,6 +584,11 @@ func (o *op) prepareServer() error {
 	o.rsrv.DomainState = srv.DomainState
 	o.rsrv.Firewall = srv.Firewall // server lists, rates and timeouts (S-5, S-6, U-3)
 	o.rsrv.Site = srv.Site         // hotlink extensions (U-5)
+	// Extensions nginx serves itself in hybrid mode (M-7).
+	o.rsrv.StaticExtensions = nil
+	for _, e := range srv.Site.Values().StaticExtensions {
+		o.rsrv.StaticExtensions = append(o.rsrv.StaticExtensions, string(e))
+	}
 	o.rsrv.ModSecurity = srv.ModSecurity
 	o.rsrv.ModSec = nil
 	if srv.ModSecurity.Allowed() {
@@ -613,6 +618,10 @@ func (o *op) prepareServer() error {
 	o.rsrv.Dedicated = sd.Dedicated
 	o.rsrv.Local = sd.Local
 	o.rsrv.Cloudflare = sd.Cloudflare
+	o.rsrv.Hostname = sd.Hostname // M-2
+	for _, w := range sd.Warnings {
+		o.warn(w)
+	}
 	if sd.Apache != nil {
 		a := *sd.Apache
 		o.rsrv.Apache = &a
@@ -819,11 +828,13 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		IPs:      sd.IPs,
 		TLS:      sd.TLS,
 		Settings: eff,
+		// cPanel's service subdomains go to Apache in every mode (M-2).
+		ServiceSubdomains: sd.ServiceSubdomains,
 	}
 	if eff.State.Blocked {
 		// A blocked domain needs neither PHP-FPM nor rules, so a broken
 		// extra input cannot keep it from being blocked (U-16).
-		in.ServiceNames = o.serviceNames(u, sd)
+		in.ServiceNames = append(o.serviceNames(u, sd), sd.OtherServiceNames...)
 		o.inputs[d] = in
 		return
 	}

@@ -29,6 +29,9 @@ otherwise.
 | Owner of a name (`rebuild domain`) | `/etc/userdomains`: `name: user` lines, as a fast path; the account's own domain list decides | Observed |
 | Dedicated addresses | `whmapi1 --output=json listips`, field `dedicated` | Documented ([listips](https://api.docs.cpanel.net/specifications/whm.openapi/ipv4-address-settings/ips-listips)) |
 | Apache address | `apache_port`, `apache_ssl_port` in `/var/cpanel/cpanel.config`; `/var/cpanel/mainip` | Keys documented ([cpanel.config](https://docs.cpanel.net/knowledge-base/cpanel-product/the-cpanel-config-file/)); main address file observed |
+| Server's own name | `/proc/sys/kernel/hostname` | Observed (matches `ServerName` of `httpd.conf`) |
+| Certificate of the hostname | `/var/cpanel/ssl/cpanel/mycpanel.pem`, else `cpanel.pem` (key and chain in one file) | Observed in `httpd.conf` and cPanel's template `ea4_main.default`; support article ([mycpanel.pem](https://support.cpanel.net/hc/en-us/articles/8942075146007)) |
+| Service subdomains on | `proxysubdomains`, `autodiscover_proxy_subdomains` in `/var/cpanel/cpanel.config` (default on) | Keys documented ([cpanel.config](https://docs.cpanel.net/knowledge-base/cpanel-product/the-cpanel-config-file/)); which names Apache answers observed (below) |
 | IPv6 listening | `Listen` lines of `/etc/apache2/conf/httpd.conf`; `/proc/net/if_inet6` for a `Listen` without address | Observed; directive [Listen](https://httpd.apache.org/docs/2.4/mod/mpm_common.html#listen) |
 
 ### Domains
@@ -111,6 +114,36 @@ server Apache answered a suspended account's domain with a 302 redirect to
 `/cgi-sys/suspendedpage.cgi`, through nginx as well. Unsuspending removes
 both markers but leaves `SUSPENDTIME` in the account file, so that key
 alone does not mean suspended.
+
+### Service subdomains and the hostname
+
+cPanel keeps the service subdomains (M-2, decision 45) in no userdata file:
+it adds them to the virtual hosts when it writes `httpd.conf`. With
+`proxysubdomains=1` and `autodiscover_proxy_subdomains=1` on the test server
+(cPanel 134, 30 November 2026), with self-signed certificates covering
+only `<name>` and `www.<name>`:
+
+- the SSL virtual host of the main domain and of an addon domain got the
+  aliases `cpanel.`, `webmail.`, `webdisk.`, `cpcalendars.`, `cpcontacts.`,
+  `autodiscover.` and `autoconfig.` of the domain's name, whatever the
+  certificate covers. cPanel's documentation says addon domains get no
+  `cpanel.` and `webmail.`
+  ([servicedomains script](https://docs.cpanel.net/whm/scripts/the-servicedomains-script/));
+  on this server they did;
+- a subdomain got none; a parked domain got none in the SSL virtual host,
+  though its zone, like the others, got A records for all eight labels,
+  `whm.` included;
+- plain HTTP goes to a catch-all virtual host for `cpanel.*`, `whm.*`,
+  `webmail.*`, `webdisk.*`, `cpcalendars.*`, `cpcontacts.*`, and
+  `autodiscover.*`, `autoconfig.*`, which also answers DCV; HTTPS for a name
+  no SSL virtual host lists went to a catch-all with the hostname's
+  certificate.
+
+The reader takes the labels from the two keys (a missing key counts as on,
+the documented default) and leaves out names that `/etc/userdomains`
+lists; when that file cannot be read, a domain gets no service names, so
+that none can take a site's name. The hostname is left out when it is a
+name in `/etc/userdomains`.
 
 ## Checks and errors
 

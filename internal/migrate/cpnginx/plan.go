@@ -305,6 +305,7 @@ func (p *Plan) mapServer(d *Data) {
 		p.note(LevelWarning, "", "PROXY_BUFFERING", "off: nginx does not use the proxy cache without buffering, so the cache stays off for domains that keep this value")
 	}
 	p.sslProtocols(st, &srv.TLS)
+	p.staticFiles(st, &srv.Site)
 	// ModSecurity (S-2): on in Cpnginx's server settings means allowed and
 	// on for domains without a value of their own (decision 42).
 	if p.boolKey(st, "", "MOD_SECURITY", &srv.Defaults.ModSec) && *srv.Defaults.ModSec {
@@ -509,6 +510,60 @@ func (p *Plan) sslProtocols(v Values, t *model.ServerTLS) {
 	}
 }
 
+// staticFiles maps STATIC_FILES, the extensions nginx serves itself in
+// hybrid mode, into the server's static list (M-7): extensions joined by
+// "|" (docs/discovery/cpnginx-settings.md). Letters are lower-cased and a
+// leading dot is removed; an extension the plugin cannot take is left out
+// with an error, and an empty result is not moved. The list replaces the
+// plugin's, so a second run gives the same result.
+func (p *Plan) staticFiles(v Values, site *model.ServerSite) {
+	s, ok := v.get("STATIC_FILES")
+	if !ok {
+		return
+	}
+	entries := staticEntries(s)
+	if len(entries) == 0 {
+		// What Cpnginx does with an empty list is not documented.
+		p.note(LevelWarning, "", "STATIC_FILES", "empty in Cpnginx; the plugin's list is kept (set site.static_extensions to [] to have Apache serve every file of hybrid domains)")
+		return
+	}
+	var list []model.Extension
+	seen := map[model.Extension]bool{}
+	for _, f := range entries {
+		e := model.Extension(f)
+		if err := e.Validate(); err != nil {
+			p.note(LevelError, "", "STATIC_FILES", "extension %q: %v; left out", short(f), err)
+			continue
+		}
+		if !seen[e] {
+			seen[e] = true
+			list = append(list, e)
+		}
+	}
+	if len(list) == 0 {
+		p.note(LevelError, "", "STATIC_FILES", "no usable extension; the plugin's list is kept")
+		return
+	}
+	if len(list) > model.MaxStaticExtensions {
+		p.note(LevelError, "", "STATIC_FILES", "%d extensions, more than %d; the plugin's list is kept", len(list), model.MaxStaticExtensions)
+		return
+	}
+	site.StaticExtensions = &list
+	p.note(LevelInfo, "", "STATIC_FILES", "moved: nginx serves %d extensions itself in hybrid mode (site.static_extensions in the server file)", len(list))
+}
+
+// staticEntries splits a STATIC_FILES value into its non-empty entries,
+// lower-cased and without a leading dot.
+func staticEntries(s string) []string {
+	var out []string
+	for _, f := range strings.Split(s, "|") {
+		if f = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(f)), "."); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // userdir maps USERDIR_STATUS (admin's file and server, U-5).
 func (p *Plan) userdir(v Values, dom string, ss *model.SiteSettings) {
 	if p.boolKey(v, dom, "USERDIR_STATUS", &ss.Userdir) && *ss.Userdir {
@@ -595,8 +650,10 @@ func (p *Plan) unsupported(v, fw Values, dom string) {
 	if s, ok := v.get("APPS"); ok && s != "none" && s != "" {
 		p.note(LevelWarning, dom, "APPS", "Cpnginx default application template %q is not moved", short(s))
 	}
-	if s, ok := v.get("STATIC_FILES"); ok {
-		p.note(LevelInfo, dom, "STATIC_FILES", "Cpnginx serves %d extensions itself in hybrid mode; the plugin uses its own list (M-7)", len(strings.Split(s, "|")))
+	if s, ok := v.get("STATIC_FILES"); ok && dom != "" {
+		// Cpnginx keeps the list in its server settings; a domain value is
+		// not documented, and the plugin has a server list only.
+		p.note(LevelWarning, dom, "STATIC_FILES", "Cpnginx has %d extensions for this domain; the plugin has one list for the server (site.static_extensions), which this domain uses", len(staticEntries(s)))
 	}
 	if dom == "" {
 		if s, ok := v.get("PHP_FPM"); ok {

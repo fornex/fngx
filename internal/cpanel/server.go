@@ -69,6 +69,10 @@ func (s *Source) Server(ctx context.Context) (pipeline.ServerData, error) {
 	if sd.Cloudflare, err = s.cloudflare(); err != nil {
 		return sd, err
 	}
+	sd.Hostname, sd.Warnings = s.hostname()
+	if sd.Hostname != nil {
+		s.host = sd.Hostname.Name
+	}
 	return sd, nil
 }
 
@@ -129,15 +133,28 @@ func (s *Source) kernelIPv6() bool {
 	return err == nil && len(bytes.TrimSpace(data)) > 0
 }
 
-// apache reads the Apache ports from cpanel.config.
-func (s *Source) apache() (*render.Apache, error) {
+// cpanelConfig reads cpanel.config once per Source.
+func (s *Source) cpanelConfig() (map[string]string, error) {
+	if s.config != nil {
+		return s.config, nil
+	}
 	data, err := s.readFile(cpanelConfig)
 	if err != nil {
-		return nil, fmt.Errorf("cpanel: Apache ports: %w", err)
+		return nil, fmt.Errorf("cpanel: Tweak Settings: %w", err)
 	}
 	kv, err := parseKeyValue(data)
 	if err != nil {
 		return nil, fmt.Errorf("cpanel: /%s: %w", cpanelConfig, err)
+	}
+	s.config = kv
+	return kv, nil
+}
+
+// apache reads the Apache ports from cpanel.config.
+func (s *Source) apache() (*render.Apache, error) {
+	kv, err := s.cpanelConfig()
+	if err != nil {
+		return nil, err
 	}
 	var main netip.Addr
 	mainAddr := func() (netip.Addr, error) {

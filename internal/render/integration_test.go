@@ -199,7 +199,7 @@ func writeFile(t testing.TB, path, data string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil { //nolint:gosec // test helper; paths are under the test's temporary directory
 		t.Fatal(err)
 	}
 }
@@ -219,6 +219,22 @@ func (te *testEnv) prepare(t testing.TB, d *Domain) {
 		selfSigned(t, d.TLS.Cert, d.TLS.Key, names)
 		te.certs[d.TLS.Cert] = true
 	}
+}
+
+// selfSignedCombined writes the key followed by the certificate into one
+// file, the layout of cPanel's combined and mycpanel.pem files.
+func selfSignedCombined(t testing.TB, path, name string) {
+	t.Helper()
+	selfSigned(t, path+".crt", path+".key", []string{name})
+	key, err := os.ReadFile(path + ".key") //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := os.ReadFile(path + ".crt") //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, string(key)+string(cert))
 }
 
 func selfSigned(t testing.TB, certPath, keyPath string, names []string) {
@@ -281,6 +297,11 @@ func TestIntegrationGoldenCases(t *testing.T) {
 			}
 			if !te.ng.http3 {
 				s.HTTP3 = false
+			}
+			if h := s.Hostname; h != nil && h.TLS != nil && !te.certs[h.TLS.Cert] {
+				// Key and chain in one file, as cPanel keeps them.
+				selfSignedCombined(t, h.TLS.Cert, string(h.Name))
+				te.certs[h.TLS.Cert] = true
 			}
 			files, err := r.Common(&s)
 			if err != nil {

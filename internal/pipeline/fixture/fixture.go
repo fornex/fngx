@@ -63,6 +63,9 @@ type fileServer struct {
 	Dedicated    []netip.Addr      `json:"dedicated"`
 	Apache       *fileApache       `json:"apache"`
 	AppTemplates map[string]string `json:"app_templates"`
+	// Hostname is the server's own name, with TLS its service
+	// certificate (M-2).
+	Hostname *render.Hostname `json:"hostname"`
 }
 
 type fileApache struct {
@@ -86,9 +89,12 @@ type fileDomain struct {
 	IPs         []netip.Addr `json:"ips"`
 	TLS         *render.TLS  `json:"tls"`
 	ServiceName string       `json:"service_name"`
-	PHPSocket   string       `json:"php_socket"`
-	Admin       *fileAdmin   `json:"admin"`
-	ClientRules string       `json:"client_rules"`
+	// cPanel service subdomains (M-2): served, and blocked only.
+	ServiceSubdomains []model.Domain `json:"service_subdomains"`
+	OtherServiceNames []model.Domain `json:"other_service_names"`
+	PHPSocket         string         `json:"php_socket"`
+	Admin             *fileAdmin     `json:"admin"`
+	ClientRules       string         `json:"client_rules"`
 }
 
 type fileAdmin struct {
@@ -163,7 +169,7 @@ func Parse(data []byte) (*Source, error) {
 		return nil, err
 	}
 	s := &Source{
-		server:   pipeline.ServerData{Addresses: in.Server.Addresses, IPv6: in.Server.IPv6, Dedicated: in.Server.Dedicated},
+		server:   pipeline.ServerData{Addresses: in.Server.Addresses, IPv6: in.Server.IPv6, Dedicated: in.Server.Dedicated, Hostname: in.Server.Hostname},
 		apps:     map[model.TemplateName]string{},
 		accounts: map[model.User]pipeline.Account{},
 		owner:    map[model.Domain]model.User{},
@@ -210,7 +216,9 @@ func Parse(data []byte) (*Source, error) {
 				IPs:     fd.IPs,
 				TLS:     fd.TLS,
 				// The cPanel service name (U-16).
-				ServiceName: model.Domain(fd.ServiceName),
+				ServiceName:       model.Domain(fd.ServiceName),
+				ServiceSubdomains: fd.ServiceSubdomains,
+				OtherServiceNames: fd.OtherServiceNames,
 			}
 			if d.Kind == "" {
 				d.Kind = render.KindMain

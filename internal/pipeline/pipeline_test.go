@@ -117,6 +117,9 @@ type fxDomain struct {
 	Admin     map[string]string `json:"admin,omitempty"`
 	// ServiceName is the cPanel service name (U-16).
 	ServiceName string `json:"service_name,omitempty"`
+	// cPanel service subdomains (M-2).
+	ServiceSubdomains []string `json:"service_subdomains,omitempty"`
+	OtherServiceNames []string `json:"other_service_names,omitempty"`
 }
 
 func baseFixture() *fx {
@@ -898,6 +901,75 @@ func TestServerSettingsReachGenerator(t *testing.T) {
 	}
 	if site := e.liveFile("domains/b.test/site.conf"); !strings.Contains(site, `"\.(?:zzz)$"`) {
 		t.Errorf("server hotlink extensions not in site.conf:\n%s", site)
+	}
+}
+
+// M-2, decision 45: the cPanel service subdomains of a domain go to Apache
+// in its own server block whatever the mode, a blocked domain answers them
+// and its other service names with 444, and the server's own name gets
+// hostname.conf.
+func TestServiceNamesReachGenerator_M2(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	f.Server["hostname"] = map[string]any{"Name": "host.test"}
+	f.domain("a.test").ServiceSubdomains = []string{"cpanel.a.test", "webmail.a.test"}
+	f.domain("a.test").OtherServiceNames = []string{"whm.a.test"}
+	f.domain("c.test").ServiceSubdomains = []string{"cpanel.c.test"}
+	f.domain("c.test").OtherServiceNames = []string{"whm.c.test", "cpanel.parked.test"}
+	blocked, hybrid := true, model.ModeHybrid
+	if err := e.store.SaveDomain("c.test", model.Settings{Mode: &hybrid, DomainState: model.DomainState{Blocked: &blocked}}); err != nil {
+		t.Fatal(err)
+	}
+	if rep := e.mustRun(f, pipeline.Target{All: true}); !rep.OK() {
+		t.Fatalf("report: %+v", rep)
+	}
+	a := e.liveFile("vhosts/a.test.conf") // nginx mode
+	if !strings.Contains(a, "server_name cpanel.a.test webmail.a.test;") || !strings.Contains(a, "proxy_pass http://127.0.0.1:8080;") ||
+		strings.Contains(a, "whm.a.test") {
+		t.Errorf("a.test:\n%s", a)
+	}
+	c := e.liveFile("vhosts/c.test.conf")
+	if !strings.Contains(c, "server_name c.test cpanel.c.test cpanel.parked.test whm.c.test;") || strings.Contains(c, "proxy_pass") {
+		t.Errorf("blocked c.test:\n%s", c)
+	}
+	if h := e.liveFile("hostname.conf"); !strings.Contains(h, "server_name host.test;") {
+		t.Errorf("hostname.conf:\n%s", h)
+	}
+	if m := e.liveFile("nginx.conf"); !strings.Contains(m, "include hostname.conf;") {
+		t.Errorf("nginx.conf does not include hostname.conf")
+	}
+}
+
+// M-7, row 11: the server's static list decides what nginx serves itself
+// for a hybrid domain; without one the built-in list applies, and an empty
+// list leaves every request to Apache.
+func TestServerStaticExtensions_M7(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	if v := e.liveFile("vhosts/c.test.conf"); !strings.Contains(v, "|woff2|") {
+		t.Errorf("built-in list not used:\n%s", v)
+	}
+	for _, tc := range []struct {
+		exts []model.Extension
+		want string // in the hybrid vhost; empty: no static location
+	}{
+		{[]model.Extension{"qqq", "css"}, `location ~* "\.(?:css|qqq)$"`},
+		{[]model.Extension{}, ""},
+	} {
+		exts := tc.exts
+		if err := e.store.SaveServer(model.Server{Site: model.ServerSite{StaticExtensions: &exts}}); err != nil {
+			t.Fatal(err)
+		}
+		if rep := e.mustRun(baseFixture(), pipeline.Target{All: true}); !rep.OK() {
+			t.Fatalf("report: %+v", rep)
+		}
+		v := e.liveFile("vhosts/c.test.conf")
+		if tc.want != "" && !strings.Contains(v, tc.want) || strings.Contains(v, "woff2") {
+			t.Errorf("list %v: vhost:\n%s", tc.exts, v)
+		}
+		if tc.want == "" && strings.Contains(v, "try_files $uri @backend") {
+			t.Errorf("empty list still serves files:\n%s", v)
+		}
 	}
 }
 

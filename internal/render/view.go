@@ -152,6 +152,9 @@ type MainData struct {
 	// Apache is the HTTP backend URL for the HTTP default server, or nil
 	// when there is no Apache.
 	Apache *Arg
+	// Hostname is the include path of the server block of the server's own
+	// name, or nil (M-2).
+	Hostname *Arg
 	// Local and Cloudflare are the networks of the geo block that picks
 	// the X-Forwarded-For for Apache (M-6).
 	Local, Cloudflare []Arg
@@ -454,6 +457,9 @@ func buildMain(s *Server) *MainData {
 	if modsecActive(s) {
 		m.ModSecModule = argPtr(mustArg("modsecurity module", s.ModSec.Module))
 		m.ModSecHTTP = argPtr(mustArg("include", modsecHTTPFile))
+	}
+	if buildHostname(s) != nil {
+		m.Hostname = argPtr(mustArg("include", hostnameFile))
 	}
 	// One default server per address nginx listens on: the shared set and
 	// every dedicated address.

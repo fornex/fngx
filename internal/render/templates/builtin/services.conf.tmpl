@@ -1,0 +1,25 @@
+{{- /*
+cPanel service subdomains of the domain (M-2, customer decision 45,
+docs/templates.md "cPanel service names"). Built-in only. Whatever the
+domain's mode, the names go to Apache with the original Host, where
+cPanel's rewrite rules send them to its services (cPanel, Webmail, Web Disk,
+CalDAV, CardDAV, Autodiscover) and answer certificate validation (DCV).
+They have a server block of their own: in the domain's block they would get
+its mode (PHP-FPM in nginx mode) and its firewall and rules. The HTTPS block
+uses the domain's certificate, as Apache did. Only the common firewall file
+is included: its blocked addresses apply to every name of the server.
+*/ -}}
+{{- range .Servers}}
+
+# cPanel service subdomains of {{$.Domain}}: always passed to Apache.
+server {
+{{- template "listen" .}}
+    server_name{{range $.Names}} {{.}}{{end}};
+{{- template "tls" .}}
+{{- template "firewall" .}}
+
+    location / {
+{{- template "proxy" .}}
+    }
+}
+{{- end}}

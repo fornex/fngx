@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -666,5 +667,69 @@ func TestAppTemplateMapping(t *testing.T) {
 		if mode != model.ModeNginx || app == nil || *app != want || p.Notes[0].Level != LevelInfo {
 			t.Errorf("%s: %s %v %+v, want nginx with %s", name, mode, app, p.Notes, want)
 		}
+	}
+}
+
+// M-7, row 11: Cpnginx's STATIC_FILES becomes the server's static list;
+// bad entries are left out with an error, and a domain value is reported.
+func TestMapStaticFiles(t *testing.T) {
+	fsys := serverFS()
+	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"APPS":["none"]`,
+		`"APPS":["none"],"STATIC_FILES":["jpg|JPEG| png |.css||js|jpg|we*b"]`, 1))
+	fsys["etc/cpnginx/domains/example.com.json"] = file(`{"STATIC_FILES":["jpg||png|"]}`)
+	p := mustPlan(t, fsys)
+	got := p.Server.Site.StaticExtensions
+	if got == nil || !slices.Equal(*got, []model.Extension{"jpg", "jpeg", "png", "css", "js"}) {
+		t.Fatalf("static list: %v", got)
+	}
+	if err := p.Server.Validate(); err != nil {
+		t.Error(err)
+	}
+	var levels []Level
+	for _, n := range notes(p, "", "STATIC_FILES") {
+		levels = append(levels, n.Level)
+	}
+	if !slices.Equal(levels, []Level{LevelError, LevelInfo}) {
+		t.Errorf("server notes: %+v", notes(p, "", "STATIC_FILES"))
+	}
+	if n := notes(p, "example.com", "STATIC_FILES"); len(n) != 1 || n[0].Level != LevelWarning || !strings.Contains(n[0].Msg, " 2 extensions") {
+		t.Errorf("domain note: %+v", n)
+	}
+
+	// Nothing usable: the plugin's list is kept.
+	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"APPS":["none"]`,
+		`"APPS":["none"],"STATIC_FILES":["|*|"]`, 1))
+	p = mustPlan(t, fsys)
+	if p.Server.Site.StaticExtensions != nil {
+		t.Errorf("unusable list moved: %v", *p.Server.Site.StaticExtensions)
+	}
+	if n := notes(p, "", "STATIC_FILES"); len(n) != 2 || n[1].Level != LevelError {
+		t.Errorf("unusable list notes: %+v", n)
+	}
+
+	// Empty in Cpnginx: kept, with a warning.
+	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"APPS":["none"]`,
+		`"APPS":["none"],"STATIC_FILES":[" | "]`, 1))
+	p = mustPlan(t, fsys)
+	if n := notes(p, "", "STATIC_FILES"); p.Server.Site.StaticExtensions != nil || len(n) != 1 || n[0].Level != LevelWarning {
+		t.Errorf("empty list: %v %+v", p.Server.Site.StaticExtensions, n)
+	}
+
+	// Too many: kept, with an error.
+	many := make([]string, model.MaxStaticExtensions+1)
+	for i := range many {
+		many[i] = "e" + strconv.Itoa(i)
+	}
+	fsys["etc/cpnginx/data/settings.json"] = file(strings.Replace(settingsJSON, `"APPS":["none"]`,
+		`"APPS":["none"],"STATIC_FILES":["`+strings.Join(many, "|")+`"]`, 1))
+	p = mustPlan(t, fsys)
+	if n := notes(p, "", "STATIC_FILES"); p.Server.Site.StaticExtensions != nil || len(n) != 1 || n[0].Level != LevelError {
+		t.Errorf("long list: %+v", n)
+	}
+
+	// No key: nothing moved, nothing said.
+	p = mustPlan(t, serverFS())
+	if p.Server.Site.StaticExtensions != nil || len(notes(p, "", "STATIC_FILES")) != 0 {
+		t.Errorf("without STATIC_FILES: %v %+v", p.Server.Site.StaticExtensions, notes(p, "", "STATIC_FILES"))
 	}
 }
