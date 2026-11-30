@@ -598,6 +598,9 @@ type serverExtras struct {
 
 var _ pipeline.Services = serverExtras{}
 
+// AppTemplates implements pipeline.Extras: the renderer has the built-in
+// application templates and the admin's from the templates directory
+// (T-2, T-3), so there are none to add.
 func (e serverExtras) AppTemplates(context.Context) (map[model.TemplateName]string, error) {
 	return nil, nil
 }

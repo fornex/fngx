@@ -123,7 +123,9 @@ type NameResolver interface {
 // exist, so domains in nginx mode fail to render for lack of a PHP-FPM
 // socket.
 type Extras interface {
-	// AppTemplates returns the text of every application template.
+	// AppTemplates returns application templates (T-2) in addition to the
+	// renderer's built-in and custom ones; an entry replaces the
+	// renderer's template of the same name.
 	AppTemplates(ctx context.Context) (map[model.TemplateName]string, error)
 	// Domain returns the extra input of one domain. d is its cPanel data;
 	// eff are its effective settings, which decide for example the PHP

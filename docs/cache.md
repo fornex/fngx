@@ -84,6 +84,12 @@ Names are case-sensitive. The built-in list:
 | `wp-postpass_*` | WordPress password-protected posts | **Assumption.** The `PASS_COOKIE` constant in `wp-includes/default-constants.php`; the cookies page does not list it. |
 | `woocommerce_items_in_cart`, `woocommerce_cart_hash`, `wp_woocommerce_session_*` | WooCommerce cart | [WooCommerce cookies](https://woocommerce.com/document/woocommerce-cookies/). |
 | `SESS*`, `SSESS*` | Drupal sessions | **Assumption.** No documentation page found. |
+| `joomla_user_state` | Joomla: users logged in on the site | Set to `logged_in` at login and removed at logout by Joomla's user plugin "for reverse caching proxies" (`plugins/user/joomla` in [joomla-cms](https://github.com/joomla/joomla-cms)). |
+| `OCSESSID` | OpenCart sessions | `session_name` in `upload/system/config/default.php` of [OpenCart](https://github.com/opencart/opencart) (3.0 and 4). |
+| `laravel_session`, `laravel-session` | Laravel sessions with the default application name | `session.cookie` in `config/session.php` of [laravel/laravel](https://github.com/laravel/laravel): the slug of `APP_NAME` with `_session` (before Laravel 11) or `-session`. |
+
+The last four were added with the application templates (T-2; customer
+decision of 30 November 2026).
 
 **Responses that depend on anything else are shared.** nginx sees only the
 request line, the host and the headers above. In proxy and hybrid mode it
@@ -96,9 +102,13 @@ client or admin rules run before the cache). `X-Original-URL` and
 `X-Rewrite-URL`, which some frameworks route by, are removed before the
 request reaches Apache, so they cannot place one page under another URI.
 
-The list does not cover Joomla, whose session cookie name is a hash, or
-other applications whose session cookie name the site chooses. For those,
-the admin sets `session_cookies`. An empty list turns the cookie check off.
+The list does not cover Joomla's own session cookie, whose name is a
+hash (`joomla_user_state` covers users logged in on the site;
+assumption, to be checked on the test server (Q-3): the administrator
+area answers with `Cache-Control: no-cache` and is never stored), a Laravel
+application with another `APP_NAME` or `SESSION_COOKIE`, or other
+applications whose session cookie name the site chooses. For those, the
+admin sets `session_cookies`. An empty list turns the cookie check off.
 The application's own `Cache-Control` and `Set-Cookie` still apply.
 
 ## Stale copies (C-4)

@@ -844,12 +844,12 @@ func (p *Plan) template(d *Data, dom, name string) (model.Mode, *model.TemplateN
 	}
 	switch d.Templates[name] {
 	case "apps":
-		t, err := model.ParseTemplateName(strings.ToLower(name))
-		if err != nil {
-			p.note(LevelError, dom, "WEB_SERVER", "application template %q: %v; hybrid mode kept", short(name), err)
+		t, ok := appTemplates[strings.ToLower(name)]
+		if !ok {
+			p.note(LevelWarning, dom, "WEB_SERVER", "application template %q has no equivalent; hybrid mode used, so Apache and .htaccess serve the site (customer decision, 30.11.2026)", short(name))
 			return model.ModeHybrid, nil, nil
 		}
-		p.note(LevelWarning, dom, "WEB_SERVER", "application template %q: nginx mode with app template %q; it needs PHP-FPM and the template to exist in the plugin", name, t)
+		p.note(LevelInfo, dom, "WEB_SERVER", "application template %q: nginx mode with application template %q (T-2); PHP runs in the domain's PHP-FPM pool", name, t)
 		return model.ModeNginx, &t, nil
 	case "custom":
 		p.note(LevelError, dom, "WEB_SERVER", "custom template %q has no equivalent; hybrid mode used, decide by hand (T-3)", short(name))
@@ -857,6 +857,22 @@ func (p *Plan) template(d *Data, dom, name string) (model.Mode, *model.TemplateN
 	}
 	p.note(LevelError, dom, "WEB_SERVER", "unknown template %q; hybrid mode used", short(name))
 	return model.ModeHybrid, nil, nil
+}
+
+// appTemplates maps Cpnginx application templates (templates.json group
+// "apps", names compared in lower case) to the built-in application
+// templates (T-2, I-8). Only the names were read from the server
+// (docs/discovery/cpnginx-settings.md); the mapping follows the
+// application each name stands for. The others (magento2, XenForo,
+// Codeigniter, yii, Prestashop, moodle) have no equivalent: such domains
+// keep hybrid mode, where Apache and the application's .htaccess serve
+// them (customer decision, 30.11.2026).
+var appTemplates = map[string]model.TemplateName{
+	"wordpress": "wordpress",
+	"joomlasef": "joomla",
+	"drupal7":   "drupal7",
+	"laravel":   "laravel",
+	"opencart":  "opencart",
 }
 
 // normalizePHP turns "php73" into "ea-php73"; settings.json uses the short

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"flag"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 
@@ -15,6 +16,21 @@ import (
 // Run "go test ./internal/render -update" to regenerate the golden files
 // after an intended change, and review the diff (Q-1).
 var update = flag.Bool("update", false, "rewrite golden files")
+
+// withoutBuiltinApps leaves out the built-in application templates, which
+// every set of common files carries; TestGoldenApps checks them.
+func withoutBuiltinApps(files []apply.File) []apply.File {
+	out := make([]apply.File, 0, len(files))
+	for _, f := range files {
+		if dir, name := path.Split(f.Path); dir == appsDir+"/" {
+			if b, err := Builtin(f.Path); err == nil && bytes.Equal(b, f.Data) && name != "" {
+				continue
+			}
+		}
+		out = append(out, f)
+	}
+	return out
+}
 
 func goldenText(files []apply.File) []byte {
 	var b bytes.Buffer
@@ -84,7 +100,7 @@ func TestGoldenMain(t *testing.T) { // Q-1, M-1
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkGolden(t, c.name, goldenText(files))
+			checkGolden(t, c.name, goldenText(withoutBuiltinApps(files)))
 		})
 	}
 }

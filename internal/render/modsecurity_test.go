@@ -93,7 +93,7 @@ func TestGoldenModSecurity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkGolden(t, c.name, goldenText(files))
+			checkGolden(t, c.name, goldenText(withoutBuiltinApps(files)))
 		})
 	}
 }

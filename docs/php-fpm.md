@@ -270,9 +270,10 @@ and the site as they were.
   still serves static files; only PHP stops (502). cPanel itself changes
   the Apache configuration on suspension; how nginx serves suspended
   accounts belongs to the work on cPanel's hooks (A-2).
-- Application templates (T-2) and the client's rules (T-7) are not part
-  of this; domains that choose an application template fail until it
-  exists. The admin's rules (T-6) are combined with the pools.
+- Application templates (T-2, [templates.md](templates.md#application-templates-t-2))
+  send PHP to the domain's pool through the PHP location of the nginx
+  template; they never name a socket. The client's rules (T-7) are not
+  part of this. The admin's rules (T-6) are combined with the pools.
 - `.user.ini` files in the site's directories are read by PHP itself: PHP
   processes them under the CGI/FastCGI SAPI, which PHP-FPM is
   ([.user.ini files](https://www.php.net/manual/en/configuration.file.per-user.php)).

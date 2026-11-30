@@ -119,9 +119,12 @@ type Server struct {
 	// it.
 	ModSec *ModSecInput
 
-	// AppTemplates maps an application template name (T-2) to its text.
-	// Each becomes the common file apps/<name>.conf, included by
-	// nginx-mode domains that select it. The text is trusted admin input.
+	// AppTemplates maps an application template name (T-2) to its text,
+	// in addition to the renderer's built-in templates and the admin's in
+	// the custom directory (Config.Custom); an entry here replaces one of
+	// those with the same name. Each template becomes the common file
+	// apps/<name>.conf, included by nginx-mode domains that select it.
+	// The text is trusted admin input.
 	AppTemplates map[model.TemplateName]string
 }
 
