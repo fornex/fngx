@@ -18,7 +18,8 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `snippets/fastcgi.conf` | FastCGI parameters for PHP-FPM in nginx mode. |
 | `snippets/fastcgi-userdir.conf` | The same for userdir locations, which map the URI with `alias`: `SCRIPT_FILENAME` is `$request_filename` (U-5). |
 | `apps/<name>.conf` | Application templates (T-2), one per template the admin configured. |
-| `vhosts/<domain>.conf` | The domain's server blocks, rendered from the template of its mode. |
+| `hostname.conf` | Server blocks of the server's own name, passed to Apache (M-2, [below](#cpanel-service-names-and-the-hostname-m-2)). Built-in only; written only when there is a hostname to serve. |
+| `vhosts/<domain>.conf` | The domain's server blocks, rendered from the template of its mode, followed by the block of its cPanel service subdomains, if any (built-in `services.conf.tmpl`). |
 | `domains/<domain>/http-rewrite.conf` | Admin rewrite rules for HTTP (T-6). |
 | `domains/<domain>/http-include.conf` | Admin include for HTTP (T-6). |
 | `domains/<domain>/https-rewrite.conf` | Admin rewrite rules for HTTPS (T-6). |
@@ -239,6 +240,79 @@ address) the main file defines a default server
   reuseport`. `reuseport` may appear only once per address and port, and the
   QUIC documentation recommends it for several worker processes
   ([quic](https://nginx.org/en/docs/quic.html)).
+- The server's own name and cPanel's service subdomains have server blocks
+  of their own ([below](#cpanel-service-names-and-the-hostname-m-2)); every
+  other unknown name keeps the refusal.
+
+## cPanel service names and the hostname (M-2)
+
+Before nginx, Apache answered two kinds of names on 443 that are not
+domains of an account; without a server block nginx refused their HTTPS
+handshake (defect D4 of the test server run). Customer decision 45: both
+get server blocks that pass every request to Apache, whatever the
+domain's mode, with the original `Host`, so that cPanel's own virtual
+hosts and rewrite rules in Apache answer them as before. Passing unknown
+names to Apache without decrypting them was rejected.
+
+- **The server's own name** (the kernel's host name,
+  `/proc/sys/kernel/hostname`): `hostname.conf`, included by the main file
+  after the default servers. HTTP and HTTPS on every address nginx
+  listens on. HTTPS uses the certificate cPanel installed for its
+  services, `/var/cpanel/ssl/cpanel/mycpanel.pem` (else `cpanel.pem`),
+  which holds the key and the chain and which Apache's virtual host for
+  the hostname used. Without either file HTTPS for the name stays refused.
+  When the name is a domain of an account, that domain's own server block
+  serves it and no hostname block is written. It is a named server, not a
+  default one: other unknown names are still refused.
+- **Service subdomains** (`cpanel.`, `webmail.`, `webdisk.`, `cpcalendars.`,
+  `cpcontacts.`, and `autodiscover.`, `autoconfig.`): a second server block
+  in the domain's vhost file, after the block of the mode, written from the
+  built-in `services.conf.tmpl` (not replaceable). It listens on the
+  domain's addresses, uses the domain's certificate, includes only the
+  common firewall file and passes everything to Apache; in the domain's own
+  block the names would get its mode (PHP-FPM in nginx mode) and its
+  firewall (method limits would break Web Disk). Which names a domain has
+  follows what cPanel 134 writes into Apache's SSL virtual hosts (observed
+  on the test server, [cpanel-source.md](cpanel-source.md#service-subdomains-and-the-hostname)):
+  - only while the Tweak Setting "Service subdomains" (`proxysubdomains`)
+    is on; `autodiscover.` and `autoconfig.` only while
+    `autodiscover_proxy_subdomains` is on as well;
+  - for a main domain and an addon domain, of their own name; none for a
+    subdomain, and none over HTTPS for a parked domain, which Apache
+    answered with the hostname's certificate (customer, 30.11.2026: a
+    service name without a certificate of its domain is refused);
+  - not `whm.`, which cPanel serves on its own certificate only to
+    resellers (there are none on the customer's servers);
+  - a name that is a domain, subdomain or alias of an account
+    (`/etc/userdomains`) is that site, not a service name.
+- A domain without a certificate has no HTTPS block, so HTTPS for its
+  service names stays refused (customer, 30.11.2026).
+- Plain HTTP for the service names that have no block (`whm.` and those of
+  parked domains, of a domain that is not blocked) reaches Apache through
+  the HTTP default server, as before. Certificate validation (DCV) for
+  AutoSSL, which cPanel's Apache answers for these names, works over HTTP
+  for all of them.
+- The hostname is never a service subdomain (cPanel's rewrite rules exclude
+  it too). When it is a site's name (in `/etc/userdomains`, or `www.` or
+  `mail.` of one), the site serves it and there is no `hostname.conf`; a
+  name both blocks would have is reported as a warning of `rebuild`.
+- `mycpanel.pem` is used only when it holds a certificate and its key;
+  otherwise `cpanel.pem`, otherwise the hostname is served over HTTP only,
+  with a warning. A broken file would otherwise fail every apply, since
+  `hostname.conf` is common to all domains.
+- Service names are checked against `/etc/userdomains` when the owning
+  account is rebuilt. When another account creates a subdomain with such a
+  name (for example `webmail.example.com` for someone else's
+  `example.com`), the owner of `example.com` keeps the name until the next
+  reconcile, within a quarter of an hour. When `/etc/userdomains` cannot be
+  read, domains get no service names in that operation.
+- A blocked domain (U-16) answers 444 for its service subdomains too, and
+  for `whm.` and the service names of its parked domains (customer,
+  30.11.2026).
+- Changes are followed by the `TweakSettings::Main` and `upcp` hooks and the
+  periodic reconcile, within a quarter of an hour ([hooks.md](hooks.md)): a
+  change of the Tweak Settings through `whmapi1 set_tweaksetting` fired no
+  hook on the test server and was picked up by the reconcile.
 
 ## Requests to Apache (M-6)
 
@@ -514,6 +588,7 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Cloudflare[]` | list of Arg | Cloudflare networks Apache trusts (M-6). |
 | `.ModSecModule` | Arg or nil | ModSecurity module for `load_module`, while the server allows ModSecurity and a rule set is installed (S-1, S-3). |
 | `.ModSecHTTP` | Arg or nil | Include path of the http-level ModSecurity file, set with `.ModSecModule`. |
+| `.Hostname` | Arg or nil | Include path of `hostname.conf`, the server blocks of the server's own name, passed to Apache (M-2, [cPanel service names](#cpanel-service-names-and-the-hostname-m-2)); nil without Apache, or when the name is a domain of an account. |
 
 ## Testing
 

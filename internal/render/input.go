@@ -78,6 +78,10 @@ type Server struct {
 	// Apache is the backend of proxy and hybrid domains (M-6). nil means
 	// there is no Apache, and such domains are rejected.
 	Apache *Apache
+	// Hostname, when set, is the server's own name, passed to Apache with
+	// its own certificate (M-2, services.go). It must not be a name of a
+	// domain. Without Apache it is not rendered.
+	Hostname *Hostname
 	// Local are the addresses of this server (M-6). A request from one of
 	// them comes from a program on the server, and Apache gets only that
 	// address in X-Forwarded-For, never the header the program sent.
@@ -235,6 +239,13 @@ type Domain struct {
 	// They are served only while the domain is blocked, so that they too
 	// answer 444 (U-16); otherwise they are not part of the vhost.
 	ServiceNames []model.Domain
+	// ServiceSubdomains are the cPanel service subdomains of the domain
+	// (cpanel., webmail. and so on) that Apache answers for it (M-2,
+	// services.go). They get a server block of their own that passes
+	// every request to Apache, whatever the mode, with the domain's
+	// certificate; a blocked domain answers them with 444 like its other
+	// names (U-16). None of them may be a name of the domain.
+	ServiceSubdomains []model.Domain
 }
 
 // TLS holds the certificate files installed by cPanel (M-2).
@@ -458,6 +469,7 @@ func (s *Server) Validate() error {
 	add(s.Site.Validate())
 	add(s.ModSecurity.Validate())
 	add(s.ModSec.validate())
+	add(s.Hostname.validate())
 	return errors.Join(errs...)
 }
 
@@ -560,6 +572,7 @@ func (d *Domain) Validate(s *Server) error {
 		}
 	}
 	add(checkServiceNames(d.ServiceNames))
+	add(checkServiceSubdomains(d))
 	if userdirOn(d) {
 		// Checked only when used, so a home directory the generator cannot
 		// print turns userdir off instead of failing the domain elsewhere.

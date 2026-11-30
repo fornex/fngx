@@ -9,10 +9,12 @@
 //
 //	nginx.conf                  main file: pid, logs, default servers,
 //	                            "include vhosts/*.conf"
+//	hostname.conf               the server's own name, to Apache (M-2)
 //	snippets/proxy.conf         request headers for Apache (M-6)
 //	snippets/fastcgi.conf       FastCGI parameters for PHP-FPM (M-9)
 //	apps/<template>.conf        application templates (T-2), if any
-//	vhosts/<domain>.conf        one unit per domain (N-4) ...
+//	vhosts/<domain>.conf        one unit per domain (N-4), with its cPanel
+//	                            service subdomains (M-2) ...
 //	domains/<domain>/*.conf     ... with its admin, client and firewall files
 //	firewall/http.conf          firewall, http level (S-5, S-6, firewall.go)
 //	firewall/server.conf        firewall, server level, in every server block

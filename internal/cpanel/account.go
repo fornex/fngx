@@ -124,6 +124,17 @@ func (s *Source) Account(ctx context.Context, u model.User) (pipeline.Account, e
 		entries = append(entries, entry{name, render.KindSub, name})
 	}
 
+	served, dnsOnly, err := s.serviceLabels()
+	if err != nil {
+		return a, fmt.Errorf("account %q: %w", u, err)
+	}
+	var parked []model.Domain
+	for _, p := range mf.ParkedDomains {
+		if n, err := model.ParseDomain(p); err == nil {
+			parked = append(parked, n)
+		}
+	}
+
 	seen := map[model.Domain]bool{}
 	for _, e := range entries {
 		var d pipeline.Domain
@@ -146,6 +157,9 @@ func (s *Source) Account(ctx context.Context, u model.User) (pipeline.Account, e
 			continue
 		}
 		seen[d.Name] = true
+		if d.DocRoot != "" && (e.kind == render.KindMain || e.kind == render.KindAddon) {
+			s.addServiceNames(&d, e.kind, served, dnsOnly, parked)
+		}
 		a.Domains = append(a.Domains, d)
 	}
 	return a, nil

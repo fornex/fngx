@@ -618,6 +618,10 @@ func (o *op) prepareServer() error {
 	o.rsrv.Dedicated = sd.Dedicated
 	o.rsrv.Local = sd.Local
 	o.rsrv.Cloudflare = sd.Cloudflare
+	o.rsrv.Hostname = sd.Hostname // M-2
+	for _, w := range sd.Warnings {
+		o.warn(w)
+	}
 	if sd.Apache != nil {
 		a := *sd.Apache
 		o.rsrv.Apache = &a
@@ -824,11 +828,13 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		IPs:      sd.IPs,
 		TLS:      sd.TLS,
 		Settings: eff,
+		// cPanel's service subdomains go to Apache in every mode (M-2).
+		ServiceSubdomains: sd.ServiceSubdomains,
 	}
 	if eff.State.Blocked {
 		// A blocked domain needs neither PHP-FPM nor rules, so a broken
 		// extra input cannot keep it from being blocked (U-16).
-		in.ServiceNames = o.serviceNames(u, sd)
+		in.ServiceNames = append(o.serviceNames(u, sd), sd.OtherServiceNames...)
 		o.inputs[d] = in
 		return
 	}
