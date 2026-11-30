@@ -229,9 +229,10 @@ Notes per application:
 - **Cache** (C-7): the built-in session cookies cover logged-in users of
   WordPress and Joomla's site, WooCommerce carts, and the sessions of
   OpenCart and of Laravel with the default application name
-  ([cache.md](cache.md)). OpenCart and Laravel start a session for every
-  visitor and Laravel sends `Set-Cookie` on every response, so the
-  FastCGI cache stores almost nothing for them: safe, but of little use.
+  ([cache.md](cache.md)). Joomla, OpenCart and Laravel start a session
+  for every visitor and send `Set-Cookie`, so the cache stores almost
+  nothing for them: safe, but of little use (Joomla checked on the test
+  server, [testing/app-templates.md](testing/app-templates.md)).
 
 ### Where the template goes and what it may contain
 

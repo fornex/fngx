@@ -103,9 +103,11 @@ client or admin rules run before the cache). `X-Original-URL` and
 request reaches Apache, so they cannot place one page under another URI.
 
 The list does not cover Joomla's own session cookie, whose name is a
-hash (`joomla_user_state` covers users logged in on the site;
-assumption, to be checked on the test server (Q-3): the administrator
-area answers with `Cache-Control: no-cache` and is never stored), a Laravel
+hash (`joomla_user_state` covers users logged in on the site; the
+administrator area answers with `Cache-Control: no-store, no-cache` and
+is never stored, checked on the test server: [app-templates.md](testing/app-templates.md)).
+Joomla starts a session for every visitor of its site and answers with
+`Set-Cookie`, so its pages are not stored at all. Also not covered: a Laravel
 application with another `APP_NAME` or `SESSION_COOKIE`, or other
 applications whose session cookie name the site chooses. For those, the
 admin sets `session_cookies`. An empty list turns the cookie check off.
