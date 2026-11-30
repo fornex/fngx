@@ -87,11 +87,19 @@ var Events = []Event{
 	{Category: "Whostmgr", Name: "SSL::installssl", Kind: KindName, Fields: []string{"domain"}},
 	{Category: "Whostmgr", Name: "SSL::delssl", Kind: KindUser, Fields: []string{"domainowner"}},
 	{Category: "Whostmgr", Name: "AutoSSL::installssl", Kind: KindUser, Fields: []string{"username"}},
+	// MultiPHP: the PHP version of a virtual host decides the pool of a
+	// domain in nginx mode (PHP-1). Several virtual hosts come as
+	// "vhost-1", "vhost-2" and so on, which ends in a full reconcile.
+	{Category: "Whostmgr", Name: "Lang::PHP::set_vhost_versions", Kind: KindName, Fields: []string{"vhost"}},
+	// The system default reaches every domain without a version of its own.
+	{Category: "Whostmgr", Name: "Lang::PHP::set_system_default_version", Kind: KindFull},
 	{Category: "Cpanel", Name: "Api2::AddonDomain::deladdondomain", Escalate: true, Kind: KindUser, Fields: []string{"user"}, Domains: []string{"args.domain"}},
 	{Category: "Cpanel", Name: "Api2::Park::unpark", Escalate: true, Kind: KindUser, Fields: []string{"user"}},
 	{Category: "Cpanel", Name: "Api2::SubDomain::changedocroot", Escalate: true, Kind: KindUser, Fields: []string{"user"}},
 	{Category: "Cpanel", Name: "UAPI::SSL::install_ssl", Escalate: true, Kind: KindUser, Fields: []string{"user"}},
 	{Category: "Cpanel", Name: "UAPI::SSL::delete_ssl", Escalate: true, Kind: KindUser, Fields: []string{"user"}},
+	// The account's own MultiPHP change fires no Whostmgr event (observed).
+	{Category: "Cpanel", Name: "UAPI::LangPHP::php_set_vhost_versions", Escalate: true, Kind: KindUser, Fields: []string{"user"}},
 }
 
 // Stage is the hook stage of every registered event: after the change.

@@ -47,6 +47,9 @@ func TestParseObserved(t *testing.T) {
 		{file: "cpanel-unpark.json", users: []model.User{"user1"}},
 		{file: "cpanel-install-ssl.json", users: []model.User{"user1"}},
 		{file: "cpanel-changedocroot.json", users: []model.User{"user1"}},
+		{file: "whostmgr-php-vhost.json", names: []model.Domain{"shop.example.com"}},
+		{file: "whostmgr-php-default.json", full: true},
+		{file: "cpanel-php-vhost.json", users: []model.User{"user1"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
@@ -426,5 +429,23 @@ func TestQueueFullDuringBatch(t *testing.T) {
 	}
 	if len(left) != 1 || !left[0].Entry.Full {
 		t.Errorf("left = %+v; want the late full entry", left)
+	}
+}
+
+// A MultiPHP change of several virtual hosts at once names them
+// "vhost-1", "vhost-2" and so on (observed); it becomes a full reconcile
+// rather than a lost change (PHP-1).
+func TestParseSeveralVhosts(t *testing.T) {
+	f, err := os.Open(filepath.Join("testdata", "whostmgr-php-vhosts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	e, err := Parse(f, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.Full || len(e.Names) > 0 || len(e.Users) > 0 {
+		t.Errorf("entry = %+v; want a full reconcile", e)
 	}
 }

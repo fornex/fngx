@@ -1,0 +1,1 @@
+{"context":{"event":"Lang::PHP::set_vhost_versions","category":"Whostmgr","point":"main","stage":"post"},"data":{"vhost-1":"example.com","vhost-2":"shop.example.com","version":"ea-php82"},"hook":{}}
