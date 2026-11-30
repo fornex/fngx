@@ -12,6 +12,7 @@ import (
 
 	"github.com/fornex/fngx/internal/hooks"
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/product"
 )
 
@@ -276,9 +277,15 @@ func (in *Installer) newDomainMode() Findings {
 	if model.Resolve(srv, model.Settings{}, model.Settings{}).Mode.Value != model.ModeNginx {
 		return nil
 	}
-	confs, err := in.sys.Glob(path.Join(in.p.PHPRoot, "*", "php-fpm.conf"))
-	if err == nil && len(confs) > 0 {
-		return nil
+	// A version is set up when its directory, named as a version, holds
+	// php-fpm.conf (as uninstall counts them). Whether it is the version
+	// a new domain gets from MultiPHP is not known here: that domain
+	// fails with its own message if not.
+	confs, _ := in.sys.Glob(path.Join(in.p.PHPRoot, "*", "php-fpm.conf"))
+	for _, c := range confs {
+		if _, err := phpfpm.ParseVersion(model.PHPVersion(path.Base(path.Dir(c)))); err == nil {
+			return nil
+		}
 	}
 	return Findings{{
 		Level: LevelWarning, Code: "new-domain-mode",

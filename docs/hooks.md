@@ -69,7 +69,9 @@ New domains get the default mode for new domains: **nginx** unless the
 administrator changed it (M-4). A domain in nginx mode needs its PHP
 version set up with `fngx php add` ([php-fpm.md](php-fpm.md)); until then
 it cannot be rendered (no PHP-FPM socket) and is not served by nginx.
-`fngx install` warns when the default is nginx and no version is set up.
+`fngx install` warns when the default is nginx and no version is set up
+at all; it does not check that the version MultiPHP gives a new domain is
+among those set up.
 Set the versions up, or set the default to proxy in
 `/etc/fngx/settings/server.json`:
 

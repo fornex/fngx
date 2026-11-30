@@ -261,8 +261,18 @@ func TestInstallWarnsNewDomainMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(f, func(x Finding) bool { return x.Code == "new-domain-mode" && x.Level == LevelWarning }) {
-		t.Errorf("no warning: %+v", f)
+	if !slices.ContainsFunc(f, func(x Finding) bool {
+		return x.Code == "new-domain-mode" && x.Level == LevelWarning && strings.Contains(x.Fix, "php add -installed")
+	}) {
+		t.Errorf("no warning naming the fix: %+v", f)
+	}
+	// A directory that is not named as a version does not count.
+	r.srv.write(path.Join(DefaultPaths().PHPRoot, "ea-php83.bak", "php-fpm.conf"), "[global]\n")
+	if f, err = r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(f, func(x Finding) bool { return x.Code == "new-domain-mode" }) {
+		t.Errorf("a copy of a version silenced the warning: %+v", f)
 	}
 	conf := path.Join(DefaultPaths().PHPRoot, "ea-php83", "php-fpm.conf")
 	r.srv.write(conf, "[global]\n")
