@@ -199,7 +199,7 @@ func writeFile(t testing.TB, path, data string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil { //nolint:gosec // test helper; paths are under the test's temporary directory
 		t.Fatal(err)
 	}
 }
