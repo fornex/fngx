@@ -81,12 +81,12 @@ if ($http_range ~* {{.}}) {
 
 # Request rate per visitor address (row 15); requests above the rate and
 # the burst get 429.
-limit_req zone={{$.Names.ReqIP}} burst={{.}} nodelay;
+limit_req zone={{$.Names.ReqIP}}{{burst .}} nodelay;
 {{- end}}
 {{- with .ReqHost}}
 
 # Request rate of the whole domain (row 15).
-limit_req zone={{$.Names.ReqHost}} burst={{.}} nodelay;
+limit_req zone={{$.Names.ReqHost}}{{burst .}} nodelay;
 {{- end}}
 {{- if .ConnIP}}
 

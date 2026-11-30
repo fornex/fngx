@@ -56,7 +56,7 @@ type Renderer struct {
 }
 
 func funcs() template.FuncMap {
-	return template.FuncMap{"q": quoteFunc, "join": joinFunc}
+	return template.FuncMap{"q": quoteFunc, "join": joinFunc, "burst": burstFunc}
 }
 
 func modes() []model.Mode { return []model.Mode{model.ModeProxy, model.ModeHybrid, model.ModeNginx} }

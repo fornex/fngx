@@ -17,8 +17,8 @@ merged.
 
 | Key | Type, default | Row | Effect |
 | --- | --- | --- | --- |
-| `fw_req_ip`, `fw_req_ip_burst` | bool `false`, int `20` | 15 | Request rate per visitor address on this domain. |
-| `fw_req_host`, `fw_req_host_burst` | bool `false`, int `200` | 15 | Request rate of the whole domain. |
+| `fw_req_ip`, `fw_req_ip_burst` | bool `false`, int `20` | 15 | Request rate per visitor address on this domain. A burst of 0 allows no request above the rate (nginx takes no `burst=0`, so the parameter is left out). |
+| `fw_req_host`, `fw_req_host_burst` | bool `false`, int `200` | 15 | Request rate of the whole domain. A burst of 0 works as above. |
 | `fw_conn_ip` | int `0` (off) | 12, 13 | Simultaneous connections per visitor address on this domain. |
 | `fw_conn_host` | int `0` | 12, 14 | Simultaneous connections of the whole domain. |
 | `fw_rate` | int `0`, KB/s | 13, 14 | Bandwidth of each response. |
