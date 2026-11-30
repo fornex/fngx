@@ -17,6 +17,10 @@ map $http_cookie $fngx_cache_session {
     "~(?:^|;\\s*)wp_woocommerce_session_[^=;\\s]*=" 1;
     "~(?:^|;\\s*)SESS[^=;\\s]*=" 1;
     "~(?:^|;\\s*)SSESS[^=;\\s]*=" 1;
+    "~(?:^|;\\s*)joomla_user_state=" 1;
+    "~(?:^|;\\s*)OCSESSID=" 1;
+    "~(?:^|;\\s*)laravel_session=" 1;
+    "~(?:^|;\\s*)laravel-session=" 1;
 }
 
 # Static files (C-6, M-7): 1 when the URI ends in one of the static

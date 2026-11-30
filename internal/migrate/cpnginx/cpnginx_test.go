@@ -640,6 +640,36 @@ func TestMapModSecurity(t *testing.T) {
 	}
 }
 
+// I-8, T-2: Cpnginx application templates become nginx mode with the
+// equivalent built-in template; those without one keep hybrid mode with a
+// warning (customer decision, 30.11.2026).
+func TestAppTemplateMapping(t *testing.T) {
+	d := &Data{Templates: map[string]string{}}
+	for _, n := range []string{"wordpress", "JoomlaSEF", "Drupal7", "laravel", "OpenCart", "magento2", "XenForo", "Codeigniter", "yii", "Prestashop", "moodle"} {
+		d.Templates[n] = "apps"
+	}
+	for name, want := range map[string]model.TemplateName{
+		"wordpress": "wordpress", "JoomlaSEF": "joomla", "Drupal7": "drupal7", "laravel": "laravel", "OpenCart": "opencart",
+		"magento2": "", "XenForo": "", "Codeigniter": "", "yii": "", "Prestashop": "", "moodle": "",
+	} {
+		p := &Plan{}
+		mode, app, state := p.template(d, "example.com", name)
+		if state != nil || len(p.Notes) != 1 {
+			t.Errorf("%s: state %v, notes %+v", name, state != nil, p.Notes)
+			continue
+		}
+		if want == "" {
+			if mode != model.ModeHybrid || app != nil || p.Notes[0].Level != LevelWarning {
+				t.Errorf("%s: %s %v %+v, want hybrid with a warning", name, mode, app, p.Notes)
+			}
+			continue
+		}
+		if mode != model.ModeNginx || app == nil || *app != want || p.Notes[0].Level != LevelInfo {
+			t.Errorf("%s: %s %v %+v, want nginx with %s", name, mode, app, p.Notes, want)
+		}
+	}
+}
+
 // M-7, row 11: Cpnginx's STATIC_FILES becomes the server's static list;
 // bad entries are left out with an error, and a domain value is reported.
 func TestMapStaticFiles(t *testing.T) {

@@ -17,7 +17,7 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 | `snippets/proxy.conf` | Request headers for Apache in proxy and hybrid mode, HTTP/1.1 and WebSocket upgrade. |
 | `snippets/fastcgi.conf` | FastCGI parameters for PHP-FPM in nginx mode. |
 | `snippets/fastcgi-userdir.conf` | The same for userdir locations, which map the URI with `alias`: `SCRIPT_FILENAME` is `$request_filename` (U-5). |
-| `apps/<name>.conf` | Application templates (T-2), one per template the admin configured. |
+| `apps/<name>.conf` | Application templates (T-2): the built-in ones and the admin's. See [Application templates](#application-templates-t-2). |
 | `hostname.conf` | Server blocks of the server's own name, passed to Apache (M-2, [below](#cpanel-service-names-and-the-hostname-m-2)). Built-in only; written only when there is a hostname to serve. |
 | `vhosts/<domain>.conf` | The domain's server blocks, rendered from the template of its mode, followed by the block of its cPanel service subdomains, if any (built-in `services.conf.tmpl`). |
 | `domains/<domain>/http-rewrite.conf` | Admin rewrite rules for HTTP (T-6). |
@@ -48,7 +48,8 @@ the nginx documentation; the templates link the pages they rely on.
   ([try_files](https://nginx.org/en/docs/http/ngx_http_core_module.html#try_files)).
 - `nginx.conf.tmpl`: nginx serves files and passes `.php` to the domain's
   PHP-FPM socket (M-9). If the domain selects an application template, it is
-  included in place of the default `location /`.
+  included in place of the default `location /`
+  ([Application templates](#application-templates-t-2)).
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
   `firewall`, `firewall_http`, `cache`, `cache_http`, `site`,
   `modsecurity`, `media`, `media_nested`, `includes`, `proxy`, `limit`.
@@ -125,6 +126,177 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
 The main file is not replaceable: the apply engine depends on its `pid`
 directive and its relative includes.
 
+## Application templates (T-2)
+
+An application template holds the rewrite rules of one kind of site for
+nginx mode (M-9), where `.htaccess` does not apply (M-8). A domain selects
+one with the setting `app_template` (T-4); `none`, the built-in value,
+keeps the default `location /` of the nginx template. In proxy and hybrid
+mode the setting has no effect: Apache and the site's `.htaccess` route
+the requests.
+
+### Built-in templates
+
+Written for this project from each application's own documentation or
+distribution files, which every template links in its header; nothing is
+taken from Cpnginx.
+
+| Template | Application | Front controller | Refused (403 or 404) | Sources |
+| --- | --- | --- | --- | --- |
+| `wordpress` | WordPress, one site | `try_files $uri $uri/ /index.php?$args` | PHP under `uploads/` and `files/`, `/wp-config.php`; backup copies of PHP files, `.log` and `.sql` files | [WordPress: Nginx](https://developer.wordpress.org/advanced-administration/server/web-server/nginx/) |
+| `wordpress-multisite` | WordPress network, subdirectories or subdomains, activated with 3.5 or later | As `wordpress`, plus the documented server-level rewrites of `/<site>/wp-*` and `/<site>/*.php` for paths that do not exist (two deviations, see below) | As `wordpress` | [WordPress: Nginx, multisite](https://developer.wordpress.org/advanced-administration/server/web-server/nginx/#wordpress-multisite) |
+| `joomla` | Joomla 3 to 5 | `try_files $uri $uri/ /index.php?$args`; `/api/` to `api/index.php` (Joomla 4 and later) | Scripts under `images/`, `media/`, `cache/`, `tmp/` and the log directories (assumption from Joomla's layout); `/logs/`, `/tmp/`, `/administrator/logs/`; `/configuration.php`; backup copies of PHP files, `.log` and `.sql` files | [`htaccess.txt`](https://github.com/joomla/joomla-cms/blob/HEAD/htaccess.txt) |
+| `drupal` | Drupal 8 and later | `try_files $uri /index.php?$query_string`; missing generated files (image styles, aggregated CSS/JS) and `/system/files/` to Drupal; `/update.php/<step>` to `update.php` | PHP outside the root and `core/*.php` except the scripts core's `.htaccess` allows (statistics counter, test scripts), `autoload.php`, `vendor/`, `sites/*/private/`; existing source and backup files as in core's `.htaccess` | [core `.htaccess`](https://github.com/drupal/drupal/blob/11.x/.htaccess), [nginx wiki recipe](https://github.com/nginxinc/nginx-wiki/blob/master/source/start/topics/recipes/drupal.rst) |
+| `drupal7` | Drupal 7 | As `drupal`, without the `update.php` rule | PHP under `sites/*/files/`, `sites/*/private/`; existing source and backup files as in Drupal 7's `.htaccess` | [Drupal 7 `.htaccess`](https://github.com/drupal/drupal/blob/7.x/.htaccess), nginx wiki recipe |
+| `laravel` | Laravel; the document root is the project's `public/` | `try_files $uri $uri/ /index.php?$query_string` | Every PHP file but `/index.php`; every request but `/.well-known/` when the document root holds `artisan` (the project root) | [Laravel: Deployment, Nginx](https://laravel.com/docs/12.x/deployment#nginx) |
+| `react` | Single-page application built to static files | `try_files $uri $uri/ /index.html =404`, `index.html` as the only directory index | Missing scripts, styles, images and fonts (404 instead of `index.html`); all PHP (404); every route when `index.html` is missing (404) | [Create React App: client-side routing](https://create-react-app.dev/docs/deployment/#serving-apps-with-client-side-routing) |
+| `opencart` | OpenCart 3 and 4 | Paths that are not files or directories to `index.php?_route_=<path>` with the request's arguments; `/sitemap.xml`, `/googlebase.xml` to the OpenCart 3 feeds unless the file exists | `/system/`, `.tpl`, `.twig`, `.ini`, `.log` and `.txt` files except `robots.txt` and those under `/.well-known/`, PHP under `image/` | `.htaccess.txt` of [3.0](https://github.com/opencart/opencart/blob/3.0.x.x/upload/.htaccess.txt) and [master](https://github.com/opencart/opencart/blob/master/upload/.htaccess.txt) |
+
+Rules beyond the sources (the developer's hardening): the backup, log and
+dump files of WordPress and Joomla, PHP under OpenCart's `image/`, the
+404 for missing static files, the Laravel project-root guard, and
+`vendor/` of Drupal (protected by its own `.htaccess` under Apache).
+
+Common to all of them:
+
+- PHP runs in the domain's own PHP-FPM pool. The template never names a
+  socket: it sends requests to the PHP location of the nginx template
+  (`location ~ \.php$`, after the template), which carries the domain's
+  pool, the FastCGI read timeout (PHP-5), the request limit (U-14) and
+  the FastCGI cache (C-1). The template's own regex locations come before
+  it, so they can refuse PHP in upload directories.
+- Hidden files (`.env`, `.git`, `.htaccess` ...) are refused at server
+  level before any location (see [Built-in templates](#built-in-templates)),
+  so the templates do not repeat it.
+- In the WordPress, Joomla, OpenCart and React templates a missing image,
+  style sheet, script or font gets a plain 404 instead of starting the
+  application. Drupal builds some of them on request and Laravel may
+  route such paths, so their templates pass them on.
+- `/.well-known/` keeps working for certificate validation (M-2): no
+  template refuses it.
+- The templates set no `expires` and no `add_header`: browser expiry of
+  static files is the domain's cache setting (C-6), and a location with
+  its own `add_header` would lose the server's headers (`X-Cache-Status`,
+  `Alt-Svc`, the firewall's headers).
+- `xmlrpc.php` of WordPress is not refused: Jetpack and the mobile apps
+  use it. The firewall (S-6) or an admin rule (T-6) can refuse it.
+
+Notes per application:
+
+- **Laravel** (customer decision, 30 November 2026): the document root
+  must be the project's `public/` directory, as Laravel's deployment
+  guide requires. In cPanel the document root of an addon domain or
+  subdomain is chosen when it is created; for the main domain,
+  `public_html` can be a symbolic link to the project's `public/`
+  (owned by the account, so `disable_symlinks if_not_owner` follows it).
+  CMS detection suggests `public` for a project root (T-10). If the
+  document root is the project root, every request gets 403, so
+  `storage/logs`, the database files and the rest of the project are
+  never served. The default `public/storage` link of `php artisan
+  storage:link` keeps working.
+- **WordPress multisite** (customer decision, 30 November 2026):
+  subdomain sites need their names on the domain (aliases, or a wildcard
+  subdomain in cPanel). Networks activated before WordPress 3.5 serve
+  uploads through `ms-files.php` and are not covered. Two deviations
+  from WordPress's rules: `/<site>/wp-admin` is redirected with an escaped
+  capture (`rewrite ^(.*/wp-admin)$ $1/ permanent`) instead of
+  `$request_uri/`, which repeats the query string, and the `.php` rule is
+  anchored at the end, so `/<site>/x.php/junk` is not cut to `/x.php`.
+  The rewrites run at server level after the admin's and the client's
+  rules, so a server-level rule of theirs that tests `$uri` sees the
+  requested path (`/blog/xmlrpc.php`), not the rewritten one
+  (`/xmlrpc.php`); location rules see the rewritten one.
+- **Drupal**: the source and backup file names of core's `.htaccess` are
+  matched on the URI; since Apache matches them on files, only existing
+  files are refused and other such paths (a clean URL ending in
+  `/Template` or `.yml`) go to Drupal.
+  The document root is the directory that holds `index.php`
+  and `core/` (`web/` of a Composer project; CMS detection suggests it).
+  `update.php/<step>` is passed to `update.php` with the original
+  `REQUEST_URI`; assumption: Drupal's request object takes the step from
+  `REQUEST_URI` and `SCRIPT_NAME`, not from `PATH_INFO`.
+- **Joomla**: the query string filters of `htaccess.txt` are left to the
+  firewall (S-6). On Joomla 3, which has no `api/` directory, a menu
+  alias `api` gets 404. URLs with `/index.php/<path>` (URL rewriting off) reach
+  `index.php`, which reads the path from `REQUEST_URI`.
+- **React**: the domain still gets a PHP-FPM pool, as every nginx-mode
+  domain does, but no request reaches it. Only `index.html` is a
+  directory index, so a stray `index.php` is never one.
+- **MP4 and FLV streaming** (U-5) are left out for a domain with an
+  application template, because the template replaces `location /`
+  ([Site features](#site-features-u-5-u-8)); such files are served
+  without seeking.
+- **Cache** (C-7): the built-in session cookies cover logged-in users of
+  WordPress and Joomla's site, WooCommerce carts, and the sessions of
+  OpenCart and of Laravel with the default application name
+  ([cache.md](cache.md)). Joomla, OpenCart and Laravel start a session
+  for every visitor and send `Set-Cookie`, so the cache stores almost
+  nothing for them: safe, but of little use (Joomla checked on the test
+  server, [testing/app-templates.md](testing/app-templates.md)).
+
+### Where the template goes and what it may contain
+
+The nginx template includes `apps/<name>.conf` inside each server block,
+after the firewall, the cache, the site features (redirects, hotlink
+protection), ModSecurity, the hidden-file check and the admin and client
+rules, in place of `location /`. So:
+
+- Server-level `if`, `rewrite` and `return` of the template run after the
+  firewall's filters, the redirects and hotlink protection, and after the
+  admin's and the client's rewrite rules.
+- A client or admin regex location comes before the template's, so it
+  wins for its own paths (nginx mode only; assumption 5 of the client
+  rules). A client location with the path or name of one of the
+  template's other locations (`location /`, Joomla's `/api/`,
+  `= /wp-config.php`, `@drupal` ...) is refused with a clear error, since
+  nginx would refuse the duplicate. An admin location (T-6) is not
+  checked; a duplicate fails `nginx -t` for that domain only (N-4).
+- The template should define `location /` (otherwise requests no
+  location matches are served by the server block's defaults) and may
+  define other locations and server-level rewrite directives. These rules
+  are not checked for the admin's templates, apart from the backend
+  directives below and `nginx -t`. It must not set `root` (the server
+  block sets it; a second one is an error), must not pass requests to a
+  backend (`fastcgi_pass`, `proxy_pass` and the like: the template is
+  common to all domains, so it could neither name the domain's socket nor
+  include its request limit; such a template is refused for a limited
+  domain), and should not use `add_header` or `expires` (see above).
+- Named locations share the server block's namespace with the admin's
+  and client's rules; the built-in templates use `@drupal` and
+  `@opencart`.
+
+### The admin's templates (T-3)
+
+The admin's own application templates are files
+`apps/<name>.conf` in the custom template directory
+(`/etc/<product>/templates/apps/`). A file with a built-in name replaces
+that built-in template; another name adds a template. Names follow the
+template name rules of the settings (lower-case letters, digits, `_` and
+`-`), and `none` is reserved; a file with an invalid name stops the
+renderer from loading, like a misnamed vhost template. Files with other
+suffixes are ignored. The text is trusted admin input: it is checked for
+UTF-8 without NUL bytes, written to `apps/<name>.conf` and checked with
+`nginx -t` with every domain that uses it before it goes live (T-9, A-5).
+
+To start from a built-in template, copy its text:
+`render.Builtin("apps/wordpress.conf")`; the WHM page and the CLI will
+expose it (U-4). `Renderer.AppTemplates()` lists the templates a domain
+can select, and `Renderer.IsCustomApp(name)` tells the admin's from the
+built-in ones.
+
+### Who selects a template (T-4)
+
+The domain's owner selects any built-in template and any of the admin's
+in cPanel; the administrator can take the choice away with the access
+level of the `app_template` setting, as for other settings (proposal of
+the developer; not decided by the customer). CMS detection (T-10) only
+suggests a template; it never sets one ([cms-detection.md](cms-detection.md)).
+
+### Moving from Cpnginx
+
+`fngx migrate cpnginx` maps Cpnginx's application templates to these
+([migrate.md](migrate.md)).
+
 ## Safety of values (N-6)
 
 Every variable that prints text has the type `render.Arg`. An `Arg` prints as
@@ -154,7 +326,7 @@ reach the configuration only as the output of `userrules.Rules.Format` (T-7).
 Inside each server block the built-in templates place the includes in this
 order:
 
-1. `nginx` mode only: the location that denies hidden files.
+1. Hybrid and `nginx` mode: the server-level check that denies hidden files.
 2. Admin rewrite file. Rewrite-module directives at server level run in the
    order they appear
    ([rewrite module](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html)),
@@ -593,7 +765,12 @@ The main file is built-in only; its data is `render.MainData`.
 ## Testing
 
 `go test ./internal/render` compares the output for representative inputs
-with the golden files in `internal/render/testdata/golden` (Q-1). After an
+with the golden files in `internal/render/testdata/golden` (Q-1), among
+them every built-in application template alone (`nginx-app-<name>`) and
+with TLS, the FastCGI cache, the request limit, redirects, hotlink
+protection and admin and client rules (`nginx-app-<name>-full`).
+`TestAppsLive` runs nginx with every application template in front of a
+fake PHP-FPM and checks the routing of each. After an
 intended change, regenerate them with
 `go test ./internal/render -update` and review the diff. The integration
 tests run the real `nginx -t` on every golden case and, on Linux, start nginx

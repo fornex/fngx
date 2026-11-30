@@ -125,7 +125,7 @@ Cpnginx, even while the migration reads it. So (N-6):
 | Cpnginx | Plugin |
 | --- | --- |
 | `WEB_SERVER` `proxy`, `hybrid`, `nginx` | The same mode, written into the domain's settings. A domain without its own file gets Cpnginx's server default (`WEB_SERVER` of `settings.json`). The plugin's default for *new* domains stays its own (M-4). |
-| `WEB_SERVER` = an application template (group `apps`) | Mode nginx with that application template (T-2). Reported: it needs PHP-FPM and the template in the plugin. |
+| `WEB_SERVER` = an application template (group `apps`) | `wordpress`, `JoomlaSEF`, `Drupal7`, `laravel`, `OpenCart`: mode nginx with the built-in template `wordpress`, `joomla`, `drupal7`, `laravel`, `opencart` (T-2); the domain needs its PHP version set up. Others (`magento2`, `XenForo`, `Codeigniter`, `yii`, `Prestashop`, `moodle`): hybrid mode, so Apache and the site's `.htaccess` keep serving it, with a warning (customer decision, 30 November 2026). |
 | `WEB_SERVER` = `req_limit` / `suspend` | Hybrid mode with the request limit / the block on (U-14 to U-16). Cpnginx does not keep the mode under them; hybrid is what the billing sets when it lifts them (customer decision, 28 November 2026). |
 | `WEB_SERVER` = another custom template | Hybrid mode, reported as an error: decide by hand (T-3). |
 | `PHP_FPM` | The domain's PHP version, in nginx mode only; without its own, the server's. `php73` is read as `ea-php73`. A version equal to the first of `fpm.json` is flagged: Cpnginx's form stores it when nothing was chosen. |

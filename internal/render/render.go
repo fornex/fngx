@@ -42,9 +42,18 @@ type Config struct {
 	// Custom holds the admin's own vhost templates (T-3), stored apart from
 	// the built-in ones, for example os.DirFS("/etc/<product>/templates").
 	// A file named <mode>.conf.tmpl replaces the built-in template of that
-	// mode. nil means built-in templates only.
+	// mode; a file apps/<name>.conf is an application template (T-2, T-3)
+	// that replaces the built-in one of that name or adds a new one. nil
+	// means built-in templates only.
 	Custom fs.FS
 }
+
+// AppExt is the file extension of application templates.
+const AppExt = ".conf"
+
+// appsDir is the directory of application templates, among the built-in
+// templates and in Config.Custom.
+const appsDir = "apps"
 
 // Renderer turns server and domain input into nginx configuration files
 // for internal/apply (A-4). It is safe for concurrent use.
@@ -55,6 +64,10 @@ type Renderer struct {
 	blocked  *template.Template // U-16
 	services *template.Template // M-2
 	hostname *template.Template // M-2
+	// apps holds the application templates (T-2): the built-in ones,
+	// replaced or added to by the admin's (T-3).
+	apps      map[model.TemplateName]string
+	customApp map[model.TemplateName]bool
 }
 
 func funcs() template.FuncMap {
@@ -152,7 +165,83 @@ func New(cfg Config) (*Renderer, error) {
 		r.vhost[m] = t
 		r.custom[m] = ok
 	}
+	if r.apps, err = readApps(builtinFS, builtinDir+"/"+appsDir); err != nil {
+		return nil, fmt.Errorf("render: built-in application templates: %w", err)
+	}
+	r.customApp = map[model.TemplateName]bool{}
+	if cfg.Custom != nil {
+		own, err := readApps(cfg.Custom, appsDir)
+		if err != nil {
+			return nil, fmt.Errorf("render: custom application templates: %w", err)
+		}
+		for n, text := range own {
+			r.apps[n] = text
+			r.customApp[n] = true
+		}
+	}
 	return r, nil
+}
+
+// readApps reads the application templates <name>.conf in dir of fsys. A
+// missing directory holds none; files with other suffixes are ignored.
+// The texts are checked like admin texts (N-6) when a server is
+// validated.
+func readApps(fsys fs.FS, dir string) (map[model.TemplateName]string, error) {
+	out := map[model.TemplateName]string{}
+	entries, err := fs.ReadDir(fsys, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, AppExt) {
+			continue
+		}
+		n, err := model.ParseTemplateName(strings.TrimSuffix(name, AppExt))
+		if err != nil || n == model.TemplateNone {
+			return nil, fmt.Errorf("%q: name must be <template>%s with a valid template name other than %q", name, AppExt, model.TemplateNone)
+		}
+		data, err := fs.ReadFile(fsys, dir+"/"+name)
+		if err != nil {
+			return nil, fmt.Errorf("%q: %w", name, err)
+		}
+		out[n] = string(data)
+	}
+	return out, nil
+}
+
+// AppTemplates lists the application templates a domain can select
+// (T-4): the built-in ones and the admin's, sorted.
+func (r *Renderer) AppTemplates() []model.TemplateName {
+	out := make([]model.TemplateName, 0, len(r.apps))
+	for n := range r.apps {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// IsCustomApp reports whether application template n is the admin's own
+// in the custom directory (T-3), either new or replacing the built-in one
+// of that name. Templates passed in Server.AppTemplates are not known
+// here.
+func (r *Renderer) IsCustomApp(n model.TemplateName) bool { return r.customApp[n] }
+
+// withApps returns s with the renderer's application templates; those in
+// s.AppTemplates take precedence. s itself is not changed.
+func (r *Renderer) withApps(s *Server) *Server {
+	c := *s
+	c.AppTemplates = make(map[model.TemplateName]string, len(r.apps)+len(s.AppTemplates))
+	for n, text := range r.apps {
+		c.AppTemplates[n] = text
+	}
+	for n, text := range s.AppTemplates {
+		c.AppTemplates[n] = text
+	}
+	return &c
 }
 
 // IsCustom reports whether mode m uses the admin's own template (T-3).
@@ -161,7 +250,12 @@ func (r *Renderer) IsCustom(m model.Mode) bool { return r.custom[m] }
 // Builtin returns the text of a built-in template, so that the admin can
 // copy it as a starting point (T-3). name is "<mode>.conf.tmpl",
 // "common.tmpl" or "main.conf.tmpl".
+//
+// An application template is named "apps/<template>.conf".
 func Builtin(name string) ([]byte, error) {
+	if dir, file := path.Split(name); dir == appsDir+"/" && strings.HasSuffix(file, AppExt) {
+		return builtinFS.ReadFile(builtinDir + "/" + name)
+	}
 	if path.Base(name) != name || !strings.HasSuffix(name, ".tmpl") {
 		return nil, fmt.Errorf("render: no built-in template %q", name)
 	}
@@ -172,6 +266,7 @@ func Builtin(name string) ([]byte, error) {
 // snippets and the application templates. They depend only on s, so a
 // change of one domain never needs them regenerated.
 func (r *Renderer) Common(s *Server) ([]apply.File, error) {
+	s = r.withApps(s)
 	if err := s.Validate(); err != nil {
 		return nil, fmt.Errorf("render: server: %w", err)
 	}
@@ -250,6 +345,7 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 // (N-4). The server input is validated as well; to render many domains use
 // All, which validates it once.
 func (r *Renderer) Domain(s *Server, d *Domain) (apply.Unit, error) {
+	s = r.withApps(s)
 	if err := s.Validate(); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: server: %w", err)
 	}
@@ -340,6 +436,7 @@ type Result struct {
 // An invalid server input fails the whole call; an invalid domain only
 // fails that domain.
 func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
+	s = r.withApps(s)
 	if err := s.Validate(); err != nil {
 		return nil, fmt.Errorf("render: server: %w", err)
 	}

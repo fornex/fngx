@@ -23,8 +23,9 @@ cPanel/WHM server. Each domain can run in one of three modes:
 - **nginx**: Apache is not used for the domain. PHP runs in a PHP-FPM
   pool of the domain owner, with the PHP version chosen per domain
   (EasyApache 4 packages, and alt-php on CloudLinux).
-  Rewrite rules come from an application template (WordPress, Joomla,
-  and others), not from `.htaccess`.
+  Rewrite rules come from an application template (WordPress,
+  WordPress multisite, Joomla, Drupal, Laravel, React, OpenCart, or the
+  administrator's own), not from `.htaccess`.
 
 Apache and its logs see the visitor's real address, also behind
 Cloudflare, and scripts of other accounts on the same server cannot

@@ -348,12 +348,26 @@ const (
 //     (https://woocommerce.com/document/woocommerce-cookies/).
 //   - SESS*, SSESS*: Drupal session cookies; assumption, no documentation
 //     page found.
+//   - joomla_user_state: set by Joomla's user plugin for users logged in
+//     on the site, for caching proxies (plugins/user/joomla in
+//     https://github.com/joomla/joomla-cms); Joomla's own session cookie
+//     has a hashed name.
+//   - OCSESSID: OpenCart's session (session_name in
+//     upload/system/config/default.php of
+//     https://github.com/opencart/opencart).
+//   - laravel_session, laravel-session: Laravel's session with the default
+//     application name, before and since Laravel 11 (config/session.php of
+//     https://github.com/laravel/laravel).
+//
+// The last four were added with the application templates (T-2;
+// customer decision of 30.11.2026).
 func BuiltinSessionCookies() []CookieName {
 	return []CookieName{
 		"PHPSESSID",
 		"wordpress_logged_in_*", "comment_author_*", "wp-postpass_*",
 		"woocommerce_items_in_cart", "woocommerce_cart_hash", "wp_woocommerce_session_*",
 		"SESS*", "SSESS*",
+		"joomla_user_state", "OCSESSID", "laravel_session", "laravel-session",
 	}
 }
 

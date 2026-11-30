@@ -21,7 +21,8 @@ var (
 )
 
 // AppTemplates implements pipeline.Extras. Application templates (T-2)
-// are not part of this package; there are none yet.
+// are not part of this package: the renderer has the built-in ones and
+// reads the admin's from its custom template directory.
 func (m *Manager) AppTemplates(context.Context) (map[model.TemplateName]string, error) {
 	return nil, nil
 }
