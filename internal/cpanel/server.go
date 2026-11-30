@@ -69,7 +69,10 @@ func (s *Source) Server(ctx context.Context) (pipeline.ServerData, error) {
 	if sd.Cloudflare, err = s.cloudflare(); err != nil {
 		return sd, err
 	}
-	sd.Hostname = s.hostname()
+	sd.Hostname, sd.Warnings = s.hostname()
+	if sd.Hostname != nil {
+		s.host = sd.Hostname.Name
+	}
 	return sd, nil
 }
 

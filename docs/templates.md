@@ -287,10 +287,25 @@ names to Apache without decrypting them was rejected.
     (`/etc/userdomains`) is that site, not a service name.
 - A domain without a certificate has no HTTPS block, so HTTPS for its
   service names stays refused (customer, 30.11.2026).
-- Plain HTTP for any service name, those of parked domains and `whm.`
-  included, also reaches Apache through the HTTP default server, as before;
-  so does certificate validation (DCV) for AutoSSL, which cPanel's Apache
-  answers for these names.
+- Plain HTTP for the service names that have no block (`whm.` and those of
+  parked domains, of a domain that is not blocked) reaches Apache through
+  the HTTP default server, as before. Certificate validation (DCV) for
+  AutoSSL, which cPanel's Apache answers for these names, works over HTTP
+  for all of them.
+- The hostname is never a service subdomain (cPanel's rewrite rules exclude
+  it too). When it is a site's name (in `/etc/userdomains`, or `www.` or
+  `mail.` of one), the site serves it and there is no `hostname.conf`; a
+  name both blocks would have is reported as a warning of `rebuild`.
+- `mycpanel.pem` is used only when it holds a certificate and its key;
+  otherwise `cpanel.pem`, otherwise the hostname is served over HTTP only,
+  with a warning. A broken file would otherwise fail every apply, since
+  `hostname.conf` is common to all domains.
+- Service names are checked against `/etc/userdomains` when the owning
+  account is rebuilt. When another account creates a subdomain with such a
+  name (for example `webmail.example.com` for someone else's
+  `example.com`), the owner of `example.com` keeps the name until the next
+  reconcile, within a quarter of an hour. When `/etc/userdomains` cannot be
+  read, domains get no service names in that operation.
 - A blocked domain (U-16) answers 444 for its service subdomains too, and
   for `whm.` and the service names of its parked domains (customer,
   30.11.2026).

@@ -41,8 +41,10 @@ var stateTemplates = template.Must(template.New("state").Funcs(funcs()).Option("
 
 const blockedTemplate = "state/blocked.conf.tmpl"
 
-// maxServiceNames bounds Domain.ServiceNames.
-const maxServiceNames = 16
+// maxServiceNames bounds Domain.ServiceNames: the cPanel service name and
+// the service subdomains of the domain and of every parked domain (eight
+// labels each, M-2), so it follows the bound of the aliases.
+const maxServiceNames = 8 * (maxAliases + 1)
 
 // LimitNames are the zones of the request limit.
 type LimitNames struct {

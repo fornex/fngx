@@ -88,8 +88,9 @@ func TestIntegrationLive(t *testing.T) {
 	// cPanel service subdomains and the server's own name go to Apache
 	// whatever the mode (M-2, decision 45).
 	php.ServiceSubdomains = []model.Domain{"cpanel.php.example", "webmail.php.example"}
-	s.Hostname = &Hostname{Name: "host.example", TLS: te.tls("host.example")}
-	selfSigned(t, s.Hostname.TLS.Cert, s.Hostname.TLS.Key, []string{"host.example"})
+	hostPEM := filepath.Join(te.certDir, "host.pem")
+	s.Hostname = &Hostname{Name: "host.example", TLS: &TLS{Cert: hostPEM, Key: hostPEM}}
+	selfSignedCombined(t, hostPEM, "host.example")
 
 	dedicated := te.domain("dedicated.example", model.ModeNginx)
 	dedicated.IPs = []netip.Addr{te.dedicated4}

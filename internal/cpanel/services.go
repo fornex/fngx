@@ -5,7 +5,11 @@ package cpanel
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -114,7 +118,10 @@ func (s *Source) serviceNames(labels []string, zones []model.Domain, own map[mod
 			if err != nil {
 				continue // too long a name
 			}
-			if _, site := owners[n]; site || own[n] {
+			// The hostname is not a service subdomain: cPanel's rewrite
+			// rules for them exclude it ("RewriteCond %{HTTP_HOST}
+			// !^<hostname>$" in httpd.conf).
+			if _, site := owners[n]; site || own[n] || n == s.host {
 				continue
 			}
 			out = append(out, n)
@@ -155,28 +162,38 @@ func (s *Source) ownerMap() (map[model.Domain]model.User, error) {
 }
 
 // hostname returns the server's own name with the service certificate,
-// or nil when the name is not a valid host name or is a site of an
-// account (whose own server block serves it).
-func (s *Source) hostname() *render.Hostname {
+// or nil when the name is not a valid host name or is a name of a site:
+// the site's own server block serves it. A site's name is a name in
+// /etc/userdomains or the www. or mail. alias cPanel gives each of them.
+// warnings says why a hostname or its certificate was left out.
+func (s *Source) hostname() (h *render.Hostname, warnings []string) {
 	data, err := s.readFile(hostnameFile)
 	if err != nil {
-		return nil
+		return nil, []string{fmt.Sprintf("the server's hostname is not served over HTTPS: %v", err)}
 	}
 	name, err := model.ParseDomain(string(bytes.TrimSpace(data)))
 	if err != nil || !strings.Contains(string(name), ".") {
-		return nil
+		return nil, []string{fmt.Sprintf("the server's hostname %q is not a host name; it is not served over HTTPS", bytes.TrimSpace(data))}
 	}
-	owners, err := s.ownerMap()
-	if err != nil {
-		return nil
+	if site, err := s.isSiteName(name); err != nil {
+		return nil, []string{fmt.Sprintf("the server's hostname is not served over HTTPS: cannot check the names of the sites: %v", err)}
+	} else if site {
+		return nil, nil
 	}
-	if _, site := owners[name]; site {
-		return nil
-	}
-	h := &render.Hostname{Name: name}
+	h = &render.Hostname{Name: name}
 	for _, c := range []string{serviceCert, serviceCert2} {
 		cert, err := s.readFile(c)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			// nginx reads the key and the chain from the one file; a
+			// file it cannot use would fail every apply (hostname.conf is
+			// common to all domains).
+			_, err = tls.X509KeyPair(cert, cert)
+		}
 		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("certificate of the hostname /%s not used: %v", c, err))
 			continue
 		}
 		p := filepath.Join(s.cfg.Root, filepath.FromSlash(c))
@@ -184,5 +201,28 @@ func (s *Source) hostname() *render.Hostname {
 		h.TLS = &render.TLS{Cert: p, Key: p, Version: hex.EncodeToString(sum[:16])}
 		break
 	}
-	return h
+	if h.TLS == nil {
+		warnings = append(warnings, fmt.Sprintf("the server's hostname %s has no usable certificate of cPanel's services; it is served over HTTP only", name))
+	}
+	return h, warnings
+}
+
+// isSiteName reports whether name is a name of a site: listed in
+// /etc/userdomains, or www. or mail. of a name listed there.
+func (s *Source) isSiteName(name model.Domain) (bool, error) {
+	owners, err := s.ownerMap()
+	if err != nil {
+		return false, err
+	}
+	if _, ok := owners[name]; ok {
+		return true, nil
+	}
+	for _, p := range []string{"www.", "mail."} {
+		if rest, ok := strings.CutPrefix(string(name), p); ok {
+			if _, ok := owners[model.Domain(rest)]; ok {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

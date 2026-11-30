@@ -614,6 +614,9 @@ func (o *op) prepareServer() error {
 	o.rsrv.Local = sd.Local
 	o.rsrv.Cloudflare = sd.Cloudflare
 	o.rsrv.Hostname = sd.Hostname // M-2
+	for _, w := range sd.Warnings {
+		o.warn(w)
+	}
 	if sd.Apache != nil {
 		a := *sd.Apache
 		o.rsrv.Apache = &a

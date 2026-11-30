@@ -57,6 +57,9 @@ type ServerData struct {
 	// Hostname is the server's own name with the certificate of cPanel's
 	// services, nil if it has none or is a domain of an account (M-2).
 	Hostname *render.Hostname
+	// Warnings are problems with the server data that do not stop the
+	// operation; they go into the report.
+	Warnings []string
 	// Local are the networks of this server and Cloudflare the ranges
 	// Apache trusts as Cloudflare (render.Server.Local and Cloudflare,
 	// M-6).

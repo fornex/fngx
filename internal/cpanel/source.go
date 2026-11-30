@@ -110,6 +110,7 @@ type Source struct {
 	sites    map[model.Domain]model.User // /etc/userdomains for service names
 	sitesErr error
 	config   map[string]string // cpanel.config, read on first use
+	host     model.Domain      // the hostname, once read; excluded from service names
 }
 
 var (

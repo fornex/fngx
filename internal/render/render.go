@@ -360,6 +360,12 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 
 	res := &Result{Change: apply.Change{Common: common, Units: make([]apply.Unit, 0, len(domains))}}
 	owner := make(map[model.Domain]model.Domain, len(domains)*2)
+	// hostname.conf comes before vhosts/*.conf, so nginx gives it a name
+	// both have (M-2).
+	const hostnameOwner = "the server's hostname"
+	if buildHostname(s) != nil {
+		owner[s.Hostname.Name] = hostnameOwner
+	}
 	fwVars := map[string]model.Domain{}
 	hashes := map[string]model.Domain{}
 	var buf bytes.Buffer
