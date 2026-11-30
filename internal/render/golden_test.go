@@ -23,7 +23,7 @@ func withoutBuiltinApps(files []apply.File) []apply.File {
 	out := make([]apply.File, 0, len(files))
 	for _, f := range files {
 		if dir, name := path.Split(f.Path); dir == appsDir+"/" {
-			if b, err := Builtin(f.Path); err == nil && bytes.Equal(b, f.Data) && name != "" {
+			if b, err := Builtin(dir + name); err == nil && bytes.Equal(b, f.Data) {
 				continue
 			}
 		}

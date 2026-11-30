@@ -19,8 +19,7 @@ import (
 // M-9): front controller and pretty URLs, admin areas, refused sensitive
 // files, uploaded scripts that never run, static files and, for
 // WordPress, the FastCGI cache with the applications' session cookies
-// (C-7). Real applications are checked on the test server (Q-3,
-// docs/testing/app-templates.md).
+// (C-7). Real applications are checked on the test server (Q-3).
 func TestAppsLive(t *testing.T) {
 	te := newTestEnv(t)
 	r := newRenderer(t)
@@ -37,6 +36,7 @@ func TestAppsLive(t *testing.T) {
 		"wp.example": {"wordpress", map[string]string{
 			"index.php": "", "wp-login.php": "", "wp-config.php": "", "wp-admin/index.php": "",
 			"wp-content/uploads/2026/11/photo.png": "PNG", "wp-content/uploads/evil.php": "",
+			"wp-config.php.bak": "secret", "wp-content/debug.log": "secret",
 		}},
 		"ms.example": {"wordpress-multisite", map[string]string{
 			"index.php": "", "wp-login.php": "", "wp-admin/index.php": "", "wp-includes/js/a.js": "JS",
@@ -44,11 +44,13 @@ func TestAppsLive(t *testing.T) {
 		"joomla.example": {"joomla", map[string]string{
 			"index.php": "", "configuration.php": "", "administrator/index.php": "", "api/index.php": "",
 			"images/evil.php": "", "administrator/logs/error.php": "", "media/system/js/core.js": "JS",
+			"configuration.php.save": "secret",
 		}},
 		"drupal.example": {"drupal", map[string]string{
 			"index.php": "", "update.php": "", "autoload.php": "", "core/install.php": "", "core/lib/Drupal.php": "",
 			"core/modules/node/node.module": "", "composer.json": "{}", "sites/default/files/evil.php": "",
 			"sites/default/private/secret.txt": "secret", "vendor/autoload.php": "",
+			"core/modules/statistics/statistics.php": "", "vendor/composer/installed.json": "{}",
 		}},
 		"drupal7.example": {"drupal7", map[string]string{
 			"index.php": "", "modules/node/node.info": "", "sites/default/files/evil.php": "", "includes/bootstrap.inc": "",
@@ -58,13 +60,16 @@ func TestAppsLive(t *testing.T) {
 		}},
 		"laravel-root.example": {"laravel", map[string]string{
 			"artisan": "", "public/index.php": "", "storage/logs/laravel.log": "secret",
+			".well-known/acme-challenge/tok": "challenge",
 		}},
 		"react.example": {"react", map[string]string{
-			"index.html": "SPA", "static/js/main.js": "JS", "info.php": "",
+			"index.html": "SPA", "static/js/main.js": "JS", "info.php": "", "index.php": "",
 		}},
+		"react-empty.example": {"react", map[string]string{"static/js/main.js": "JS"}},
 		"opencart.example": {"opencart", map[string]string{
 			"index.php": "", "robots.txt": "robots", "license.txt": "license", "system/config/default.php": "",
 			"catalog/view/theme/default/template/x.twig": "twig", "image/evil.php": "", "image/catalog/a.png": "PNG",
+			".well-known/pki-validation/ABC.txt": "validation",
 		}},
 	}
 
@@ -122,6 +127,8 @@ func TestAppsLive(t *testing.T) {
 		{"wp.example", "/wp-content/uploads/evil.php", 403, ""},
 		{"wp.example", "/wp-config.php", 403, ""},
 		{"wp.example", "/.git/config", 403, ""},
+		{"wp.example", "/wp-config.php.bak", 403, ""},
+		{"wp.example", "/wp-content/debug.log", 403, ""},
 		// WordPress network: subdirectory sites use the main site's files.
 		{"ms.example", "/blog/hello/", 200, "php index.php uri=/blog/hello/ args="},
 		{"ms.example", "/blog/wp-admin/", 200, "php wp-admin/index.php uri=/blog/wp-admin/ args="},
@@ -136,6 +143,7 @@ func TestAppsLive(t *testing.T) {
 		{"joomla.example", "/images/evil.php", 403, ""},
 		{"joomla.example", "/administrator/logs/error.php", 403, ""},
 		{"joomla.example", "/configuration.php", 403, ""},
+		{"joomla.example", "/configuration.php.save", 403, ""},
 		// Drupal 8+: clean URLs, update.php steps, core scripts; other PHP
 		// and protected files refused.
 		{"drupal.example", "/node/1?page=2", 200, "php index.php uri=/node/1?page=2 args=page=2"},
@@ -151,6 +159,10 @@ func TestAppsLive(t *testing.T) {
 		{"drupal.example", "/sites/default/private/secret.txt", 403, ""},
 		{"drupal.example", "/core/modules/node/node.module", 403, ""},
 		{"drupal.example", "/composer.json", 403, ""},
+		{"drupal.example", "/core/modules/statistics/statistics.php", 200, "php core/modules/statistics/statistics.php uri=/core/modules/statistics/statistics.php args="},
+		{"drupal.example", "/vendor/composer/installed.json", 403, ""},
+		{"drupal.example", "/about/Template", 200, "php index.php uri=/about/Template args="},
+		{"drupal.example", "/config/sync.yml", 200, "php index.php uri=/config/sync.yml args="},
 		// Drupal 7.
 		{"drupal7.example", "/node/1", 200, "php index.php uri=/node/1 args="},
 		{"drupal7.example", "/modules/node/node.info", 403, ""},
@@ -165,6 +177,7 @@ func TestAppsLive(t *testing.T) {
 		{"laravel-root.example", "/", 403, ""},
 		{"laravel-root.example", "/storage/logs/laravel.log", 403, ""},
 		{"laravel-root.example", "/public/index.php", 403, ""},
+		{"laravel-root.example", "/.well-known/acme-challenge/tok", 200, "challenge"},
 		// React: client-side routes get index.html, missing files 404, no
 		// PHP.
 		{"react.example", "/", 200, "SPA"},
@@ -172,6 +185,7 @@ func TestAppsLive(t *testing.T) {
 		{"react.example", "/static/js/main.js", 200, "JS"},
 		{"react.example", "/static/js/missing.js", 404, ""},
 		{"react.example", "/info.php", 404, ""},
+		{"react-empty.example", "/users/42", 404, ""},
 		// OpenCart: SEO URLs as _route_ with the request's arguments,
 		// feeds, refused system files, templates and text files.
 		{"opencart.example", "/desktops/mac?limit=25", 200, "php index.php uri=/desktops/mac?limit=25 args=_route_=desktops/mac&limit=25"},
@@ -185,13 +199,23 @@ func TestAppsLive(t *testing.T) {
 		{"opencart.example", "/image/evil.php", 403, ""},
 		{"opencart.example", "/image/catalog/a.png", 200, "PNG"},
 		{"opencart.example", "/image/catalog/missing.png", 404, ""},
+		{"opencart.example", "/.well-known/pki-validation/ABC.txt", 200, "validation"},
 	} {
 		expect(t, c, u(tc.host, tc.path), tc.status, tc.body)
 	}
 
 	// Multisite: /<site>/wp-admin without the slash is redirected.
-	if resp := get(t, c, u("ms.example", "/blog/wp-admin")); resp.status != 301 || resp.location != "http://ms.example/blog/wp-admin/" {
+	// The query string once; a CR LF in the path stays escaped.
+	if resp := get(t, c, u("ms.example", "/blog/wp-admin?x=1")); resp.status != 301 || resp.location != u("ms.example", "/blog/wp-admin/?x=1") {
 		t.Errorf("multisite wp-admin: got %d %q", resp.status, resp.location)
+	}
+	inj, err := c.Get(u("ms.example", "/blog%0d%0aX-Injected:%201/wp-admin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = inj.Body.Close()
+	if inj.Header.Get("X-Injected") != "" {
+		t.Errorf("multisite wp-admin redirect: header injected, Location %q", inj.Header.Get("Location"))
 	}
 
 	// FastCGI cache of a WordPress page (C-1, C-7): stored for visitors

@@ -849,7 +849,11 @@ func (p *Plan) template(d *Data, dom, name string) (model.Mode, *model.TemplateN
 			p.note(LevelWarning, dom, "WEB_SERVER", "application template %q has no equivalent; hybrid mode used, so Apache and .htaccess serve the site (customer decision, 30.11.2026)", short(name))
 			return model.ModeHybrid, nil, nil
 		}
-		p.note(LevelInfo, dom, "WEB_SERVER", "application template %q: nginx mode with application template %q (T-2); PHP runs in the domain's PHP-FPM pool", name, t)
+		msg := "application template %q: nginx mode with application template %q (T-2); PHP runs in the domain's PHP-FPM pool"
+		if t == "wordpress" {
+			msg += "; a WordPress network with sites in subdirectories needs \"wordpress-multisite\" instead"
+		}
+		p.note(LevelInfo, dom, "WEB_SERVER", msg, name, t)
 		return model.ModeNginx, &t, nil
 	case "custom":
 		p.note(LevelError, dom, "WEB_SERVER", "custom template %q has no equivalent; hybrid mode used, decide by hand (T-3)", short(name))

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -321,6 +322,13 @@ type confStmt struct {
 // enough for checkFirewallIncluded: words, quoted strings with backslash
 // escapes, '#' comments, ';' and braces. Unbalanced text is an error.
 func scanConf(text string) (stmts []confStmt, servers int, err error) {
+	return scanConfBlocks(text, nil)
+}
+
+// scanConfBlocks is scanConf that also appends the words before each
+// top-level "{" (the block headers, such as "location", "=", "/x") to
+// heads when heads is not nil.
+func scanConfBlocks(text string, heads *[][]string) (stmts []confStmt, servers int, err error) {
 	var words []string
 	var word strings.Builder
 	inWord := false
@@ -363,6 +371,9 @@ func scanConf(text string) (stmts []confStmt, servers int, err error) {
 		case c == '{':
 			flush()
 			if depth == 0 {
+				if heads != nil {
+					*heads = append(*heads, slices.Clone(words))
+				}
 				block = -1
 				if len(words) == 1 && words[0] == "server" {
 					block = servers

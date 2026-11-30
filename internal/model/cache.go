@@ -359,7 +359,7 @@ const (
 //     application name, before and since Laravel 11 (config/session.php of
 //     https://github.com/laravel/laravel).
 //
-// The last three were added with the application templates (T-2;
+// The last four were added with the application templates (T-2;
 // customer decision of 30.11.2026).
 func BuiltinSessionCookies() []CookieName {
 	return []CookieName{

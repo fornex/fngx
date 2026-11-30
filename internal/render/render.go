@@ -206,7 +206,9 @@ func (r *Renderer) AppTemplates() []model.TemplateName {
 }
 
 // IsCustomApp reports whether application template n is the admin's own
-// (T-3), either new or replacing the built-in one of that name.
+// in the custom directory (T-3), either new or replacing the built-in one
+// of that name. Templates passed in Server.AppTemplates are not known
+// here.
 func (r *Renderer) IsCustomApp(n model.TemplateName) bool { return r.customApp[n] }
 
 // withApps returns s with the renderer's application templates; those in
@@ -232,7 +234,7 @@ func (r *Renderer) IsCustom(m model.Mode) bool { return r.custom[m] }
 //
 // An application template is named "apps/<template>.conf".
 func Builtin(name string) ([]byte, error) {
-	if dir, file := path.Split(name); dir == appsDir+"/" && path.Base(file) == file && strings.HasSuffix(file, AppExt) {
+	if dir, file := path.Split(name); dir == appsDir+"/" && strings.HasSuffix(file, AppExt) {
 		return builtinFS.ReadFile(builtinDir + "/" + name)
 	}
 	if path.Base(name) != name || !strings.HasSuffix(name, ".tmpl") {

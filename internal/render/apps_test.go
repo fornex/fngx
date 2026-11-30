@@ -175,3 +175,34 @@ func TestCustomApps(t *testing.T) { // T-3, T-4
 		t.Error("template with a NUL byte accepted")
 	}
 }
+
+// TestAppLocationsReserved: a client location with the path or name of a
+// location of the selected application template is refused with a clear
+// error instead of failing nginx -t for the domain (T-7, T-9).
+func TestAppLocationsReserved(t *testing.T) { // T-2, T-7, T-9
+	r := newRenderer(t)
+	e := goldenEnv()
+	s := e.baseServer()
+	for _, c := range []struct {
+		app   model.TemplateName
+		rules string
+		ok    bool
+	}{
+		{"joomla", "location /api/ { return 404; }", false},
+		{"joomla", "location ^~ /api/ { return 404; }", false},
+		{"joomla", "location = /configuration.php { return 404; }", false},
+		{"joomla", "location /api/v2/ { return 404; }", true},
+		{"wordpress", "location = /wp-config.php { return 404; }", false},
+		{"opencart", "location /system/ { return 404; }", false},
+		{"opencart", "location ~ \\.php$ { return 404; }", true},
+		{"wordpress", "location /api/ { return 404; }", true},
+	} {
+		d := e.domain("example.com", model.ModeNginx)
+		d.Settings.AppTemplate.Value = c.app
+		d.Client = parseClientRules(t, c.rules)
+		_, err := r.Domain(&s, &d)
+		if c.ok && err != nil || !c.ok && (err == nil || !strings.Contains(err.Error(), "defined by the template")) {
+			t.Errorf("%s with %q: %v", c.app, c.rules, err)
+		}
+	}
+}

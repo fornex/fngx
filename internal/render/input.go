@@ -494,12 +494,43 @@ func checkClientRules(r *userrules.Rules, extra ...[]string) error {
 		for _, res := range reserved {
 			// A prefix location and the same prefix with "^~" are one
 			// location to nginx.
-			if slices.Equal(d.Args, res) || len(res) == 2 && res[0] == "^~" && slices.Equal(d.Args, res[1:]) {
+			if slices.Equal(prefixLocation(d.Args), prefixLocation(res)) {
 				return fmt.Errorf("client rules: \"location %s\" is defined by the template; use a more specific location", strings.Join(d.Args, " "))
 			}
 		}
 	}
 	return nil
+}
+
+// appLocations are the top-level locations of the application template
+// d selects in nginx mode (T-2): a client location with the same path or
+// name would make nginx -t fail for the domain.
+func appLocations(s *Server, d *Domain) [][]string {
+	app := d.Settings.AppTemplate.Value
+	if d.Settings.Mode.Value != model.ModeNginx || app == model.TemplateNone || app == "" {
+		return nil
+	}
+	var heads [][]string
+	if _, _, err := scanConfBlocks(s.AppTemplates[app], &heads); err != nil {
+		return nil // nginx -t reports the template's own error
+	}
+	var out [][]string
+	for _, h := range heads {
+		if len(h) < 2 || h[0] != "location" || h[1] == "~" || h[1] == "~*" {
+			continue // regex locations may repeat
+		}
+		out = append(out, h[1:])
+	}
+	return out
+}
+
+// prefixLocation drops "^~" from location arguments: a prefix location
+// and the same prefix with "^~" are one location to nginx.
+func prefixLocation(args []string) []string {
+	if len(args) == 2 && args[0] == "^~" {
+		return args[1:]
+	}
+	return args
 }
 
 // userdirLocations are the locations of the userdir of d (U-5), when it is
@@ -589,7 +620,7 @@ func (d *Domain) Validate(s *Server) error {
 		}
 	}
 	if mode == model.ModeNginx {
-		add(checkClientRules(d.Client, userdirLocations(d)...))
+		add(checkClientRules(d.Client, append(userdirLocations(d), appLocations(s, d)...)...))
 	} else if err := d.Client.CheckNoLocation(); err != nil {
 		// Last line of defense: rules accepted while the domain was in
 		// nginx mode must not render once it is switched to proxy or

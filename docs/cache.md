@@ -85,8 +85,8 @@ Names are case-sensitive. The built-in list:
 | `woocommerce_items_in_cart`, `woocommerce_cart_hash`, `wp_woocommerce_session_*` | WooCommerce cart | [WooCommerce cookies](https://woocommerce.com/document/woocommerce-cookies/). |
 | `SESS*`, `SSESS*` | Drupal sessions | **Assumption.** No documentation page found. |
 | `joomla_user_state` | Joomla: users logged in on the site | Set to `logged_in` at login and removed at logout by Joomla's user plugin "for reverse caching proxies" (`plugins/user/joomla` in [joomla-cms](https://github.com/joomla/joomla-cms)). |
-| `OCSESSID` | OpenCart sessions | `session_name` in `upload/system/config/default.php` of [OpenCart](https://github.com/opencart/opencart) (3.0 and 4). |
-| `laravel_session`, `laravel-session` | Laravel sessions with the default application name | `session.cookie` in `config/session.php` of [laravel/laravel](https://github.com/laravel/laravel): the slug of `APP_NAME` with `_session` (before Laravel 11) or `-session`. |
+| `OCSESSID` | OpenCart sessions (every visitor gets one, so OpenCart pages are rarely stored) | `session_name` in `upload/system/config/default.php` of [OpenCart](https://github.com/opencart/opencart) (3.0 and 4). |
+| `laravel_session`, `laravel-session` | Laravel sessions with the default application name (every visitor of a web route gets one) | `session.cookie` in `config/session.php` of [laravel/laravel](https://github.com/laravel/laravel): the slug of `APP_NAME` with `_session` (before Laravel 11) or `-session`. |
 
 The last four were added with the application templates (T-2; customer
 decision of 30 November 2026).

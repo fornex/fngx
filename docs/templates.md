@@ -142,14 +142,19 @@ taken from Cpnginx.
 
 | Template | Application | Front controller | Refused (403 or 404) | Sources |
 | --- | --- | --- | --- | --- |
-| `wordpress` | WordPress, one site | `try_files $uri $uri/ /index.php?$args` | PHP under `uploads/` and `files/`, `/wp-config.php` | [WordPress: Nginx](https://developer.wordpress.org/advanced-administration/server/web-server/nginx/) |
-| `wordpress-multisite` | WordPress network, subdirectories or subdomains, activated with 3.5 or later | As `wordpress`, plus the documented server-level rewrites of `/<site>/wp-*` and `/<site>/*.php` for paths that do not exist | As `wordpress` | [WordPress: Nginx, multisite](https://developer.wordpress.org/advanced-administration/server/web-server/nginx/#wordpress-multisite) |
-| `joomla` | Joomla 3 to 5 | `try_files $uri $uri/ /index.php?$args`; `/api/` to `api/index.php` | Scripts under `images/`, `media/`, `cache/`, `tmp/` and the log directories (assumption from Joomla's layout); `/logs/`, `/tmp/`, `/administrator/logs/`; `/configuration.php` | [`htaccess.txt`](https://github.com/joomla/joomla-cms/blob/HEAD/htaccess.txt) |
-| `drupal` | Drupal 8 and later | `try_files $uri /index.php?$query_string`; missing generated files (image styles, aggregated CSS/JS) and `/system/files/` to Drupal; `/update.php/<step>` to `update.php` | PHP outside the root and `core/*.php`, `autoload.php`, `sites/*/private/`, source and backup files as in core's `.htaccess` | [core `.htaccess`](https://github.com/drupal/drupal/blob/11.x/.htaccess), [nginx wiki recipe](https://github.com/nginxinc/nginx-wiki/blob/master/source/start/topics/recipes/drupal.rst) |
-| `drupal7` | Drupal 7 | As `drupal`, without the `update.php` rule | PHP under `sites/*/files/`, `sites/*/private/`, source and backup files as in Drupal 7's `.htaccess` | [Drupal 7 `.htaccess`](https://github.com/drupal/drupal/blob/7.x/.htaccess), nginx wiki recipe |
-| `laravel` | Laravel; the document root is the project's `public/` | `try_files $uri $uri/ /index.php?$query_string` | Every PHP file but `/index.php`; every request when the document root holds `artisan` (the project root) | [Laravel: Deployment, Nginx](https://laravel.com/docs/12.x/deployment#nginx) |
-| `react` | Single-page application built to static files | `try_files $uri $uri/ /index.html` | Missing scripts, styles, images and fonts (404 instead of `index.html`); all PHP (404) | [Create React App: client-side routing](https://create-react-app.dev/docs/deployment/#serving-apps-with-client-side-routing) |
-| `opencart` | OpenCart 3 and 4 | Paths that are not files or directories to `index.php?_route_=<path>` with the request's arguments; `/sitemap.xml`, `/googlebase.xml` to the OpenCart 3 feeds unless the file exists | `/system/`, `.tpl`, `.twig`, `.ini`, `.log` and `.txt` files except `robots.txt`, PHP under `image/` | `.htaccess.txt` of [3.0](https://github.com/opencart/opencart/blob/3.0.x.x/upload/.htaccess.txt) and [master](https://github.com/opencart/opencart/blob/master/upload/.htaccess.txt) |
+| `wordpress` | WordPress, one site | `try_files $uri $uri/ /index.php?$args` | PHP under `uploads/` and `files/`, `/wp-config.php`; backup copies of PHP files, `.log` and `.sql` files | [WordPress: Nginx](https://developer.wordpress.org/advanced-administration/server/web-server/nginx/) |
+| `wordpress-multisite` | WordPress network, subdirectories or subdomains, activated with 3.5 or later | As `wordpress`, plus the documented server-level rewrites of `/<site>/wp-*` and `/<site>/*.php` for paths that do not exist (two deviations, see below) | As `wordpress` | [WordPress: Nginx, multisite](https://developer.wordpress.org/advanced-administration/server/web-server/nginx/#wordpress-multisite) |
+| `joomla` | Joomla 3 to 5 | `try_files $uri $uri/ /index.php?$args`; `/api/` to `api/index.php` (Joomla 4 and later) | Scripts under `images/`, `media/`, `cache/`, `tmp/` and the log directories (assumption from Joomla's layout); `/logs/`, `/tmp/`, `/administrator/logs/`; `/configuration.php`; backup copies of PHP files, `.log` and `.sql` files | [`htaccess.txt`](https://github.com/joomla/joomla-cms/blob/HEAD/htaccess.txt) |
+| `drupal` | Drupal 8 and later | `try_files $uri /index.php?$query_string`; missing generated files (image styles, aggregated CSS/JS) and `/system/files/` to Drupal; `/update.php/<step>` to `update.php` | PHP outside the root and `core/*.php` except the scripts core's `.htaccess` allows (statistics counter, test scripts), `autoload.php`, `vendor/`, `sites/*/private/`; existing source and backup files as in core's `.htaccess` | [core `.htaccess`](https://github.com/drupal/drupal/blob/11.x/.htaccess), [nginx wiki recipe](https://github.com/nginxinc/nginx-wiki/blob/master/source/start/topics/recipes/drupal.rst) |
+| `drupal7` | Drupal 7 | As `drupal`, without the `update.php` rule | PHP under `sites/*/files/`, `sites/*/private/`; existing source and backup files as in Drupal 7's `.htaccess` | [Drupal 7 `.htaccess`](https://github.com/drupal/drupal/blob/7.x/.htaccess), nginx wiki recipe |
+| `laravel` | Laravel; the document root is the project's `public/` | `try_files $uri $uri/ /index.php?$query_string` | Every PHP file but `/index.php`; every request but `/.well-known/` when the document root holds `artisan` (the project root) | [Laravel: Deployment, Nginx](https://laravel.com/docs/12.x/deployment#nginx) |
+| `react` | Single-page application built to static files | `try_files $uri $uri/ /index.html =404`, `index.html` as the only directory index | Missing scripts, styles, images and fonts (404 instead of `index.html`); all PHP (404); every route when `index.html` is missing (404) | [Create React App: client-side routing](https://create-react-app.dev/docs/deployment/#serving-apps-with-client-side-routing) |
+| `opencart` | OpenCart 3 and 4 | Paths that are not files or directories to `index.php?_route_=<path>` with the request's arguments; `/sitemap.xml`, `/googlebase.xml` to the OpenCart 3 feeds unless the file exists | `/system/`, `.tpl`, `.twig`, `.ini`, `.log` and `.txt` files except `robots.txt` and those under `/.well-known/`, PHP under `image/` | `.htaccess.txt` of [3.0](https://github.com/opencart/opencart/blob/3.0.x.x/upload/.htaccess.txt) and [master](https://github.com/opencart/opencart/blob/master/upload/.htaccess.txt) |
+
+Rules beyond the sources (the developer's hardening): the backup, log and
+dump files of WordPress and Joomla, PHP under OpenCart's `image/`, the
+404 for missing static files, the Laravel project-root guard, and
+`vendor/` of Drupal (protected by its own `.htaccess` under Apache).
 
 Common to all of them:
 
@@ -162,9 +167,12 @@ Common to all of them:
 - Hidden files (`.env`, `.git`, `.htaccess` ...) are refused at server
   level before any location (see [Built-in templates](#built-in-templates)),
   so the templates do not repeat it.
-- Where the application ships static files, a missing image, style sheet,
-  script or font gets a plain 404 instead of starting the application
-  (except Drupal, which builds some of them on request).
+- In the WordPress, Joomla, OpenCart and React templates a missing image,
+  style sheet, script or font gets a plain 404 instead of starting the
+  application. Drupal builds some of them on request and Laravel may
+  route such paths, so their templates pass them on.
+- `/.well-known/` keeps working for certificate validation (M-2): no
+  template refuses it.
 - The templates set no `expires` and no `add_header`: browser expiry of
   static files is the domain's cache setting (C-6), and a location with
   its own `add_header` would lose the server's headers (`X-Cache-Status`,
@@ -188,24 +196,41 @@ Notes per application:
 - **WordPress multisite** (customer decision, 30 November 2026):
   subdomain sites need their names on the domain (aliases, or a wildcard
   subdomain in cPanel). Networks activated before WordPress 3.5 serve
-  uploads through `ms-files.php` and are not covered.
-- **Drupal**: the document root is the directory that holds `index.php`
+  uploads through `ms-files.php` and are not covered. Two deviations
+  from WordPress's rules: `/<site>/wp-admin` is redirected with an escaped
+  capture (`rewrite ^(.*/wp-admin)$ $1/ permanent`) instead of
+  `$request_uri/`, which repeats the query string, and the `.php` rule is
+  anchored at the end, so `/<site>/x.php/junk` is not cut to `/x.php`.
+  The rewrites run at server level after the admin's and the client's
+  rules, so a server-level rule of theirs that tests `$uri` sees the
+  requested path (`/blog/xmlrpc.php`), not the rewritten one
+  (`/xmlrpc.php`); location rules see the rewritten one.
+- **Drupal**: the source and backup file names of core's `.htaccess` are
+  matched on the URI; since Apache matches them on files, only existing
+  files are refused and other such paths (a clean URL ending in
+  `/Template` or `.yml`) go to Drupal.
+  The document root is the directory that holds `index.php`
   and `core/` (`web/` of a Composer project; CMS detection suggests it).
   `update.php/<step>` is passed to `update.php` with the original
   `REQUEST_URI`; assumption: Drupal's request object takes the step from
   `REQUEST_URI` and `SCRIPT_NAME`, not from `PATH_INFO`.
 - **Joomla**: the query string filters of `htaccess.txt` are left to the
-  firewall (S-6). URLs with `/index.php/<path>` (URL rewriting off) reach
+  firewall (S-6). On Joomla 3, which has no `api/` directory, a menu
+  alias `api` gets 404. URLs with `/index.php/<path>` (URL rewriting off) reach
   `index.php`, which reads the path from `REQUEST_URI`.
 - **React**: the domain still gets a PHP-FPM pool, as every nginx-mode
-  domain does, but no request reaches it.
+  domain does, but no request reaches it. Only `index.html` is a
+  directory index, so a stray `index.php` is never one.
 - **MP4 and FLV streaming** (U-5) are left out for a domain with an
   application template, because the template replaces `location /`
   ([Site features](#site-features-u-5-u-8)); such files are served
   without seeking.
 - **Cache** (C-7): the built-in session cookies cover logged-in users of
-  WordPress, WooCommerce, Joomla's site, OpenCart and Laravel with the
-  default application name ([cache.md](cache.md)).
+  WordPress and Joomla's site, WooCommerce carts, and the sessions of
+  OpenCart and of Laravel with the default application name
+  ([cache.md](cache.md)). OpenCart and Laravel start a session for every
+  visitor and Laravel sends `Set-Cookie` on every response, so the
+  FastCGI cache stores almost nothing for them: safe, but of little use.
 
 ### Where the template goes and what it may contain
 
@@ -219,10 +244,16 @@ rules, in place of `location /`. So:
   admin's and the client's rewrite rules.
 - A client or admin regex location comes before the template's, so it
   wins for its own paths (nginx mode only; assumption 5 of the client
-  rules). A client `location /` is refused, since the template defines
-  one.
-- The template must define `location /` and may define other locations
-  and server-level rewrite directives. It must not set `root` (the server
+  rules). A client location with the path or name of one of the
+  template's other locations (`location /`, Joomla's `/api/`,
+  `= /wp-config.php`, `@drupal` ...) is refused with a clear error, since
+  nginx would refuse the duplicate. An admin location (T-6) is not
+  checked; a duplicate fails `nginx -t` for that domain only (N-4).
+- The template should define `location /` (otherwise requests no
+  location matches are served by the server block's defaults) and may
+  define other locations and server-level rewrite directives. These rules
+  are not checked for the admin's templates, apart from the backend
+  directives below and `nginx -t`. It must not set `root` (the server
   block sets it; a second one is an error), must not pass requests to a
   backend (`fastcgi_pass`, `proxy_pass` and the like: the template is
   common to all domains, so it could neither name the domain's socket nor
@@ -293,7 +324,7 @@ reach the configuration only as the output of `userrules.Rules.Format` (T-7).
 Inside each server block the built-in templates place the includes in this
 order:
 
-1. `nginx` mode only: the location that denies hidden files.
+1. Hybrid and `nginx` mode: the server-level check that denies hidden files.
 2. Admin rewrite file. Rewrite-module directives at server level run in the
    order they appear
    ([rewrite module](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html)),
