@@ -252,16 +252,39 @@ func TestUninstallKeepsScriptWhenUnregisterFails(t *testing.T) {
 	}
 }
 
-// Until PHP-FPM support exists, install warns when new domains would get
-// nginx mode, and says nothing once the default is proxy.
+// Install warns when new domains would get nginx mode while no PHP version
+// is set up for it, and says nothing once a version is set up or the
+// default is proxy.
 func TestInstallWarnsNewDomainMode(t *testing.T) {
 	r := newRig(t)
 	f, err := r.installer(t).Install(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(f, func(x Finding) bool { return x.Code == "new-domain-mode" && x.Level == LevelWarning }) {
-		t.Errorf("no warning: %+v", f)
+	if !slices.ContainsFunc(f, func(x Finding) bool {
+		return x.Code == "new-domain-mode" && x.Level == LevelWarning && strings.Contains(x.Fix, "php add -installed")
+	}) {
+		t.Errorf("no warning naming the fix: %+v", f)
+	}
+	// A directory that is not named as a version does not count.
+	r.srv.write(path.Join(DefaultPaths().PHPRoot, "ea-php83.bak", "php-fpm.conf"), "[global]\n")
+	if f, err = r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(f, func(x Finding) bool { return x.Code == "new-domain-mode" }) {
+		t.Errorf("a copy of a version silenced the warning: %+v", f)
+	}
+	conf := path.Join(DefaultPaths().PHPRoot, "ea-php83", "php-fpm.conf")
+	r.srv.write(conf, "[global]\n")
+	f, err = r.installer(t).Install(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(f, func(x Finding) bool { return x.Code == "new-domain-mode" }) {
+		t.Errorf("warning with a PHP version set up: %+v", f)
+	}
+	if err := os.Remove(filepath.Join(r.srv.Root, conf)); err != nil {
+		t.Fatal(err)
 	}
 	proxy := model.ModeProxy
 	if err := r.store.SaveServer(model.Server{Defaults: model.Settings{Mode: &proxy}}); err != nil {
