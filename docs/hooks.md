@@ -214,7 +214,7 @@ and were not seen firing.
 | `Whostmgr` `AutoSSL::installssl` | `username` | that account | documented |
 | `Whostmgr` `Lang::PHP::set_vhost_versions` | owner of `vhost`, or of each of `vhost-1`, `vhost-2`, ... when several virtual hosts change at once | those accounts | observed (`whmapi1 php_set_vhost_versions`, one and two virtual hosts) |
 | `Whostmgr` `Lang::PHP::set_system_default_version` | — | every account | observed (`whmapi1 php_set_system_default_version`) |
-| `Whostmgr` `TweakSettings::Main` | — (no data: which setting changed is not said) | every account: the Tweak Settings "Service subdomains" decide the service names of every domain (M-2) | documented |
+| `Whostmgr` `TweakSettings::Main` | — (no data: which setting changed is not said) | every account: the Tweak Settings "Service subdomains" decide the service names of every domain (M-2) | documented; did **not** fire for `whmapi1 set_tweaksetting` (30 November 2026), so a change made that way waits for the reconcile; the WHM interface was not tried |
 | `System` `upcp` | — | every account and the hostname: cPanel renews the certificate of the hostname and its services during `upcp`, and no event reports that | documented |
 | `Cpanel` `Api2::AddonDomain::deladdondomain` | `user`; `args.domain` rebuilt by name | that account | observed (`cpapi2 AddonDomain deladdondomain`) |
 | `Cpanel` `Api2::Park::unpark` | `user` | that account | observed (`cpapi2 Park unpark`) |

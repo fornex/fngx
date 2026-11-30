@@ -100,9 +100,10 @@ var Events = []Event{
 	{Category: "Whostmgr", Name: "Lang::PHP::set_system_default_version", Kind: KindFull},
 	// cPanel service subdomains and the hostname (M-2, decision 45):
 	// Tweak Settings decide which service subdomains exist, and the event
-	// carries no data saying which setting changed; upcp renews the
-	// certificate of the hostname, for which no event of its own exists
-	// (docs/hooks.md).
+	// carries no data saying which setting changed (documented; it did not
+	// fire for "whmapi1 set_tweaksetting", whose changes the reconcile
+	// picks up); upcp renews the certificate of the hostname, for which no
+	// event of its own exists (docs/hooks.md).
 	{Category: "Whostmgr", Name: "TweakSettings::Main", Kind: KindFull},
 	{Category: "System", Name: "upcp", Kind: KindFull},
 	{Category: "Cpanel", Name: "Api2::AddonDomain::deladdondomain", Escalate: true, Kind: KindUser, Fields: []string{"user"}, Domains: []string{"args.domain"}},

@@ -295,7 +295,9 @@ names to Apache without decrypting them was rejected.
   for `whm.` and the service names of its parked domains (customer,
   30.11.2026).
 - Changes are followed by the `TweakSettings::Main` and `upcp` hooks and the
-  periodic reconcile ([hooks.md](hooks.md)).
+  periodic reconcile, within a quarter of an hour ([hooks.md](hooks.md)): a
+  change of the Tweak Settings through `whmapi1 set_tweaksetting` fired no
+  hook on the test server and was picked up by the reconcile.
 
 ## Requests to Apache (M-6)
 
