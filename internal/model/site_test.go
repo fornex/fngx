@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -123,4 +124,53 @@ func TestSiteJSON(t *testing.T) { // keys in settings files
 func fullSite() SiteSettings {
 	w := WWWToWWW
 	return SiteSettings{Autoindex: ptr(true), Hotlink: ptr(true), HTTPSRedirect: ptr(true), WWWRedirect: &w, MP4: ptr(true), FLV: ptr(true), Userdir: ptr(true)}
+}
+
+// M-7, row 11: the static list is a server setting; nil is the built-in
+// list, an empty list is kept empty, and the values are checked.
+func TestServerStaticExtensions_M7(t *testing.T) {
+	if v := (ServerSite{}).Values(); !slices.Equal(v.StaticExtensions, BuiltinStaticExtensions()) {
+		t.Errorf("built-in list: %v", v.StaticExtensions)
+	}
+	for _, e := range BuiltinStaticExtensions() {
+		if err := e.Validate(); err != nil {
+			t.Error(err)
+		}
+	}
+	own := []Extension{"css", "js"}
+	s := ServerSite{StaticExtensions: &own}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	v := s.Values()
+	if !slices.Equal(v.StaticExtensions, own) {
+		t.Errorf("own list: %v", v.StaticExtensions)
+	}
+	v.StaticExtensions[0] = "x"
+	if own[0] != "css" {
+		t.Error("Values shares the stored list")
+	}
+	empty := []Extension{}
+	if v := (ServerSite{StaticExtensions: &empty}).Values(); v.StaticExtensions == nil || len(v.StaticExtensions) != 0 {
+		t.Errorf("empty list: %#v", v.StaticExtensions)
+	}
+	for _, bad := range [][]Extension{{"CSS"}, {".css"}, {"c*s"}, {""}, {"css", "css"}, {"abcdefghijklmnopq"}} {
+		if err := (ServerSite{StaticExtensions: &bad}).Validate(); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	long := make([]Extension, MaxStaticExtensions+1)
+	for i := range long {
+		long[i] = Extension("e" + strconv.Itoa(i))
+	}
+	if err := (ServerSite{StaticExtensions: &long}).Validate(); err == nil {
+		t.Error("too long a list accepted")
+	}
+	b, err := json.Marshal(Server{Site: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(b), `{"site":{"static_extensions":["css","js"]}}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
 }

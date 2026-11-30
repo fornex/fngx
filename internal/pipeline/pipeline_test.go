@@ -940,6 +940,39 @@ func TestServiceNamesReachGenerator_M2(t *testing.T) {
 	}
 }
 
+// M-7, row 11: the server's static list decides what nginx serves itself
+// for a hybrid domain; without one the built-in list applies, and an empty
+// list leaves every request to Apache.
+func TestServerStaticExtensions_M7(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun(baseFixture(), pipeline.Target{All: true})
+	if v := e.liveFile("vhosts/c.test.conf"); !strings.Contains(v, "|woff2|") {
+		t.Errorf("built-in list not used:\n%s", v)
+	}
+	for _, tc := range []struct {
+		exts []model.Extension
+		want string // in the hybrid vhost; empty: no static location
+	}{
+		{[]model.Extension{"qqq", "css"}, `location ~* "\.(?:css|qqq)$"`},
+		{[]model.Extension{}, ""},
+	} {
+		exts := tc.exts
+		if err := e.store.SaveServer(model.Server{Site: model.ServerSite{StaticExtensions: &exts}}); err != nil {
+			t.Fatal(err)
+		}
+		if rep := e.mustRun(baseFixture(), pipeline.Target{All: true}); !rep.OK() {
+			t.Fatalf("report: %+v", rep)
+		}
+		v := e.liveFile("vhosts/c.test.conf")
+		if tc.want != "" && !strings.Contains(v, tc.want) || strings.Contains(v, "woff2") {
+			t.Errorf("list %v: vhost:\n%s", tc.exts, v)
+		}
+		if tc.want == "" && strings.Contains(v, "try_files $uri @backend") {
+			t.Errorf("empty list still serves files:\n%s", v)
+		}
+	}
+}
+
 // U-2, M-1: the server's body limit, proxy values and SSL protocols reach
 // the main file; TLS 1.0 lowers OpenSSL's security level; without TLSv1.3
 // HTTP/3 is left out instead of failing.

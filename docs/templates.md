@@ -44,7 +44,7 @@ the nginx documentation; the templates link the pages they rely on.
 - `proxy.conf.tmpl`: every request goes to Apache (M-6).
 - `hybrid.conf.tmpl`: files whose extension is in the static list are served by
   nginx; other requests, and static files that do not exist, go to Apache
-  (M-7). The fallback uses `try_files $uri @backend`
+  (M-7, [below](#static-files-in-hybrid-mode-m-7)). The fallback uses `try_files $uri @backend`
   ([try_files](https://nginx.org/en/docs/http/ngx_http_core_module.html#try_files)).
 - `nginx.conf.tmpl`: nginx serves files and passes `.php` to the domain's
   PHP-FPM socket (M-9). If the domain selects an application template, it is
@@ -466,6 +466,36 @@ How it is built:
   ([referer module](https://nginx.org/en/docs/http/ngx_http_referer_module.html)):
   `server_names` is every name of the server block.
 - A non-default port (tests) is kept in the redirect target.
+
+## Static files in hybrid mode (M-7)
+
+The extensions nginx serves itself in hybrid mode are a server setting,
+`site.static_extensions` in the server file (row 11 of the parity list):
+
+```json
+{"version": 1, "site": {"static_extensions": ["css", "js", "png", "jpg"]}}
+```
+
+- Each extension is 1 to 16 lower-case letters and digits, without the dot,
+  listed once; at most 200. A file with any other value is refused when it
+  is loaded, with the bad entry named.
+- Without the key the built-in list applies: 7z, avif, bmp, css, csv, doc,
+  docx, eot, flv, gif, gz, ico, jpeg, jpg, js, json, map, mp3, mp4, ogg,
+  otf, pdf, png, ppt, pptx, rar, svg, svgz, tar, tgz, tif, tiff, ttf, txt,
+  wav, webm, webp, woff, woff2, xls, xlsx, xml, zip (a proposal of the
+  developer).
+- An empty list (`[]`) makes nginx serve no file itself: a hybrid domain
+  then sends every request to Apache, like a proxy domain, and no file gets
+  the browser expiry of `static_expires`.
+- Matching ignores case (`location ~*`), so `PNG` files are served too.
+- The list also decides which files get the browser expiry of
+  `static_expires` in every mode ([cache.md](cache.md)) and which files can
+  be streamed in hybrid mode (`mp4`, `flv` above).
+- It applies to every hybrid domain; there is no per-domain list (Cpnginx
+  has one list for the server too). `fngx migrate cpnginx` carries
+  Cpnginx's `STATIC_FILES` over ([migrate.md](migrate.md)).
+- The change takes effect with `fngx rebuild all`, which rewrites every
+  hybrid domain's configuration.
 
 ## Variables of vhost templates
 

@@ -93,7 +93,10 @@ type Server struct {
 	Cloudflare []netip.Prefix
 
 	// StaticExtensions are the file extensions nginx serves itself in
-	// hybrid mode (M-7): lower-case letters and digits.
+	// hybrid mode (M-7) and the files static_expires applies to (C-6):
+	// lower-case letters and digits. This field is the only one the
+	// generator uses; Site.StaticExtensions, the server setting it comes
+	// from, is not read here (internal/pipeline copies it over).
 	StaticExtensions []string
 
 	// Firewall holds the server-wide firewall settings (S-5, S-6, U-3);
@@ -175,17 +178,16 @@ func DefaultServer() Server {
 	}
 }
 
-// DefaultStaticExtensions returns the built-in hybrid list (M-7). It is a
-// proposal of the developer: common images, fonts, styles, scripts,
-// documents, archives and media.
+// DefaultStaticExtensions returns the built-in hybrid list (M-7),
+// model.BuiltinStaticExtensions as strings. The server setting
+// site.static_extensions replaces it (internal/pipeline).
 func DefaultStaticExtensions() []string {
-	return []string{
-		"7z", "avif", "bmp", "css", "csv", "doc", "docx", "eot", "flv", "gif",
-		"gz", "ico", "jpeg", "jpg", "js", "json", "map", "mp3", "mp4", "ogg",
-		"otf", "pdf", "png", "ppt", "pptx", "rar", "svg", "svgz", "tar", "tgz",
-		"tif", "tiff", "ttf", "txt", "wav", "webm", "webp", "woff", "woff2",
-		"xls", "xlsx", "xml", "zip",
+	b := model.BuiltinStaticExtensions()
+	out := make([]string, len(b))
+	for i, e := range b {
+		out[i] = string(e)
 	}
+	return out
 }
 
 // Kind is how a domain is configured in cPanel. It is informational: the

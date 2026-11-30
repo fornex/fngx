@@ -584,6 +584,11 @@ func (o *op) prepareServer() error {
 	o.rsrv.DomainState = srv.DomainState
 	o.rsrv.Firewall = srv.Firewall // server lists, rates and timeouts (S-5, S-6, U-3)
 	o.rsrv.Site = srv.Site         // hotlink extensions (U-5)
+	// Extensions nginx serves itself in hybrid mode (M-7).
+	o.rsrv.StaticExtensions = nil
+	for _, e := range srv.Site.Values().StaticExtensions {
+		o.rsrv.StaticExtensions = append(o.rsrv.StaticExtensions, string(e))
+	}
 	o.rsrv.ModSecurity = srv.ModSecurity
 	o.rsrv.ModSec = nil
 	if srv.ModSecurity.Allowed() {

@@ -127,7 +127,8 @@ This is how nginx's `add_header` inheritance works.
 
 `static_expires` sets `expires` ([headers module][exp]) for URIs that end in
 one of the static extensions. These are the same extensions as in hybrid
-mode (M-7). It applies in every mode, including to a static file that Apache
+mode (M-7), the server setting `site.static_extensions`
+([templates.md](templates.md#static-files-in-hybrid-mode-m-7)). It applies in every mode, including to a static file that Apache
 answers. A client rule with `expires` at server level conflicts with it.
 Such a domain is refused with a message that names both settings. `expires`
 inside a client location is allowed and overrides the setting there.

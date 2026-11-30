@@ -87,8 +87,12 @@ func (e Extension) Validate() error {
 	return nil
 }
 
-// maxHotlinkExtensions bounds the server's hotlink list.
-const maxHotlinkExtensions = 200
+// maxHotlinkExtensions bounds the server's hotlink list,
+// MaxStaticExtensions its static list.
+const (
+	maxHotlinkExtensions = 200
+	MaxStaticExtensions  = 200
+)
 
 // SiteSettings is the site part of one settings layer. Like the rest of
 // [Settings], a nil field is inherited.
@@ -190,6 +194,12 @@ type ServerSite struct {
 	// HotlinkExtensions are the file extensions hotlink protection guards;
 	// nil is the built-in list, an empty list guards nothing.
 	HotlinkExtensions *[]Extension `json:"hotlink_extensions,omitempty"`
+	// StaticExtensions are the file extensions nginx serves itself in
+	// hybrid mode (M-7, row 11 of the parity list) and the files that get
+	// the browser expiry of static_expires (C-6); nil is the built-in
+	// list, an empty list leaves every request of a hybrid domain to
+	// Apache.
+	StaticExtensions *[]Extension `json:"static_extensions,omitempty"`
 }
 
 // Validate checks every value that is set.
@@ -197,6 +207,9 @@ func (s ServerSite) Validate() error {
 	var errs []error
 	if s.HotlinkExtensions != nil {
 		errs = append(errs, checkList("hotlink_extensions", *s.HotlinkExtensions, maxHotlinkExtensions))
+	}
+	if s.StaticExtensions != nil {
+		errs = append(errs, checkList("static_extensions", *s.StaticExtensions, MaxStaticExtensions))
 	}
 	return errors.Join(errs...)
 }
@@ -207,16 +220,34 @@ func BuiltinHotlinkExtensions() []Extension {
 	return []Extension{"avif", "bmp", "flv", "gif", "ico", "jpeg", "jpg", "mp3", "mp4", "ogg", "png", "svg", "webm", "webp"}
 }
 
+// BuiltinStaticExtensions returns the built-in static list (M-7): common
+// images, fonts, styles, scripts, documents, archives and media. It is a
+// proposal of the developer; Cpnginx's own list is not documented, and a
+// migration from Cpnginx carries the server's list over.
+func BuiltinStaticExtensions() []Extension {
+	return []Extension{
+		"7z", "avif", "bmp", "css", "csv", "doc", "docx", "eot", "flv", "gif",
+		"gz", "ico", "jpeg", "jpg", "js", "json", "map", "mp3", "mp4", "ogg",
+		"otf", "pdf", "png", "ppt", "pptx", "rar", "svg", "svgz", "tar", "tgz",
+		"tif", "tiff", "ttf", "txt", "wav", "webm", "webp", "woff", "woff2",
+		"xls", "xlsx", "xml", "zip",
+	}
+}
+
 // SiteValues is a ServerSite with built-in values filled in.
 type SiteValues struct {
 	HotlinkExtensions []Extension
+	StaticExtensions  []Extension
 }
 
 // Values returns the settings with built-in values filled in.
 func (s ServerSite) Values() SiteValues {
-	v := SiteValues{HotlinkExtensions: BuiltinHotlinkExtensions()}
+	v := SiteValues{HotlinkExtensions: BuiltinHotlinkExtensions(), StaticExtensions: BuiltinStaticExtensions()}
 	if s.HotlinkExtensions != nil {
 		v.HotlinkExtensions = slices.Clone(*s.HotlinkExtensions)
+	}
+	if s.StaticExtensions != nil {
+		v.StaticExtensions = slices.Clone(*s.StaticExtensions)
 	}
 	return v
 }
