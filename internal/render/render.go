@@ -56,7 +56,7 @@ type Renderer struct {
 }
 
 func funcs() template.FuncMap {
-	return template.FuncMap{"q": quoteFunc, "join": joinFunc}
+	return template.FuncMap{"q": quoteFunc, "join": joinFunc, "burst": burstFunc}
 }
 
 func modes() []model.Mode { return []model.Mode{model.ModeProxy, model.ModeHybrid, model.ModeNginx} }
@@ -183,6 +183,13 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 		return nil, err
 	}
 	files = append(files, apply.File{Path: stateHTTPFile, Data: []byte(stateText)})
+	ms, err := buildModSecHTTP(s)
+	if err != nil {
+		return nil, err
+	}
+	if ms != nil {
+		files = append(files, apply.File{Path: modsecHTTPFile, Data: ms})
+	}
 	for _, p := range []string{proxySnippet, fcgiSnippet} {
 		data, err := builtinFS.ReadFile(builtinDir + "/" + p)
 		if err != nil {
@@ -259,6 +266,9 @@ func (r *Renderer) domain(s *Server, d *Domain, buf *bytes.Buffer) (apply.Unit, 
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
 	}
 	if err := checkSiteIncluded(buf.Bytes(), v); err != nil {
+		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
+	}
+	if err := checkModSecIncluded(buf.Bytes(), v); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
 	}
 	u := apply.Unit{ID: string(d.Name), Files: make([]apply.File, 0, 1+len(extra))}

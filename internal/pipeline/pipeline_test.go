@@ -166,6 +166,8 @@ type env struct {
 	nginx   *fakeNginx
 	journal *bytes.Buffer
 	jmu     *sync.Mutex
+	// modsec is passed as Config.ModSecurity.
+	modsec func(context.Context) (*render.ModSecInput, error)
 }
 
 type lockedWriter struct {
@@ -219,6 +221,7 @@ func (e *env) pipeline(src pipeline.Source, extras pipeline.Extras) *pipeline.Pi
 	p, err := pipeline.New(pipeline.Config{
 		Store: e.store, Source: src, Extras: extras, Renderer: r, Server: render.DefaultServer(),
 		Engine: e.engine, Logger: slog.New(slog.NewJSONHandler(lockedWriter{e.jmu, e.journal}, nil)),
+		ModSecurity: e.modsec,
 	})
 	if err != nil {
 		e.t.Fatal(err)

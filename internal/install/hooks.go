@@ -12,6 +12,7 @@ import (
 
 	"github.com/fornex/fngx/internal/hooks"
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/product"
 )
 
@@ -267,9 +268,9 @@ func (in *Installer) removeHooks(remove func(string, func(context.Context) (bool
 	})
 }
 
-// newDomainMode warns when new domains would get nginx mode (M-4): the
-// PHP-FPM part of the plugin does not exist yet, so such a domain cannot
-// be rendered and nginx does not serve it (docs/hooks.md).
+// newDomainMode warns when new domains would get nginx mode (M-4) while
+// no PHP version is set up for it (docs/php-fpm.md): such a domain cannot
+// be rendered without a PHP-FPM socket, so nginx does not serve it.
 func (in *Installer) newDomainMode() Findings {
 	if in.cfg.Store == nil {
 		return nil
@@ -281,9 +282,19 @@ func (in *Installer) newDomainMode() Findings {
 	if model.Resolve(srv, model.Settings{}, model.Settings{}).Mode.Value != model.ModeNginx {
 		return nil
 	}
+	// A version is set up when its directory, named as a version, holds
+	// php-fpm.conf (as uninstall counts them). Whether it is the version
+	// a new domain gets from MultiPHP is not known here: that domain
+	// fails with its own message if not.
+	confs, _ := in.sys.Glob(path.Join(in.p.PHPRoot, "*", "php-fpm.conf"))
+	for _, c := range confs {
+		if _, err := phpfpm.ParseVersion(model.PHPVersion(path.Base(path.Dir(c)))); err == nil {
+			return nil
+		}
+	}
 	return Findings{{
 		Level: LevelWarning, Code: "new-domain-mode",
-		Msg: "domains created from now on get nginx mode (M-4), which needs PHP-FPM; this version has no PHP-FPM support, so nginx will not serve them",
-		Fix: `until PHP-FPM support exists, set {"version": 1, "defaults": {"mode": "proxy"}} in ` + path.Join(in.p.Settings, "server.json"),
+		Msg: "domains created from now on get nginx mode (M-4), but no PHP version is set up for nginx mode, so nginx will not serve them",
+		Fix: product.Name + ` php add -installed (docs/php-fpm.md), or set {"version": 1, "defaults": {"mode": "proxy"}} in ` + path.Join(in.p.Settings, "server.json"),
 	}}
 }

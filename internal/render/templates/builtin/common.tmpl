@@ -114,6 +114,19 @@ limit or proxy values that differ from the server's.
 {{- end}}
 {{- end}}
 
+{{- /*
+ModSecurity (S-2, S-4, docs/modsecurity.md). "modsecurity" goes into every
+server block; it switches ModSecurity on for the block and its locations,
+with the domain's engine mode and removed rules. It is called with a
+ServerData value. A template that leaves it out is refused while the domain
+has ModSecurity on.
+*/ -}}
+{{- define "modsecurity"}}
+{{- with .ModSecurity}}
+    include {{.}};
+{{- end}}
+{{- end}}
+
 {{- define "media"}}
 {{- with .Media}}
 {{- $fallback := .Fallback}}

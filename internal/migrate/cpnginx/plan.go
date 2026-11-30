@@ -305,8 +305,21 @@ func (p *Plan) mapServer(d *Data) {
 		p.note(LevelWarning, "", "PROXY_BUFFERING", "off: nginx does not use the proxy cache without buffering, so the cache stays off for domains that keep this value")
 	}
 	p.sslProtocols(st, &srv.TLS)
+	// ModSecurity (S-2): on in Cpnginx's server settings means allowed and
+	// on for domains without a value of their own (decision 42).
+	if p.boolKey(st, "", "MOD_SECURITY", &srv.Defaults.ModSec) && *srv.Defaults.ModSec {
+		srv.ModSecurity.Enabled = ptr(true)
+		p.note(LevelWarning, "", "MOD_SECURITY", "on in Cpnginx: allowed on the server and on by default; %s", modsecNote)
+	}
 	p.unsupported(st, fw, "")
 }
+
+// eqBool reports whether a and b mean the same, an unset value meaning
+// off.
+func eqBool(a, b *bool) bool { return (a != nil && *a) == (b != nil && *b) }
+
+// modsecNote is the part of the ModSecurity notes about the rule set.
+const modsecNote = "install the OWASP CRS with \"modsecurity crs install\", until then ModSecurity stays off; Cpnginx's own rule set and rule exclusions are not moved"
 
 // sameSetting compares two Cpnginx values the way they mean.
 func sameSetting(a, b string) bool {
@@ -555,9 +568,7 @@ var noEquivalent = map[string]string{
 var notYet = []struct {
 	key, off, why string
 	level         Level
-}{
-	{"MOD_SECURITY", "0", "ModSecurity rules (S-1, S-2) are not installed by the plugin yet", LevelWarning},
-}
+}{}
 
 // unsupported reports the values of v (and the firewall switches of fw)
 // the plugin cannot represent. For a domain, v holds only the values that
@@ -677,6 +688,17 @@ func (p *Plan) mapDomain(d *Data, dom model.Domain, u model.User, defaultMode st
 		st.Cache = cache
 		if allowed == nil || !*allowed {
 			p.note(LevelWarning, n, cacheKey, "on for the domain but not allowed on the server; stays off until the server allows it")
+		}
+	}
+
+	// ModSecurity of the domain (S-2), when it differs from the server's.
+	// A domain with it on keeps it on: the server switch is set as well.
+	var ms *bool
+	if p.boolKey(client, n, "MOD_SECURITY", &ms) && !eqBool(ms, p.Server.Defaults.ModSec) {
+		st.ModSec = ms
+		if *ms && !p.Server.ModSecurity.Allowed() {
+			p.Server.ModSecurity.Enabled = ptr(true)
+			p.note(LevelWarning, n, "MOD_SECURITY", "on for the domain in Cpnginx: ModSecurity is allowed on the server, off for domains without a value of their own; %s", modsecNote)
 		}
 	}
 

@@ -200,3 +200,47 @@ func TestAllFailsOnlyDomainWithBadFirewall_N4(t *testing.T) {
 		t.Errorf("error does not wrap model.ErrInvalid: %v", res.Failed[0].Err)
 	}
 }
+
+// TestFirewallBurstZero: a burst of 0 leaves the burst parameter out of
+// limit_req, in the firewall and in the request limit state, since nginx
+// refuses "burst=0" (S-6, row 15; seen with nginx 1.30.8 on the test
+// server). Other bursts are written as they are.
+func TestFirewallBurstZero(t *testing.T) {
+	e := goldenEnv()
+	s := e.baseServer()
+	for _, limited := range []bool{false, true} {
+		for _, burst := range []int{0, 7} {
+			d := e.domain("example.com", model.ModeNginx)
+			d.Settings.Firewall = resolveFirewall(model.FirewallSettings{
+				ReqIP: ptr(true), ReqIPBurst: ptr(burst), ReqHost: ptr(true), ReqHostBurst: ptr(burst),
+			})
+			d.Settings.State.RequestLimited = limited
+			u, err := newRenderer(t).Domain(&s, &d)
+			if err != nil {
+				t.Fatalf("limited=%v burst=%d: %v", limited, burst, err)
+			}
+			var all strings.Builder
+			for _, f := range u.Files {
+				all.Write(f.Data)
+			}
+			text := all.String()
+			for _, zone := range []string{"_req_ip", "_req_host"} {
+				re := regexp.MustCompile(`limit_req zone=[a-z0-9_]*` + zone + `( burst=\d+)? nodelay;`)
+				m := re.FindStringSubmatch(text)
+				if m == nil {
+					t.Fatalf("limited=%v burst=%d: no limit_req for %s:\n%s", limited, burst, zone, text)
+				}
+				want := ""
+				if burst > 0 {
+					want = " burst=7"
+				}
+				if m[1] != want {
+					t.Errorf("limited=%v burst=%d %s: got %q, want %q", limited, burst, zone, m[0], want)
+				}
+			}
+			if strings.Contains(text, "burst=0") {
+				t.Errorf("limited=%v: burst=0 written:\n%s", limited, text)
+			}
+		}
+	}
+}

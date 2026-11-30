@@ -81,6 +81,11 @@ func TestFirewallLive(t *testing.T) {
 	limited := te.domain("limited.example", model.ModeNginx)
 	limited.Settings.Firewall = resolveFirewall(model.FirewallSettings{ReqIP: ptr(true), ReqIPBurst: ptr(2)})
 
+	// noburst: the same rate with a burst of 0, which nginx accepts only
+	// without the burst parameter.
+	noburst := te.domain("noburst.example", model.ModeNginx)
+	noburst.Settings.Firewall = resolveFirewall(model.FirewallSettings{ReqIP: ptr(true), ReqIPBurst: ptr(0)})
+
 	// proxied: one connection per address, bandwidth limit, frame options
 	// in proxy mode.
 	proxied := te.domain("proxied.example", model.ModeProxy)
@@ -92,7 +97,7 @@ func TestFirewallLive(t *testing.T) {
 	slowdown := te.domain("slowdown.example", model.ModeNginx)
 	slowdown.Settings.Firewall = resolveFirewall(model.FirewallSettings{Rate: ptr(8)})
 
-	domains := []Domain{guarded, open, limited, proxied, slowdown}
+	domains := []Domain{guarded, open, limited, noburst, proxied, slowdown}
 	for i := range domains {
 		te.prepare(t, &domains[i])
 		writeFile(t, filepath.Join(domains[i].DocRoot, "index.html"), "home of "+string(domains[i].Name))
@@ -234,6 +239,9 @@ func TestFirewallLive(t *testing.T) {
 	}
 	status(from1, "GET", "limited.example", "/", nil, 429)
 	status(from2, "GET", "limited.example", "/", nil, 200)
+	// Without a burst only the first request passes.
+	status(from1, "GET", "noburst.example", "/", nil, 200)
+	status(from1, "GET", "noburst.example", "/", nil, 429)
 	status(from1, "GET", "open.example", "/", nil, 200)
 
 	// Rows 13, 16: one connection per address. While a request to Apache

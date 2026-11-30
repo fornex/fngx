@@ -18,6 +18,7 @@ server {
 {{- template "firewall" .}}
 {{- template "cache" .}}
 {{- template "site" .}}
+{{- template "modsecurity" .}}
 
     # Hidden files (.htaccess, .user.ini, .git/...) except /.well-known/,
     # which certificate validation needs (M-2). Checked at server level,

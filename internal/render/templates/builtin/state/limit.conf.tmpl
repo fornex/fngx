@@ -19,9 +19,9 @@ Directive reference:
 limit_req zone={{.IPZone}} burst={{.IPBurst}} nodelay;
 limit_req zone={{.HostZone}} burst={{.HostBurst}};
 {{- with .FwReqIP}}
-limit_req zone={{$.Names.ReqIP}} burst={{.}} nodelay;
+limit_req zone={{$.Names.ReqIP}}{{burst .}} nodelay;
 {{- end}}
 {{- with .FwReqHost}}
-limit_req zone={{$.Names.ReqHost}} burst={{.}} nodelay;
+limit_req zone={{$.Names.ReqHost}}{{burst .}} nodelay;
 {{- end}}
 limit_req_status {{.Status}};

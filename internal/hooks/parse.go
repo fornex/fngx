@@ -3,9 +3,12 @@
 package hooks
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -101,6 +104,18 @@ func Parse(r io.Reader, now time.Time) (Entry, error) {
 			}
 		}
 	}
+	if ev.Kind == KindName && ev.Numbered {
+		names, bad := numbered(in.Data, ev.Fields)
+		switch {
+		case bad != "":
+			e.Domains = nil
+			e.Full, e.Reason = true, "invalid "+bad+" in the event data"
+			return e, nil
+		case len(names) > 0:
+			e.Names = names
+			return e, nil
+		}
+	}
 	for _, f := range ev.Fields {
 		s, ok := field(in.Data, f)
 		if !ok {
@@ -122,6 +137,43 @@ func Parse(r io.Reader, now time.Time) (Entry, error) {
 	e.Domains = nil
 	e.Full, e.Reason = true, fmt.Sprintf("no valid %s in the event data", strings.Join(ev.Fields, " or "))
 	return e, nil
+}
+
+// numbered returns the domains named by the top-level keys "<field>-<n>"
+// of the event data, in the order of n, or the first key whose value is
+// not a domain.
+func numbered(data map[string]json.RawMessage, fields []string) ([]model.Domain, string) {
+	type item struct {
+		n int
+		d model.Domain
+	}
+	var items []item
+	for k := range data {
+		for _, f := range fields {
+			num, ok := strings.CutPrefix(k, f+"-")
+			if !ok {
+				continue
+			}
+			n, err := strconv.Atoi(num)
+			if err != nil || n < 0 || strconv.Itoa(n) != num {
+				continue
+			}
+			s, ok := field(data, k)
+			d, err := model.ParseDomain(s)
+			if !ok || err != nil {
+				return nil, k
+			}
+			items = append(items, item{n, d})
+		}
+	}
+	slices.SortFunc(items, func(a, b item) int { return cmp.Compare(a.n, b.n) })
+	var out []model.Domain
+	for _, it := range items {
+		if !slices.Contains(out, it.d) {
+			out = append(out, it.d)
+		}
+	}
+	return out, ""
 }
 
 // field returns the string at a dotted path of the event data.

@@ -49,8 +49,8 @@ the nginx documentation; the templates link the pages they rely on.
   PHP-FPM socket (M-9). If the domain selects an application template, it is
   included in place of the default `location /`.
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
-  `firewall`, `firewall_http`, `cache`, `cache_http`, `site`, `media`,
-  `media_nested`, `includes`, `proxy`, `limit`.
+  `firewall`, `firewall_http`, `cache`, `cache_http`, `site`,
+  `modsecurity`, `media`, `media_nested`, `includes`, `proxy`, `limit`.
 - `state/blocked.conf.tmpl`: a blocked domain (U-16) whatever its mode:
   every name answers 444 ([domain-state.md](domain-state.md)). It cannot be
   replaced by a custom template.
@@ -428,6 +428,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].Redirect` | Arg or nil | Include path of this server block's redirect file (U-8). Use the `site` helper. |
 | `.Servers[].Site` | Arg or nil | Include path of the domain's hotlink protection and listing file (U-5). Use the `site` helper. |
 | `.Servers[].Tuning` | Arg or nil | Include path of this block's body limit and proxy values that differ from the server's (U-2). Use the `site` helper. |
+| `.Servers[].ModSecurity` | Arg or nil | Include path of the domain's ModSecurity file, when ModSecurity is on for the domain (S-2, S-4, [modsecurity.md](modsecurity.md)). Use the `modsecurity` helper; a template without it is refused for such a domain. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |
@@ -481,6 +482,8 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Apache` | Arg or nil | Apache URL for the HTTP default servers. |
 | `.Local[]` | list of Arg | Networks of this server, Apache's addresses included (M-6). |
 | `.Cloudflare[]` | list of Arg | Cloudflare networks Apache trusts (M-6). |
+| `.ModSecModule` | Arg or nil | ModSecurity module for `load_module`, while the server allows ModSecurity and a rule set is installed (S-1, S-3). |
+| `.ModSecHTTP` | Arg or nil | Include path of the http-level ModSecurity file, set with `.ModSecModule`. |
 
 ## Testing
 

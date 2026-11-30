@@ -21,6 +21,7 @@ server {
 {{- template "firewall" .}}
 {{- template "cache" .}}
 {{- template "site" .}}
+{{- template "modsecurity" .}}
 {{- template "includes" .}}
 
     location / {

@@ -1,7 +1,9 @@
 name: nginx build
 
 # Builds nginx with ModSecurity 3 from source in a clean container for every
-# supported OS image and runs the smoke tests (requirements I-2, M-1, S-1, S-3).
+# supported OS image and runs the smoke tests (requirements I-2, M-1, S-1, S-3)
+# and the ModSecurity live tests of internal/render with the pinned OWASP CRS
+# releases (S-1 to S-4).
 # CloudLinux images are not freely available; CloudLinux is checked on a
 # real server.
 
@@ -10,10 +12,22 @@ on:
     branches: [main]
     paths:
       - "build/nginx/**"
+      # The ModSecurity live tests depend on the whole generator, the
+      # settings model and the apply engine.
+      - "internal/modsec/**"
+      - "internal/render/**"
+      - "internal/model/**"
+      - "internal/apply/**"
       - ".github/workflows/nginx-build.yml"
   pull_request:
     paths:
       - "build/nginx/**"
+      # The ModSecurity live tests depend on the whole generator, the
+      # settings model and the apply engine.
+      - "internal/modsec/**"
+      - "internal/render/**"
+      - "internal/model/**"
+      - "internal/apply/**"
       - ".github/workflows/nginx-build.yml"
   workflow_dispatch:
     inputs:
@@ -61,10 +75,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build and smoke test in ${{ matrix.image }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # A static test binary runs in every image without Go.
+      - name: Build the render test binary
+        run: |
+          mkdir -p "$RUNNER_TEMP/tests"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/tests/render.test" ./internal/render
+      - name: Build, smoke test and ModSecurity live test in ${{ matrix.image }}
         env:
           IMAGE: ${{ matrix.image }}
           NGINX_VERSION_INPUT: ${{ inputs.nginx_version }}
+          GO_TESTS: ${{ runner.temp }}/tests
         run: |
           args=()
           if [ -n "${NGINX_VERSION_INPUT:-}" ]; then
