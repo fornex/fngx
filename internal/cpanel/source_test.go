@@ -627,3 +627,109 @@ func TestNonRegularSSLEntry(t *testing.T) {
 		}
 	}
 }
+
+// M-2, decision 45: with service subdomains on, a main and an addon domain
+// get the labels cPanel serves for them; a subdomain gets none; whm. and
+// the parked domain's names are only blocked with the domain; a name that
+// is a site of an account is left out; autodiscover. and autoconfig.
+// follow their own setting.
+func TestServiceSubdomainsM2(t *testing.T) {
+	root := copyTree(t)
+	write(t, root, "var/cpanel/cpanel.config", "apache_port=0.0.0.0:81\napache_ssl_port=0.0.0.0:444\nproxysubdomains=1\nautodiscover_proxy_subdomains=1\n")
+	write(t, root, "etc/userdomains", "*: nobody\naddon.example.com: user1\nexample.com: user1\nexample.info: user2\n"+
+		"example.net: user1\nexample.org: user1\nshop.example.com: user1\nwebmail.example.org: user1\n")
+	s := open(t, root)
+	a, err := s.Account(context.Background(), "user1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[model.Domain][2][]model.Domain{}
+	for _, d := range a.Domains {
+		got[d.Name] = [2][]model.Domain{d.ServiceSubdomains, d.OtherServiceNames}
+	}
+	want := map[model.Domain][2][]model.Domain{
+		"example.com": {
+			doms("cpanel.example.com", "webmail.example.com", "webdisk.example.com", "cpcalendars.example.com",
+				"cpcontacts.example.com", "autodiscover.example.com", "autoconfig.example.com"),
+			doms("whm.example.com", "cpanel.example.net", "webmail.example.net", "webdisk.example.net", "cpcalendars.example.net",
+				"cpcontacts.example.net", "autodiscover.example.net", "autoconfig.example.net", "whm.example.net"),
+		},
+		// webmail.example.org is a site in /etc/userdomains.
+		"example.org": {
+			doms("cpanel.example.org", "webdisk.example.org", "cpcalendars.example.org",
+				"cpcontacts.example.org", "autodiscover.example.org", "autoconfig.example.org"),
+			doms("whm.example.org"),
+		},
+		"shop.example.com": {nil, nil},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("service names:\n%v\nwant\n%v", got, want)
+	}
+
+	// Without autodiscover subdomains.
+	write(t, root, "var/cpanel/cpanel.config", "apache_port=0.0.0.0:81\napache_ssl_port=0.0.0.0:444\nautodiscover_proxy_subdomains=0\n")
+	s = open(t, root)
+	if a, err = s.Account(context.Background(), "user2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := a.Domains[0].ServiceSubdomains, doms("cpanel.example.info", "webmail.example.info", "webdisk.example.info",
+		"cpcalendars.example.info", "cpcontacts.example.info"); !reflect.DeepEqual(got, want) {
+		t.Errorf("without autodiscover (key proxysubdomains missing: on by default): %v, want %v", got, want)
+	}
+
+	// Without a list of sites the service names are left out.
+	if err := os.Remove(filepath.Join(root, "etc/userdomains")); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, root)
+	if a, err = s.Account(context.Background(), "user2"); err != nil {
+		t.Fatal(err)
+	}
+	if d := a.Domains[0]; d.ServiceSubdomains != nil || d.OtherServiceNames != nil {
+		t.Errorf("without /etc/userdomains: %v %v", d.ServiceSubdomains, d.OtherServiceNames)
+	}
+}
+
+// M-2, decision 45: the server's own name with the certificate of cPanel's
+// services; none when the name is a site of an account or not a host name.
+func TestHostnameM2(t *testing.T) {
+	root := copyTree(t)
+	write(t, root, "proc/sys/kernel/hostname", "Host.Example.NET\n")
+	write(t, root, "var/cpanel/ssl/cpanel/cpanel.pem", "old")
+	write(t, root, "var/cpanel/ssl/cpanel/mycpanel.pem", "key and chain")
+	s := open(t, root)
+	sd, err := s.Server(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs, err := filepath.Abs(filepath.Join(root, "var/cpanel/ssl/cpanel/mycpanel.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("key and chain"))
+	want := &render.Hostname{Name: "host.example.net", TLS: &render.TLS{Cert: abs, Key: abs, Version: hex.EncodeToString(sum[:16])}}
+	if !reflect.DeepEqual(sd.Hostname, want) {
+		t.Errorf("hostname = %+v %+v, want %+v %+v", sd.Hostname, sd.Hostname.TLS, want, want.TLS)
+	}
+
+	// Only cpanel.pem: used. No certificate at all: HTTP only.
+	if err := os.Remove(filepath.Join(root, "var/cpanel/ssl/cpanel/mycpanel.pem")); err != nil {
+		t.Fatal(err)
+	}
+	if h := open(t, root).hostname(); h == nil || h.TLS == nil || !strings.HasSuffix(h.TLS.Cert, "cpanel.pem") {
+		t.Errorf("with cpanel.pem only: %+v", h)
+	}
+	if err := os.Remove(filepath.Join(root, "var/cpanel/ssl/cpanel/cpanel.pem")); err != nil {
+		t.Fatal(err)
+	}
+	if h := open(t, root).hostname(); h == nil || h.TLS != nil {
+		t.Errorf("without a certificate: %+v", h)
+	}
+
+	for _, name := range []string{"example.com", "localhost", "bad_name.example"} {
+		write(t, root, "proc/sys/kernel/hostname", name+"\n")
+		if h := open(t, root).hostname(); h != nil {
+			t.Errorf("hostname %q: %+v", name, h)
+		}
+	}
+}

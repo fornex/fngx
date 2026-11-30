@@ -85,6 +85,11 @@ func TestIntegrationLive(t *testing.T) {
 	php.TLS = te.tls("php.example")
 	php.Admin = adminRules
 	php.Client = clientRules(t)
+	// cPanel service subdomains and the server's own name go to Apache
+	// whatever the mode (M-2, decision 45).
+	php.ServiceSubdomains = []model.Domain{"cpanel.php.example", "webmail.php.example"}
+	s.Hostname = &Hostname{Name: "host.example", TLS: te.tls("host.example")}
+	selfSigned(t, s.Hostname.TLS.Cert, s.Hostname.TLS.Key, []string{"host.example"})
 
 	dedicated := te.domain("dedicated.example", model.ModeNginx)
 	dedicated.IPs = []netip.Addr{te.dedicated4}
@@ -236,6 +241,28 @@ func TestIntegrationLive(t *testing.T) {
 	if resp, err := hs.Get(httpsURL("unknown.example", "/")); err == nil {
 		_ = resp.Body.Close()
 		t.Error("handshake for an unknown name succeeded")
+	}
+
+	// Service subdomains of an nginx-mode domain and the server's own name
+	// reach Apache with their Host, over HTTPS with the certificate of the
+	// domain and of the hostname (M-2, decision 45).
+	expect(t, h, httpURL("cpanel.php.example", "/x"), 200,
+		"apache host=cpanel.php.example real=127.0.0.1 xff=127.0.0.1 proto=http sni= uri=/x")
+	expect(t, hs, httpsURL("webmail.php.example", "/y"), 200,
+		"apache host=webmail.php.example real=127.0.0.1 xff=127.0.0.1 proto=https sni=webmail.php.example uri=/y")
+	expect(t, hs, httpsURL("host.example", "/"), 200,
+		"apache host=host.example real=127.0.0.1 xff=127.0.0.1 proto=https sni=host.example uri=/")
+	for name, cn := range map[string]string{"webmail.php.example": "php.example", "host.example": "host.example"} {
+		conn, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", te.httpsPort),
+			&tls.Config{ServerName: name, InsecureSkipVerify: true}) //nolint:gosec // self-signed test certificates
+		if err != nil {
+			t.Errorf("handshake for %s: %v", name, err)
+			continue
+		}
+		if got := conn.ConnectionState().PeerCertificates[0].Subject.CommonName; got != cn {
+			t.Errorf("certificate for %s: %q, want %q", name, got, cn)
+		}
+		_ = conn.Close()
 	}
 
 	// Symbolic links to files of another owner are not followed (Q-6).

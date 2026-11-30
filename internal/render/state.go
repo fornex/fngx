@@ -157,6 +157,7 @@ func checkLimitIncluded(out []byte, v *VhostData) error {
 // then the aliases and service names sorted, without duplicates.
 func blockedNames(d *Domain) []Arg {
 	rest := append(slices.Clone(d.Aliases), d.ServiceNames...)
+	rest = append(rest, d.ServiceSubdomains...)
 	slices.Sort(rest)
 	rest = slices.Compact(rest)
 	names := []Arg{mustArg("server name", string(d.Name))}

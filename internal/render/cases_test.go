@@ -220,6 +220,33 @@ var cases = []renderCase{
 		d.Settings.State = model.StateEffective{Blocked: true, RequestLimited: true}
 		return e.baseServer(), d
 	}},
+	// cPanel service subdomains (M-2, decision 45): always to Apache.
+	{"nginx-services-tls", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		s.Apache.HTTPS = e.apacheTLS
+		d := e.domain("example.com", model.ModeNginx)
+		d.Aliases = []model.Domain{"www.example.com"}
+		d.TLS = e.tls("example.com")
+		d.TLS.Version = "0123456789abcdef"
+		d.ServiceSubdomains = []model.Domain{"webmail.example.com", "cpanel.example.com", "webdisk.example.com", "cpanel.example.com"}
+		d.Settings.Firewall = resolveFirewall(model.FirewallSettings{Methods: ptr([]model.Method{"GET", "HEAD", "POST"})})
+		return s, d
+	}},
+	{"hybrid-services-dedicated", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("addon.example", model.ModeHybrid)
+		d.Kind = KindAddon
+		d.IPs = []netip.Addr{e.dedicated4}
+		d.ServiceSubdomains = []model.Domain{"cpanel.addon.example", "autodiscover.addon.example"}
+		return e.baseServer(), d
+	}},
+	{"proxy-blocked-services", func(_ testing.TB, e *env) (Server, Domain) {
+		d := e.domain("example.net", model.ModeProxy)
+		d.TLS = e.tls("example.net")
+		d.ServiceSubdomains = []model.Domain{"cpanel.example.net"}
+		d.ServiceNames = []model.Domain{"whm.example.net", "cpanel.parked.example"}
+		d.Settings.State.Blocked = true
+		return e.baseServer(), d
+	}},
 	{"nginx-blocked-dedicated", func(_ testing.TB, e *env) (Server, Domain) {
 		d := e.domain("example.org", model.ModeNginx)
 		d.IPs = []netip.Addr{e.dedicated4}
@@ -446,6 +473,19 @@ var mainCases = []mainCase{
 		s := e.baseServer()
 		s.Cache = model.ServerCache{Proxy: ptr(true), SessionCookies: ptr([]model.CookieName{"sid", "my.app_*", "PHPSESSID"})}
 		s.StaticExtensions = []string{"css", "js"}
+		return s
+	}},
+	{"main-hostname", func(e *env) Server { // M-2, decision 45
+		s := e.baseServer()
+		s.Apache.HTTPS = e.apacheTLS
+		s.Hostname = &Hostname{Name: "host.example.com", TLS: &TLS{Cert: e.certDir + "/host.pem", Key: e.certDir + "/host.pem", Version: "fedcba9876543210"}}
+		return s
+	}},
+	{"main-hostname-http-only", func(e *env) Server { // M-2: no service certificate
+		s := e.baseServer()
+		s.Dedicated = nil
+		s.HTTP3 = false
+		s.Hostname = &Hostname{Name: "host.example.com"}
 		return s
 	}},
 	{"main-cache-empty-lists", func(e *env) Server { // C-6, C-7

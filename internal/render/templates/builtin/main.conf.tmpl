@@ -122,6 +122,12 @@ http {
     }
 {{- end}}
 {{- end}}
+{{- with .Hostname}}
+
+    # The server's own name (M-2): a named server, not a default one, so
+    # other unknown names keep the refusal above.
+    include {{.}};
+{{- end}}
 
     # Firewall, http level (S-5, S-6).
     include firewall/http.conf;

@@ -49,10 +49,12 @@ type Config struct {
 // Renderer turns server and domain input into nginx configuration files
 // for internal/apply (A-4). It is safe for concurrent use.
 type Renderer struct {
-	main    *template.Template
-	vhost   map[model.Mode]*template.Template
-	custom  map[model.Mode]bool
-	blocked *template.Template // U-16
+	main     *template.Template
+	vhost    map[model.Mode]*template.Template
+	custom   map[model.Mode]bool
+	blocked  *template.Template // U-16
+	services *template.Template // M-2
+	hostname *template.Template // M-2
 }
 
 func funcs() template.FuncMap {
@@ -88,7 +90,24 @@ func New(cfg Config) (*Renderer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("render: built-in %s: %w", blockedTemplate, err)
 	}
-	r := &Renderer{main: mainTpl, vhost: map[model.Mode]*template.Template{}, custom: map[model.Mode]bool{}, blocked: blockedTpl}
+	servicesText, err := builtinFS.ReadFile(builtinDir + "/" + servicesTemplate)
+	if err != nil {
+		return nil, err
+	}
+	servicesTpl, err := template.Must(base.Clone()).New(servicesTemplate).Parse(string(servicesText))
+	if err != nil {
+		return nil, fmt.Errorf("render: built-in %s: %w", servicesTemplate, err)
+	}
+	hostnameText, err := builtinFS.ReadFile(builtinDir + "/" + hostnameTemplate)
+	if err != nil {
+		return nil, err
+	}
+	hostnameTpl, err := template.Must(base.Clone()).New(hostnameTemplate).Parse(string(hostnameText))
+	if err != nil {
+		return nil, fmt.Errorf("render: built-in %s: %w", hostnameTemplate, err)
+	}
+	r := &Renderer{main: mainTpl, vhost: map[model.Mode]*template.Template{}, custom: map[model.Mode]bool{}, blocked: blockedTpl,
+		services: servicesTpl, hostname: hostnameTpl}
 
 	customText := map[model.Mode]string{}
 	if cfg.Custom != nil {
@@ -165,6 +184,13 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 		return nil, fmt.Errorf("render: main file: %w", err)
 	}
 	files := []apply.File{{Path: mainFile, Data: bytes.Clone(buf.Bytes())}}
+	if hd := buildHostname(s); hd != nil {
+		buf.Reset()
+		if err := r.hostname.Execute(&buf, hd); err != nil {
+			return nil, fmt.Errorf("render: %s: %w", hostnameFile, err)
+		}
+		files = append(files, apply.File{Path: hostnameFile, Data: bytes.Clone(buf.Bytes())})
+	}
 	fw := buildFirewallHTTP(s)
 	for _, f := range []struct{ path, tmpl string }{{fwHTTPFile, "http.conf.tmpl"}, {fwServerFile, "server.conf.tmpl"}} {
 		text, err := execFirewall(f.tmpl, fw)
@@ -271,6 +297,10 @@ func (r *Renderer) domain(s *Server, d *Domain, buf *bytes.Buffer) (apply.Unit, 
 	if err := checkModSecIncluded(buf.Bytes(), v); err != nil {
 		return apply.Unit{}, fmt.Errorf("render: domain %q: %s template: %w", d.Name, d.Settings.Mode.Value, err)
 	}
+	// After the checks of the mode template, which look at its text only.
+	if err := r.renderServices(s, d, v, buf); err != nil {
+		return apply.Unit{}, fmt.Errorf("render: domain %q: %w", d.Name, err)
+	}
 	u := apply.Unit{ID: string(d.Name), Files: make([]apply.File, 0, 1+len(extra))}
 	u.Files = append(u.Files, apply.File{Path: vhostPath(d.Name), Data: bytes.Clone(buf.Bytes())})
 	for _, f := range extra {
@@ -367,6 +397,7 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 			hashes[h] = d.Name
 		}
 		names := append([]model.Domain{d.Name}, d.Aliases...)
+		names = append(names, d.ServiceSubdomains...)
 		if d.Settings.State.Blocked {
 			names = append(names, d.ServiceNames...)
 		}

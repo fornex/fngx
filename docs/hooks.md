@@ -107,6 +107,13 @@ a comment next to `ssl_certificate`; a new certificate changes the
 configuration, and the engine reloads nginx. This also covers renewals
 that no hook reports: the next reconcile picks them up.
 
+The server's own name gets the certificate cPanel installs for its services
+(`/var/cpanel/ssl/cpanel/mycpanel.pem`, [templates.md](templates.md#cpanel-service-names-and-the-hostname-m-2)),
+with the same hash. cPanel renews it during `upcp` (documented: [Automatic
+Hostname SSL Certificate Replacement](https://docs.cpanel.net/knowledge-base/dns/automatic-hostname-ssl-certificate-replacement/)),
+and no event reports the renewal or a change of the hostname: the
+`System` `upcp` event and the reconcile pick both up.
+
 ### Large removals
 
 `rebuild all` refuses to remove more than half of the configured domains
@@ -207,6 +214,8 @@ and were not seen firing.
 | `Whostmgr` `AutoSSL::installssl` | `username` | that account | documented |
 | `Whostmgr` `Lang::PHP::set_vhost_versions` | owner of `vhost`, or of each of `vhost-1`, `vhost-2`, ... when several virtual hosts change at once | those accounts | observed (`whmapi1 php_set_vhost_versions`, one and two virtual hosts) |
 | `Whostmgr` `Lang::PHP::set_system_default_version` | — | every account | observed (`whmapi1 php_set_system_default_version`) |
+| `Whostmgr` `TweakSettings::Main` | — (no data: which setting changed is not said) | every account: the Tweak Settings "Service subdomains" decide the service names of every domain (M-2) | documented |
+| `System` `upcp` | — | every account and the hostname: cPanel renews the certificate of the hostname and its services during `upcp`, and no event reports that | documented |
 | `Cpanel` `Api2::AddonDomain::deladdondomain` | `user`; `args.domain` rebuilt by name | that account | observed (`cpapi2 AddonDomain deladdondomain`) |
 | `Cpanel` `Api2::Park::unpark` | `user` | that account | observed (`cpapi2 Park unpark`) |
 | `Cpanel` `Api2::SubDomain::changedocroot` | `user` | that account | observed (`cpapi2 SubDomain changedocroot`) |

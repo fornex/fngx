@@ -106,6 +106,10 @@ type Source struct {
 	dedicated  []netip.Addr // from whmapi1 listips, read on first use
 	addrs      []netip.Addr // every address listips lists
 	dedLoaded  bool
+
+	sites    map[model.Domain]model.User // /etc/userdomains for service names
+	sitesErr error
+	config   map[string]string // cpanel.config, read on first use
 }
 
 var (

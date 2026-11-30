@@ -54,6 +54,9 @@ type ServerData struct {
 	// Apache is where Apache listens for proxy and hybrid domains (M-6).
 	// nil keeps Config.Server.Apache.
 	Apache *render.Apache
+	// Hostname is the server's own name with the certificate of cPanel's
+	// services, nil if it has none or is a domain of an account (M-2).
+	Hostname *render.Hostname
 	// Local are the networks of this server and Cloudflare the ranges
 	// Apache trusts as Cloudflare (render.Server.Local and Cloudflare,
 	// M-6).
@@ -93,6 +96,16 @@ type Domain struct {
 	// docs/cpanel-source.md). It answers 444 while the domain is blocked
 	// (U-16).
 	ServiceName model.Domain
+	// ServiceSubdomains are the cPanel service subdomains Apache answers
+	// for the domain (cpanel., webmail. and so on; M-2, decision 45):
+	// passed to Apache in every mode, and blocked with the domain (U-16).
+	// None is a name of an account's site.
+	ServiceSubdomains []model.Domain
+	// OtherServiceNames are further service subdomains cPanel created DNS
+	// records for but does not answer for this domain over HTTPS (whm.,
+	// those of parked domains). Only a blocked domain uses them, so that
+	// they too answer 444 (customer, 30.11.2026).
+	OtherServiceNames []model.Domain
 	// Err, when set, means the cPanel data of this domain could not be
 	// read or did not pass the checks. The pipeline fails the domain and
 	// keeps its live configuration, while the other domains of the

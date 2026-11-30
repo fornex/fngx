@@ -282,6 +282,11 @@ func TestIntegrationGoldenCases(t *testing.T) {
 			if !te.ng.http3 {
 				s.HTTP3 = false
 			}
+			if h := s.Hostname; h != nil && h.TLS != nil && !te.certs[h.TLS.Cert] {
+				selfSigned(t, h.TLS.Cert, h.TLS.Key+".key", []string{string(h.Name)})
+				h.TLS.Key += ".key"
+				te.certs[h.TLS.Cert] = true
+			}
 			files, err := r.Common(&s)
 			if err != nil {
 				t.Fatal(err)
