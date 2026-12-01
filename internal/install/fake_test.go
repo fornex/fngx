@@ -125,7 +125,7 @@ func (s *fakeServer) write(p, content string) {
 	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 		s.t.Fatal(err)
 	}
-	if err := os.WriteFile(full, []byte(content), 0o600); err != nil { //nolint:gosec // test fixture under t.TempDir
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
 }
