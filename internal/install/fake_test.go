@@ -109,6 +109,8 @@ func newFakeServer(t *testing.T) *fakeServer {
 	s.write(p.CPanelVersion, "11.134.0.78\n")
 	s.write(p.Nginx, "nginx binary v1")
 	s.write(p.ManageHooks, "#!/bin/sh\n")
+	s.write(p.RegisterAppConfig, "#!/usr/bin/perl\n")
+	s.write(p.UnregisterAppConfig, "#!/usr/bin/perl\n")
 	s.write(p.Chkserv+"/chkservd.conf", "httpd:1\nnamed:0\nlfd:1\n")
 	// TCP_IN of the test server: Apache's internal ports are not listed.
 	s.write(p.CSFConf, "TESTING = \"0\"\nTCP_IN = \"20,21,25,53,80,110,143,443,465,587,993,995,2077,2078,2079,2080,2082,2083,2086,2095,2096,20022,49152:65534\"\nIPV6 = \"1\"\nTCP6_IN = \"20,21,80,443,49152:65534\"\n")
@@ -123,7 +125,7 @@ func (s *fakeServer) write(p, content string) {
 	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 		s.t.Fatal(err)
 	}
-	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil { //nolint:gosec // test fixture under t.TempDir
 		s.t.Fatal(err)
 	}
 }
@@ -231,6 +233,17 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		return s.systemctl(args)
 	case filepath.Base(p.ManageHooks):
 		return s.manageHooks(args)
+	case filepath.Base(p.RegisterAppConfig):
+		// cPanel copies the file into /var/cpanel/apps (and reloads
+		// cpsrvd).
+		data, err := os.ReadFile(filepath.Join(s.Root, args[0]))
+		if err != nil {
+			return nil, err
+		}
+		s.write(p.WHMRegistered, string(data))
+		return nil, nil
+	case filepath.Base(p.UnregisterAppConfig):
+		return nil, os.Remove(filepath.Join(s.Root, p.WHMRegistered))
 	}
 	return nil, fmt.Errorf("unexpected command %q", line)
 }

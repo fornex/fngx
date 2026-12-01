@@ -1,0 +1,53 @@
+{{define "server"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
+<p class="fngx-intro">{{.T "server.intro"}}</p>
+{{if $v.Active}}
+<div class="alert alert-info" role="status">{{.T "server.job_active"}} <a href="{{.URL "job" "id" $v.Active.ID}}">{{.T "server.job_link"}}</a></div>
+{{else if $v.Last}}{{if eq (print $v.Last.State) "failed"}}
+<div class="alert alert-warning" role="status">{{.T "server.job_failed"}} <a href="{{.URL "job" "id" $v.Last.ID}}">{{.T "server.job_link"}}</a></div>
+{{end}}{{end}}
+{{if $v.Error}}<div class="alert alert-danger" role="alert">{{$v.Error}}</div>{{end}}
+{{template "invalid" (iargs $p $v.Invalid)}}
+<form method="post" action="{{.URL "server"}}" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="version" value="{{$v.Version}}">
+{{range $v.Groups}}
+<section class="fngx-group" aria-labelledby="g-{{.ID}}">
+<h2 id="g-{{.ID}}">{{.Title}}</h2>
+{{if .Help}}<p class="help-block">{{.Help}}</p>{{end}}
+<table class="table fngx-fields">
+  <thead><tr>
+    <th scope="col">{{$p.T "col.setting"}}</th>
+    <th scope="col">{{$p.T "col.default"}}</th>
+    <th scope="col">{{$p.T "col.access"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Rows}}
+  <tr{{if or .Error .AccessError}} class="has-error"{{end}}>
+    <th scope="row">{{template "label" .}}</th>
+    <td>{{template "field" (args $p .)}}</td>
+    <td>{{if .PerDomain}}
+      <label class="sr-only" for="a-{{.Key}}">{{$p.T "col.access"}}: {{.Label}}</label>
+      <select class="form-control" id="a-{{.Key}}" name="access.{{.Key}}"{{if .AccessError}} aria-invalid="true"{{end}}>
+        {{$cur := .Access}}{{range .AccessOptions}}<option value="{{.Value}}"{{if eq $cur .Value}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      {{if .AccessError}}<p class="fngx-error">{{.AccessError}}</p>{{end}}
+    {{else}}<span class="text-muted">{{$p.T "access.server_only"}}</span>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+{{end}}
+<div class="fngx-actions">
+  <button type="submit" class="btn btn-primary"{{if $v.Active}} disabled{{end}}>{{.T "server.save"}}</button>
+  <span class="help-block">{{.T "server.save_help"}}</span>
+</div>
+</form>
+<details class="fngx-legend"><summary>{{.T "access.legend"}}</summary>
+<dl>
+  <dt>{{.T "access.locked"}}</dt><dd>{{.T "access.locked.help"}}</dd>
+  <dt>{{.T "access.admin"}}</dt><dd>{{.T "access.admin.help"}}</dd>
+  <dt>{{.T "access.client"}}</dt><dd>{{.T "access.client.help"}}</dd>
+</dl>
+</details>
+{{template "bottom" .}}{{end}}

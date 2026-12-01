@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Styles of the WHM pages. They sit inside WHM's own page and its
+   Bootstrap theme, so everything is scoped to .fngx and stays plain. */
+
+.fngx { max-width: 1200px; }
+.fngx-nav ul { list-style: none; margin: 0 0 1em; padding: 0; border-bottom: 1px solid #ccc; display: flex; flex-wrap: wrap; gap: 0.25em; }
+.fngx-nav a { display: inline-block; padding: 0.5em 1em; border: 1px solid transparent; border-bottom: none; text-decoration: none; }
+.fngx-nav a.active { border-color: #ccc; background: #fff; margin-bottom: -1px; font-weight: bold; }
+.fngx-nav a:focus-visible, .fngx button:focus-visible, .fngx a:focus-visible { outline: 2px solid #1a73e8; outline-offset: 2px; }
+
+.fngx table { width: 100%; border-collapse: collapse; }
+.fngx th, .fngx td { text-align: left; padding: 0.4em 0.5em; }
+.fngx tbody tr { border-top: 1px solid #e5e5e5; }
+.fngx .form-control { width: 100%; max-width: 28em; box-sizing: border-box; }
+.fngx-group { margin: 1.5em 0; }
+.fngx-group h2 { font-size: 1.3em; margin: 0.5em 0; }
+.fngx-fields th[scope="row"] { width: 40%; font-weight: normal; vertical-align: top; }
+.fngx-fields th[scope="row"] label { font-weight: bold; margin-bottom: 0; }
+.fngx-fields td { vertical-align: top; }
+.fngx-key { display: block; font-size: 0.8em; color: #555; background: none; padding: 0; }
+.fngx .help-block { color: #555; font-size: 0.9em; margin: 0.25em 0 0; }
+.fngx-error { color: #a94442; font-weight: bold; margin: 0.25em 0 0; }
+.fngx .has-error .form-control { border-color: #a94442; }
+.fngx-set { border: 0; margin: 0; padding: 0; min-width: 0; }
+.fngx-set label { margin-right: 1em; font-weight: normal; }
+.fngx-actions { margin: 1.5em 0; position: sticky; bottom: 0; background: #fff; padding: 0.75em 0; border-top: 1px solid #ddd; }
+.fngx-filter { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; margin-bottom: 1em; }
+.fngx-filter .form-control { width: auto; }
+.fngx-domains th[scope="row"] { font-weight: normal; }
+.fngx-pages { display: flex; gap: 1em; align-items: center; }
+.fngx-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25em 1em; }
+.fngx-facts dt { font-weight: bold; }
+.fngx-facts dd { margin: 0; }
+.fngx-pre { white-space: pre-wrap; word-break: break-word; margin: 0; background: none; border: 0; padding: 0; font-size: 0.9em; }
+.fngx-counts { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5em 1.5em; }
+.fngx-job-failed { color: #a94442; }
+.fngx-job-done { color: #3c763d; }
+.fngx-spinner { display: inline-block; width: 1em; height: 1em; border: 2px solid #999; border-top-color: transparent; border-radius: 50%; animation: fngx-spin 1s linear infinite; vertical-align: middle; }
+@keyframes fngx-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fngx-spinner { animation: none; } }
+.fngx .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+.fngx-title { font-size: 1.6em; margin: 0.5em 0; }

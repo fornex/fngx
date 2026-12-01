@@ -11,6 +11,7 @@ import (
 	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/whm/plugin"
 )
 
 // Names derived from the product name, so a rename changes them all.
@@ -80,6 +81,12 @@ type Paths struct {
 	HookScript string
 	// RemoteIP makes Apache take the visitor address from nginx (M-6).
 	RemoteIP string
+	// WHMAppConfig is the AppConfig file of the WHM plugin the installer
+	// registers; WHMRegistered the copy cPanel keeps (docs/whm.md). The
+	// plugin's other files are at cPanel's fixed places (package
+	// whm/plugin).
+	WHMAppConfig  string
+	WHMRegistered string
 
 	// Files read for the checks.
 	OSRelease     string
@@ -103,6 +110,9 @@ type Paths struct {
 	RestartHTTPD     string
 	RestartChkservd  string
 	ManageHooks      string
+	// AppConfig registration of the WHM plugin.
+	RegisterAppConfig   string
+	UnregisterAppConfig string
 	// HTTPD is Apache's binary; "httpd -t" checks its configuration.
 	HTTPD string
 }
@@ -144,6 +154,9 @@ func DefaultPaths() Paths {
 		// configuration files (docs/install.md, "Visitor address in
 		// Apache").
 		RemoteIP: "/etc/apache2/conf.d/" + n + "-remoteip.conf",
+		// The AppConfig file is kept with the installer's state.
+		WHMAppConfig:  "/var/lib/" + n + "/whm/" + plugin.Name + ".conf",
+		WHMRegistered: plugin.RegisteredPath(),
 
 		OSRelease:     "/etc/os-release",
 		CPanelVersion: "/usr/local/cpanel/version",
@@ -163,6 +176,9 @@ func DefaultPaths() Paths {
 		RestartHTTPD:     "/usr/local/cpanel/scripts/restartsrv_httpd",
 		RestartChkservd:  "/usr/local/cpanel/scripts/restartsrv_chkservd",
 		ManageHooks:      hooks.DefaultManageHooks,
+		// cPanel's AppConfig commands (docs/discovery/cpanel.md, section 3).
+		RegisterAppConfig:   plugin.RegisterAppConfig,
+		UnregisterAppConfig: plugin.UnregisterAppConfig,
 		// Observed on the test server: "httpd -V" names
 		// /etc/apache2/conf/httpd.conf as its configuration.
 		HTTPD: "/usr/sbin/httpd",
