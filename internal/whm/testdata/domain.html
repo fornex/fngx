@@ -1,0 +1,379 @@
+
+<link rel="stylesheet" href="/cpsess0123456789/cgi/fngx/index.cgi?name=app.css&amp;page=asset&amp;v=dev-unknown">
+<script src="/cpsess0123456789/cgi/fngx/index.cgi?name=app.js&amp;page=asset&amp;v=dev-unknown" defer></script>
+<div class="fngx" lang="en">
+<h1 class="fngx-title">Domain alice.example</h1>
+<nav class="fngx-nav" aria-label="Sections">
+  <ul>
+    <li><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=server">Server settings</a></li>
+    <li><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=domains" aria-current="page" class="active">Domains</a></li>
+  </ul>
+</nav>
+
+
+<p><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=domains">Back to the domain list</a></p>
+<dl class="fngx-facts">
+  <dt>Account</dt><dd>alice</dd>
+  
+  <dt>Type</dt><dd>main</dd>
+  <dt>Parked domains</dt><dd>parked.example</dd>
+  
+  
+  
+  
+</dl>
+
+
+
+<form method="post" action="/cpsess0123456789/cgi/fngx/index.cgi?name=alice.example&amp;page=domain" class="fngx-form">
+<input type="hidden" name="csrf" value="636af1c33e5bc4ee9073e8576001f18d1c00d27bedce5c0da31753dc5374c372">
+<input type="hidden" name="version" value="82992c8d3b87d5cb">
+
+<section class="fngx-group" aria-labelledby="g-general">
+<h2 id="g-general">Mode and PHP</h2>
+<p class="help-block">The PHP version applies in nginx mode; in proxy and hybrid mode Apache runs PHP.</p>
+<table class="table fngx-fields">
+  <thead><tr>
+    <th scope="col">Setting</th>
+    <th scope="col">In effect</th>
+    <th scope="col">This domain</th>
+  </tr></thead>
+  <tbody>
+  
+  <tr>
+    <th scope="row"><label for="f-mode">Mode</label>
+<code class="fngx-key">mode</code>
+<p class="help-block" id="h-mode">proxy: Apache serves everything; hybrid: nginx serves static files and Apache the rest; nginx: nginx with PHP-FPM, without Apache. .htaccess works only in proxy mode.</p></th>
+    <td>proxy <span class="text-muted">(domain)</span></td>
+    <td>
+
+<select class="form-control" id="f-mode" name="mode" aria-describedby="h-mode">
+  
+  <option value="proxy" selected>proxy</option>
+  <option value="hybrid">hybrid</option>
+  <option value="nginx">nginx (standalone)</option>
+  
+</select>
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-php_version">PHP version</label>
+<code class="fngx-key">php_version</code>
+<p class="help-block" id="h-php_version">Versions set up with &#34;fngx php add&#34;. Not set: the account&#39;s PHP version in cPanel.</p></th>
+    <td>Account&#39;s PHP version <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<select class="form-control" id="f-php_version" name="php_version" aria-describedby="h-php_version">
+  <option value="" selected>Not set: inherit</option>
+  <option value="ea-php82">ea-php82</option>
+  <option value="ea-php83">ea-php83</option>
+  
+</select>
+
+
+</td>
+  </tr>
+  
+  </tbody>
+</table>
+</section>
+
+<section class="fngx-group" aria-labelledby="g-cache">
+<h2 id="g-cache">Cache</h2>
+
+<table class="table fngx-fields">
+  <thead><tr>
+    <th scope="col">Setting</th>
+    <th scope="col">In effect</th>
+    <th scope="col">This domain</th>
+  </tr></thead>
+  <tbody>
+  
+  <tr>
+    <th scope="row"><label for="f-cache">Cache of the domain</label>
+<code class="fngx-key">cache</code>
+</th>
+    <td>Off <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<select class="form-control" id="f-cache" name="cache">
+  <option value="" selected>Not set: inherit</option>
+  <option value="on">On</option>
+  <option value="off">Off</option>
+</select>
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-cache_valid">Keep responses for</label>
+<code class="fngx-key">cache_valid</code>
+<p class="help-block" id="h-cache_valid">A number with s, m, h or d, for example 10m.</p></th>
+    <td>10m <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-cache_valid" name="cache_valid" value="" placeholder="Not set: inherit" aria-describedby="h-cache_valid">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-cache_min_uses">Requests before caching</label>
+<code class="fngx-key">cache_min_uses</code>
+</th>
+    <td>1 <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-cache_min_uses" name="cache_min_uses" value="" placeholder="Not set: inherit" inputmode="numeric">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-cache_lock">One request fills the cache</label>
+<code class="fngx-key">cache_lock</code>
+<p class="help-block" id="h-cache_lock">Other requests for the same page wait for it instead of going to the backend.</p></th>
+    <td>On <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<select class="form-control" id="f-cache_lock" name="cache_lock" aria-describedby="h-cache_lock">
+  <option value="" selected>Not set: inherit</option>
+  <option value="on">On</option>
+  <option value="off">Off</option>
+</select>
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-cache_revalidate">Revalidate expired entries</label>
+<code class="fngx-key">cache_revalidate</code>
+</th>
+    <td>Off <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<select class="form-control" id="f-cache_revalidate" name="cache_revalidate">
+  <option value="" selected>Not set: inherit</option>
+  <option value="on">On</option>
+  <option value="off">Off</option>
+</select>
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-cache_use_stale">Serve saved pages while the backend is down</label>
+<code class="fngx-key">cache_use_stale</code>
+</th>
+    <td>On <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<select class="form-control" id="f-cache_use_stale" name="cache_use_stale">
+  <option value="" selected>Not set: inherit</option>
+  <option value="on">On</option>
+  <option value="off">Off</option>
+</select>
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-static_expires">Browser cache of static files</label>
+<code class="fngx-key">static_expires</code>
+<p class="help-block" id="h-static_expires">off, max, or a time such as 30d.</p></th>
+    <td>off <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-static_expires" name="static_expires" value="" placeholder="Not set: inherit" aria-describedby="h-static_expires">
+
+
+</td>
+  </tr>
+  
+  </tbody>
+</table>
+</section>
+
+<section class="fngx-group" aria-labelledby="g-tuning">
+<h2 id="g-tuning">Request limits and Apache</h2>
+<p class="help-block">The values of requests to Apache apply in proxy and hybrid mode.</p>
+<table class="table fngx-fields">
+  <thead><tr>
+    <th scope="col">Setting</th>
+    <th scope="col">In effect</th>
+    <th scope="col">This domain</th>
+  </tr></thead>
+  <tbody>
+  
+  <tr>
+    <th scope="row"><label for="f-max_body_size">Largest request body</label>
+<code class="fngx-key">max_body_size</code>
+<p class="help-block" id="h-max_body_size">A size such as 128m; 0: no limit.</p></th>
+    <td>2000m <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-max_body_size" name="max_body_size" value="" placeholder="Not set: inherit" aria-describedby="h-max_body_size">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-body_buffer_size">Request body buffer</label>
+<code class="fngx-key">body_buffer_size</code>
+</th>
+    <td>(empty) <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-body_buffer_size" name="body_buffer_size" value="" placeholder="Not set: inherit">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_buffering">Buffer responses from Apache</label>
+<code class="fngx-key">proxy_buffering</code>
+</th>
+    <td>On <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<select class="form-control" id="f-proxy_buffering" name="proxy_buffering">
+  <option value="" selected>Not set: inherit</option>
+  <option value="on">On</option>
+  <option value="off">Off</option>
+</select>
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_connect_timeout">Connect timeout, seconds</label>
+<code class="fngx-key">proxy_connect_timeout</code>
+</th>
+    <td>300 <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-proxy_connect_timeout" name="proxy_connect_timeout" value="" placeholder="Not set: inherit" inputmode="numeric">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_send_timeout">Send timeout, seconds</label>
+<code class="fngx-key">proxy_send_timeout</code>
+</th>
+    <td>300 <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-proxy_send_timeout" name="proxy_send_timeout" value="" placeholder="Not set: inherit" inputmode="numeric">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_read_timeout">Read timeout, seconds</label>
+<code class="fngx-key">proxy_read_timeout</code>
+</th>
+    <td>300 <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-proxy_read_timeout" name="proxy_read_timeout" value="" placeholder="Not set: inherit" inputmode="numeric">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_buffer_size">Buffer for response headers</label>
+<code class="fngx-key">proxy_buffer_size</code>
+</th>
+    <td>(empty) <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-proxy_buffer_size" name="proxy_buffer_size" value="" placeholder="Not set: inherit">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_buffers">Response buffers</label>
+<code class="fngx-key">proxy_buffers</code>
+<p class="help-block" id="h-proxy_buffers">Number and size, for example 8 4k.</p></th>
+    <td>(empty) <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-proxy_buffers" name="proxy_buffers" value="" placeholder="Not set: inherit" aria-describedby="h-proxy_buffers">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_busy_buffers_size">Busy buffers size</label>
+<code class="fngx-key">proxy_busy_buffers_size</code>
+</th>
+    <td>(empty) <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-proxy_busy_buffers_size" name="proxy_busy_buffers_size" value="" placeholder="Not set: inherit">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_temp_file_write_size">Temporary file write size</label>
+<code class="fngx-key">proxy_temp_file_write_size</code>
+</th>
+    <td>(empty) <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<input class="form-control" type="text" id="f-proxy_temp_file_write_size" name="proxy_temp_file_write_size" value="" placeholder="Not set: inherit">
+
+
+</td>
+  </tr>
+  
+  <tr>
+    <th scope="row"><label for="f-proxy_http_version">HTTP version to Apache</label>
+<code class="fngx-key">proxy_http_version</code>
+</th>
+    <td>1.1 <span class="text-muted">(built-in)</span></td>
+    <td>
+
+<select class="form-control" id="f-proxy_http_version" name="proxy_http_version">
+  <option value="" selected>Not set: inherit</option>
+  <option value="1.0">1.0</option>
+  <option value="1.1">1.1</option>
+  
+</select>
+
+
+</td>
+  </tr>
+  
+  </tbody>
+</table>
+</section>
+
+<div class="fngx-actions">
+  <button type="submit" class="btn btn-primary">Save and apply</button>
+  <span class="help-block">Rebuilds this domain only; nginx is tested and reloaded.</span>
+</div>
+</form>
+
+</div>

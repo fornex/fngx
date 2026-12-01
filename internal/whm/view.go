@@ -83,6 +83,8 @@ func (p *page) display(f ops.Field, v any) string {
 	return s
 }
 
+func (p *page) layerName(l model.Layer) string { return p.T("layer." + l.String()) }
+
 // options returns the choices of an enum or set field. cur is the value
 // set now, kept as a choice even when it is no longer offered (a PHP
 // version that was removed).

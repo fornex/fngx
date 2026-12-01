@@ -1,0 +1,62 @@
+{{define "domains"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
+<form method="get" action="{{.URL ""}}" class="fngx-filter form-inline" role="search">
+  {{/* The session token is in the path; page goes as a parameter. */}}
+  <input type="hidden" name="page" value="domains">
+  <label for="q">{{.T "domains.search"}}</label>
+  <input class="form-control" type="search" id="q" name="q" value="{{$v.Query}}">
+  <label for="kind">{{.T "col.kind"}}</label>
+  <select class="form-control" id="kind" name="kind">
+    <option value="">{{.T "domains.any"}}</option>
+    {{range $v.Kinds}}<option value="{{.Value}}"{{if eq $v.Kind .Value}} selected{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  <label for="mode">{{.T "col.mode"}}</label>
+  <select class="form-control" id="mode" name="mode">
+    <option value="">{{.T "domains.any"}}</option>
+    {{range $v.Modes}}<option value="{{.Value}}"{{if eq $v.Mode .Value}} selected{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  <button type="submit" class="btn btn-default">{{.T "domains.filter"}}</button>
+</form>
+<p class="fngx-count" role="status">{{.T "domains.count" $v.Total}}</p>
+<table class="table table-striped fngx-domains">
+  <caption class="sr-only">{{.T "domains.title"}}</caption>
+  <thead><tr>
+    <th scope="col">{{.T "col.domain"}}</th>
+    <th scope="col">{{.T "col.kind"}}</th>
+    <th scope="col">{{.T "col.parked"}}</th>
+    <th scope="col">{{.T "col.user"}}</th>
+    <th scope="col">{{.T "col.mode"}}</th>
+    <th scope="col">{{.T "col.php"}}</th>
+    <th scope="col">{{.T "col.cache"}}</th>
+    <th scope="col">{{.T "col.state"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $v.Rows}}
+  <tr>
+    <th scope="row">{{if .Registered}}<a href="{{$p.URL "domain" "name" (print .Name)}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th>
+    <td>{{if .Kind}}{{$p.T (printf "kind.%s" .Kind)}}{{end}}</td>
+    <td>{{range $i, $d := .Parked}}{{if $i}}, {{end}}{{$d}}{{end}}</td>
+    <td>{{.User}}</td>
+    <td>{{if .Registered}}{{$p.T (printf "option.mode.%s" .Mode)}}{{end}}</td>
+    <td>{{if .Registered}}{{if .PHPVersion}}{{.PHPVersion}}{{else}}<span class="text-muted">{{$p.T "value.account_php"}}</span>{{end}}{{end}}</td>
+    <td>{{if .Registered}}{{if .Cache}}{{$p.T "value.on"}}{{else}}{{$p.T "value.off"}}{{end}}{{end}}</td>
+    <td>
+      {{if .Blocked}}<span class="label label-danger">{{$p.T "state.blocked"}}</span> {{end}}
+      {{if .Limited}}<span class="label label-warning">{{$p.T "state.limited"}}</span> {{end}}
+      {{if .Suspended}}<span class="label label-default">{{$p.T "state.suspended"}}</span> {{end}}
+      {{if not .Registered}}<span class="label label-default" title="{{$p.T "state.unregistered.help"}}">{{$p.T "state.unregistered"}}</span> {{end}}
+      {{if .Problem}}<span class="text-danger">{{.Problem}}</span>{{end}}
+    </td>
+  </tr>
+  {{else}}
+  <tr><td colspan="8">{{.T "domains.none"}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{if gt $v.Pages 1}}
+<nav class="fngx-pages" aria-label="{{.T "domains.pages"}}">
+  {{if $v.PrevURL}}<a href="{{$v.PrevURL}}" rel="prev">{{.T "domains.prev"}}</a>{{end}}
+  <span>{{.T "domains.page_of" $v.Page $v.Pages}}</span>
+  {{if $v.NextURL}}<a href="{{$v.NextURL}}" rel="next">{{.T "domains.next"}}</a>{{end}}
+</nav>
+{{end}}
+{{template "bottom" .}}{{end}}
