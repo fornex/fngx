@@ -142,6 +142,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("page") {
 	case "", "server":
 		h.serverPage(w, r, p)
+	case "domains":
+		h.domainsPage(w, r, p)
+	case "domain":
+		h.domainPage(w, r, p)
 	case "job":
 		h.jobPage(w, r, p)
 	default:

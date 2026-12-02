@@ -208,6 +208,7 @@ func TestServerPage(t *testing.T) {
 		"<!DOCTYPE html>", `<title>Server settings</title>`,
 		`name="csrf" value="`+r.csrf()+`"`,
 		`href="`+session+`/cgi/fngx/index.cgi?page=server" aria-current="page"`,
+		`href="`+session+`/cgi/fngx/index.cgi?page=domains"`,
 		`<select class="form-control" id="f-mode" name="mode"`,
 		`<option value="" selected>Not set (built-in: nginx (standalone))</option>`,
 		`name="access.mode"`, `<option value="client" selected>`,
@@ -361,7 +362,7 @@ func TestTranslationKeys(t *testing.T) {
 		}
 		add(string(data))
 	}
-	for _, groups := range [][]ops.Group{ops.ServerPage()} {
+	for _, groups := range [][]ops.Group{ops.ServerPage(), ops.DomainPage()} {
 		for _, g := range groups {
 			need["group."+g.ID] = true
 			for _, f := range g.Fields {

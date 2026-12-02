@@ -1,16 +1,18 @@
 # WHM pages
 
 The plugin adds a section to WHM for the server admin. This first part has
-one page:
+two pages:
 
 - **Server settings** (U-1): the defaults of every domain, and for each
   setting who may change it below the server. What the admin locks, a
   client cannot switch on.
+- **Domains** (U-2): every domain, subdomain and addon domain with its
+  parked domains, account, mode, PHP version, cache and state; a page per
+  domain changes its mode, PHP version, cache and proxy values.
 
-The domain list and the domain page (U-2) come next. The firewall,
-templates, modules, services and logs (U-3 to U-7), the cPanel pages for
-clients (U-8, U-9) and Feature Manager (U-10) come later; see
-[Next parts](#next-parts).
+The firewall, templates, modules, services and logs (U-3 to U-7), the
+cPanel pages for clients (U-8, U-9) and Feature Manager (U-10) come later;
+see [Next parts](#next-parts).
 
 The interface is in English; other languages are files
 ([Languages](#languages-u-13)). A Russian translation is included.
@@ -118,6 +120,28 @@ Not on this page yet: the firewall (U-3), ModSecurity, the php.ini lists
 (U-9), the domain states and the request limit profile (U-14), the
 settings of accounts.
 
+## Domains (U-2)
+
+The list shows every domain of every account, 50 per page, sorted by name,
+with a search (part of the domain, a parked domain or the account) and
+filters by type and mode. Parked domains are shown with the domain they are
+parked on, without the `www.` and `mail.` names cPanel adds. A domain
+without a settings file ("no settings") is not served by nginx yet; the
+hooks or the periodic reconcile give it one ([hooks.md](hooks.md)).
+
+The page of a domain shows, for each setting, the value in effect and where
+it comes from (domain, account, server or built-in), and the domain's own
+value. A registered domain always keeps a mode of its own (M-4), so the
+mode has no "not set" choice. Saving rebuilds only that domain, at once; the
+page shows the result, and the message of `nginx -t` if nginx refused it.
+If another operation (a rebuild, a cPanel hook, another change) holds the
+lock for more than 20 seconds, nothing is changed and the page says to try
+again.
+
+Blocking a domain and limiting its requests (U-14) are shown on the list
+and the domain page; they are set with `fngx domain block|limit`
+([domain-state.md](domain-state.md)).
+
 ## Languages (U-13)
 
 English is built into the program. The program also includes Russian. The
@@ -200,9 +224,10 @@ removed:
 - Russian text passes through `Cpanel::Template` unchanged (UTF-8).
 - WHM 134 shows `header` only in the window title and did not show the
   breadcrumbs, so each page prints its own heading.
-- A change of the server settings ran as a background job and its page
-  refreshed when it ended; an invalid value came back with the model's
-  message next to the field.
+- A domain change applied with one `nginx -t` and a reload; an invalid
+  value came back with the model's message next to the field; a change of
+  the server settings ran as a background job and its page refreshed when
+  it ended.
 
 The exact list of environment variables cpsrvd passes to a CGI is not
 documented; the pages need only `REMOTE_USER`, `cp_security_token` and
@@ -212,8 +237,6 @@ the standard CGI ones.
 
 What the next parts of the interfaces need, and where it goes:
 
-- **Domains (U-2).** The domain list and the domain page, which change a
-  domain at once through `pipeline.Change` on that domain only.
 - **More WHM pages (U-3 to U-7).** A page is a handler in `internal/whm`
   (a `case` in `Handler.ServeHTTP`, a template, a link in the `top`
   template) and, for settings, a list of fields in `internal/ops`
@@ -225,10 +248,10 @@ What the next parts of the interfaces need, and where it goes:
   client. Root work goes through an AdminBin module
   ([discovery](discovery/cpanel.md#running-privileged-code-adminbin)) that
   takes the user from cPanel, checks the domain belongs to them, and calls
-  the program with fixed arguments. The program should then use the
-  domain operations of package `ops` (U-2) with `model.CheckClientChange`
-  (through `store.UpdateDomainAsClient`) in front, and the pipeline. The
-  translations and the field lists are shared. A
+  the program with fixed arguments. The program should then use
+  `ops.LayerEdits`, `model.CheckClientChange` (through
+  `store.UpdateDomainAsClient`) and the pipeline, as `ops.ChangeDomain`
+  does for the admin. The translations and the field lists are shared. A
   client on the Meridian theme may not see the plugin
   ([discovery](discovery/cpanel.md#meridian-theme)).
 - **Feature Manager (U-10).** Each `install.json` link item becomes a

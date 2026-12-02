@@ -1,0 +1,52 @@
+{{define "domain"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}{{$s := $v.State}}
+<p><a href="{{.URL "domains"}}">{{.T "domain.back"}}</a></p>
+<dl class="fngx-facts">
+  <dt>{{.T "col.user"}}</dt><dd>{{$s.User}}</dd>
+  {{with $s.Row}}
+  {{if .Kind}}<dt>{{$p.T "col.kind"}}</dt><dd>{{$p.T (printf "kind.%s" .Kind)}}</dd>{{end}}
+  {{if .Parked}}<dt>{{$p.T "col.parked"}}</dt><dd>{{range $i, $d := .Parked}}{{if $i}}, {{end}}{{$d}}{{end}}</dd>{{end}}
+  {{if .Suspended}}<dt>{{$p.T "col.state"}}</dt><dd><span class="label label-default">{{$p.T "state.suspended"}}</span> {{$p.T "state.suspended.help"}}</dd>{{end}}
+  {{if .Problem}}<dt>{{$p.T "col.problem"}}</dt><dd class="text-danger">{{.Problem}}</dd>{{end}}
+  {{end}}
+  {{if or $s.Effective.State.Blocked $s.Effective.State.RequestLimited}}
+  <dt>{{.T "col.state"}}</dt><dd>
+    {{if $s.Effective.State.Blocked}}<span class="label label-danger">{{.T "state.blocked"}}</span> {{end}}
+    {{if $s.Effective.State.RequestLimited}}<span class="label label-warning">{{.T "state.limited"}}</span> {{end}}
+    <span class="help-block">{{.T "state.cli_help"}}</span>
+  </dd>
+  {{end}}
+</dl>
+{{if $v.Error}}<div class="alert alert-danger" role="alert"><pre class="fngx-pre">{{$v.Error}}</pre>{{if $v.Reverted}}<p>{{.T "domain.reverted"}}</p>{{end}}</div>{{end}}
+{{template "invalid" (iargs $p $v.Invalid)}}
+{{with $v.Result}}<section aria-labelledby="result"><h2 id="result">{{$p.T "report.title"}}</h2>{{template "summary" (sargs $p .)}}</section>{{end}}
+<form method="post" action="{{.URL "domain" "name" (print $s.Domain)}}" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="version" value="{{$s.Version}}">
+{{range $v.Groups}}
+<section class="fngx-group" aria-labelledby="g-{{.ID}}">
+<h2 id="g-{{.ID}}">{{.Title}}</h2>
+{{if .Help}}<p class="help-block">{{.Help}}</p>{{end}}
+<table class="table fngx-fields">
+  <thead><tr>
+    <th scope="col">{{$p.T "col.setting"}}</th>
+    <th scope="col">{{$p.T "col.effective"}}</th>
+    <th scope="col">{{$p.T "col.domain_value"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Rows}}
+  <tr{{if .Error}} class="has-error"{{end}}>
+    <th scope="row">{{template "label" .}}</th>
+    <td>{{.Effective}} <span class="text-muted">({{.From}})</span></td>
+    <td>{{template "field" (args $p .)}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+{{end}}
+<div class="fngx-actions">
+  <button type="submit" class="btn btn-primary">{{.T "domain.save"}}</button>
+  <span class="help-block">{{.T "domain.save_help"}}</span>
+</div>
+</form>
+{{template "bottom" .}}{{end}}
