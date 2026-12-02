@@ -17,6 +17,7 @@
 package logs
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -55,6 +56,9 @@ var LineChoices = []int{100, DefaultLines, 500, 2000}
 type Query struct {
 	Lines  int
 	Filter string
+	// LineBytes, when set, replaces MaxLineBytes, for a caller that
+	// parses long lines rather than shows them.
+	LineBytes int
 }
 
 // Check validates q from untrusted input (N-6).
@@ -168,8 +172,8 @@ func (l Log) Tail(q Query) (*Result, error) {
 		if filter != "" && !strings.Contains(strings.ToLower(l), filter) {
 			continue
 		}
-		if len(l) > MaxLineBytes {
-			l = l[:MaxLineBytes] + " …"
+		if limit := cmp.Or(q.LineBytes, MaxLineBytes); len(l) > limit {
+			l = l[:limit] + " …"
 		}
 		res.Lines = append(res.Lines, Clean(l))
 	}

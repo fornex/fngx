@@ -35,7 +35,12 @@ func TestDisableRule_S4(t *testing.T) {
 	if layer.ModSecRemovedRules == nil || !slices.Equal(*layer.ModSecRemovedRules, []model.RuleID{"920350", "942100"}) {
 		t.Errorf("layer %v", layer.ModSecRemovedRules)
 	}
-	for _, id := range []model.RuleID{"942100", "920350", "913100"} {
+	server = []model.RuleID{"913100", "930000-930999"}
+	srv.ModSecurity.RemovedRules = &server
+	if err := c.st.SaveServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []model.RuleID{"942100", "920350", "913100", "930120"} {
 		if res, err := DisableRule(ctx, c, "alice.example", id, time.Second); err != nil || res.Changed {
 			t.Errorf("%s again: %+v %v", id, res, err)
 		}
@@ -95,5 +100,23 @@ func TestCRSJob_S1(t *testing.T) {
 	job, _ = jobs.Load(job.ID)
 	if allowed != 1 || !slices.Equal(job.Result.Warnings, []string{"logrotate"}) {
 		t.Errorf("allowed %d %+v", allowed, job.Result)
+	}
+}
+
+// Decision 67: hosts of requests map to the registered domain that serves
+// them, by name, alias or the www. and mail. names.
+func TestHostDomains_S4(t *testing.T) {
+	c := newFakeCore(t)
+	got, err := HostDomains(ctx, c, []string{"alice.example", "www.alice.example", "mail.parked.example", "addon.alice.example", "nobody.example", "192.0.2.1", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["alice.example"] != "alice.example" || got["www.alice.example"] != "alice.example" || got["mail.parked.example"] != "alice.example" || got["addon.alice.example"] != "addon.example" {
+		t.Errorf("%v", got)
+	}
+	for _, h := range []string{"nobody.example", "192.0.2.1", ""} {
+		if _, ok := got[h]; ok {
+			t.Errorf("%q mapped", h)
+		}
 	}
 }

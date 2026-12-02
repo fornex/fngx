@@ -317,9 +317,8 @@ func (f *modsecFlags) crs(ctx context.Context, action string) (*pipeline.ChangeR
 	default:
 		err = fmt.Errorf("unknown rule set action %q", action)
 	}
-	if ch != nil && ch.Rebuild != nil {
-		warnings = append(warnings, ch.Rebuild.Warnings...)
-	}
+	// The rebuild's own warnings are in its report, which the job page
+	// shows.
 	return ch, warnings, err
 }
 

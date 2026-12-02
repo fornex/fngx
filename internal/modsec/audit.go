@@ -30,6 +30,9 @@ type AuditEntry struct {
 type AuditRule struct {
 	ID  model.RuleID
 	Msg string
+	// Unsure: the message names other rule IDs too, which the client may
+	// have sent; the ID is not certain.
+	Unsure bool
 }
 
 // maxRequest bounds the request line an entry keeps.
@@ -39,8 +42,12 @@ var (
 	// auditPart is the boundary of a part in the Serial format of
 	// libmodsecurity 3: "---Ab12Cd34---A--".
 	auditPart = regexp.MustCompile(`^---[A-Za-z0-9]+---([A-Z])--$`)
-	// ruleField is one "[name "value"]" of a message (part H).
-	ruleField = regexp.MustCompile(`\[(id|msg) "((?:[^"\\]|\\.)*)"\]`)
+	// ruleID and ruleMsg are the "[id "..."]" and "[msg "..."]" of a
+	// message (part H).
+	ruleID = regexp.MustCompile(`\[id "(\d{1,9})"\]`)
+	// ruleDetails is the start of a rule's details: file, line and ID.
+	ruleDetails = regexp.MustCompile(`\[file "[^"]*"\] \[line "\d+"\] \[id "(\d{1,9})"\]`)
+	ruleMsg     = regexp.MustCompile(`\[msg "((?:[^"\\]|\\.)*)"\]`)
 )
 
 // ParseAudit reads the entries of audit log lines (SecAuditLogType
@@ -98,22 +105,34 @@ func ParseAudit(lines []string) []AuditEntry {
 	return out
 }
 
-// addRule adds the rule a message of part H names, once per entry.
+// addRule adds the rule a message of part H names, once per entry. A
+// message holds text the client chose (the value that matched, before
+// the rule's details and again in its "data"), which may itself look like
+// "[id "..."]". A message with more than one rule ID is therefore kept as
+// Unsure, with the ID of its "[file ...] [line ...] [id ...]" details, so
+// that a page does not offer to remove a rule the client named.
 func addRule(e *AuditEntry, l string) {
-	var r AuditRule
-	for _, m := range ruleField.FindAllStringSubmatch(l, -1) {
-		v := strings.ReplaceAll(m[2], `\"`, `"`)
-		if m[1] == "id" && r.ID == "" {
-			r.ID = model.RuleID(v)
-		} else if m[1] == "msg" && r.Msg == "" {
-			r.Msg = truncate(v, maxRequest)
-		}
+	ids := map[string]bool{}
+	for _, m := range ruleID.FindAllStringSubmatch(l, -1) {
+		ids[m[1]] = true
 	}
-	if r.ID == "" || r.ID.Validate() != nil {
+	if len(ids) == 0 {
 		return
 	}
-	for _, x := range e.Rules {
+	at := ruleDetails.FindStringSubmatchIndex(l)
+	if at == nil {
+		at = ruleID.FindStringSubmatchIndex(l)
+	}
+	r := AuditRule{ID: model.RuleID(l[at[2]:at[3]]), Unsure: len(ids) > 1}
+	if r.ID.Validate() != nil {
+		return
+	}
+	if m := ruleMsg.FindStringSubmatch(l[at[1]:]); m != nil {
+		r.Msg = truncate(strings.ReplaceAll(m[1], `\"`, `"`), maxRequest)
+	}
+	for i, x := range e.Rules {
 		if x.ID == r.ID {
+			e.Rules[i].Unsure = x.Unsure || r.Unsure
 			return
 		}
 	}

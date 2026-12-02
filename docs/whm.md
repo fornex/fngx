@@ -216,23 +216,40 @@ directory and logrotate file, as `fngx modsecurity allow on` does.
 is built and a rule set is active, or why not), the active and the
 previous OWASP CRS release, and offers **Install** (no release yet),
 **Update** (an older release than the default of this version) and
-**Roll back** (to the previous release). Each runs as a background job
-with the same steps as `fngx modsecurity crs install|update|rollback`:
-download, SHA-256 and PGP check, `nginx -t`, then activation with a
-rebuild of every domain; a release that fails is not activated. Removing
-releases stays on the command line.
+**Roll back** (to the previous release); none of them while nginx is
+built without the module. Each runs as a background job with the same
+steps as `fngx modsecurity crs install|update|rollback`: download,
+SHA-256 and PGP check, `nginx -t`, then activation with a rebuild of
+every domain; a release that fails is not activated. Removing releases
+stays on the command line.
 
-**Audit log** (decisions 44, 67) shows the newest 200 requests that
-triggered a rule, newest first, from the last 2 MB of the log: time,
-host, client, request, status and the rules with their messages, with a
-search over all of these. Each rule of a request for a known domain (the
-domain, its parked domains and their www. names) has **Remove for
-DOMAIN**, which adds the rule to that domain's removed rules at once and
-rebuilds the domain, like a domain page change. A domain without a list
-of its own starts from the one it inherits; a rule removed already, for
-the domain or for every domain, changes nothing. While the server locks
-the removed rules of domains, the page offers no removal. A domain's
-**ModSecurity** tab has its own settings and links to its entries.
+**Audit log** (decisions 44, 67) shows the newest 200 requests
+ModSecurity logged, newest first, from the last 2 MB of the log: those
+that triggered a rule and those that got an error status other than 404
+(`SecAuditLogRelevantStatus`), with time, host, client, request, status
+and the rules with their messages, and a search over all of these. A
+request's host is matched to the registered domain that serves it: the
+domain, its aliases (parked, www. and mail. names) and its service name;
+wildcard subdomains are not matched. Each rule of a request for a known
+domain has **Remove for DOMAIN**, which adds the rule to that domain's
+removed rules at once and rebuilds the domain, like a domain page
+change. A domain without a list of its own starts from the one it
+inherits, and the list is then the domain's own: later changes of the
+inherited list no longer reach it. A rule removed already, alone or in a
+range, for the domain or for every domain, changes nothing. Not offered:
+
+- while the server locks the removed rules of domains;
+- for the rules that decide the blocking (the anomaly evaluation rules
+  949xxx, 959xxx and 980xxx, the CRS set-up rules and the local rules
+  below 100000, the rules a client may not remove either): removing them
+  would stop ModSecurity blocking anything on the domain, so the page
+  points to the rule that raised the score instead;
+- for a message that names more than one rule ID: the value that
+  matched is the client's and is written into the message, so a request
+  can carry a text that looks like another rule's ID.
+
+A domain's **ModSecurity** tab has its own settings and links to its
+entries.
 
 ## Templates (U-4)
 

@@ -308,6 +308,9 @@ type whmModSec struct{ p *paths }
 
 func (m whmModSec) Status(ctx context.Context) whm.ModSecStatus {
 	out := whm.ModSecStatus{Default: modsec.DefaultVersion, AuditLog: m.p.modsecLog}
+	if _, err := os.Stat(m.p.module()); err != nil {
+		out.NoModule = true
+	}
 	if in, err := m.p.locateModSec(ctx, false); err != nil {
 		out.Problem = err.Error()
 	} else {

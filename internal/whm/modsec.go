@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,9 @@ type ModSecStatus struct {
 	Active, Previous, Default string
 	// AuditLog is the audit log file (decision 44).
 	AuditLog string
+	// NoModule: nginx is built without the module, so a rule set cannot
+	// be tested or installed.
+	NoModule bool
 }
 
 // modsecView is the part of the ModSecurity page outside the settings.
@@ -81,18 +85,23 @@ func (h *Handler) modsecPage(w http.ResponseWriter, r *http.Request, p *page) {
 		st := h.ModSec.Status(r.Context())
 		mv := &modsecView{ModSecStatus: st}
 		switch {
+		case st.NoModule:
 		case st.Active == "":
 			mv.Actions = append(mv.Actions, crsAction{ops.CRSInstall, p.T("modsec.button_install", st.Default)})
 		case st.Default != "" && modsec.CompareVersions(st.Active, st.Default) < 0:
 			mv.Actions = append(mv.Actions, crsAction{ops.CRSUpdate, p.T("modsec.button_update", st.Default)})
 		}
-		if st.Previous != "" {
+		if st.Previous != "" && !st.NoModule {
 			mv.Actions = append(mv.Actions, crsAction{ops.CRSRollback, p.T("modsec.button_rollback", st.Previous)})
 		}
 		v.ModSec = mv
 	}
 	h.serverSettings(w, r, p, v, ops.ModSecPage())
 }
+
+// auditLineBytes bounds a line of the audit log; a message of part H
+// with every tag of a CRS rule is well below it.
+const auditLineBytes = 64 << 10
 
 // AuditPageSize is the number of audit log entries a page shows.
 const AuditPageSize = 200
@@ -117,6 +126,19 @@ type auditRow struct {
 	modsec.AuditEntry
 	// Domain is the domain the entry's host belongs to, "" when unknown.
 	Domain model.Domain
+	Rules  []auditRule
+}
+
+type auditRule struct {
+	modsec.AuditRule
+	// Removable: the page offers to remove the rule for the domain.
+	// Not for an unsure ID, nor for the rules that decide the blocking
+	// (anomaly evaluation 949xxx, 959xxx, 980xxx, set-up and local rules,
+	// model.ClientMayRemove): removing those stops ModSecurity blocking
+	// anything for the domain.
+	Removable bool
+	// Protected: one of those rules.
+	Protected bool
 }
 
 // auditPage shows the newest entries of the audit log, of every domain or
@@ -151,27 +173,38 @@ func (h *Handler) auditPage(w http.ResponseWriter, r *http.Request, p *page) {
 			v.Locked = srv.AccessFor(model.FieldModSecRemoveRule) == model.AccessLocked
 		}
 	}
-	hosts, err := h.auditHosts(r.Context(), v.Domain)
-	if err != nil {
-		code := http.StatusInternalServerError
-		if errors.Is(err, pipeline.ErrNotFound) || errors.Is(err, pipeline.ErrUnknownDomain) {
-			code = http.StatusNotFound
+	if v.Domain != "" {
+		if _, err := ops.LoadDomain(r.Context(), h.Core, v.Domain); err != nil {
+			code := http.StatusInternalServerError
+			if errors.Is(err, pipeline.ErrUnknownDomain) {
+				code = http.StatusNotFound
+			}
+			h.fail(w, code, p, err)
+			return
 		}
-		h.fail(w, code, p, err)
-		return
 	}
-	res, err := logs.Log{ID: "modsecurity-audit", Path: h.ModSec.Status(r.Context()).AuditLog}.Tail(logs.Query{Lines: 1 << 30})
+	res, err := logs.Log{ID: "modsecurity-audit", Path: h.ModSec.Status(r.Context()).AuditLog}.Tail(logs.Query{Lines: 1 << 30, LineBytes: auditLineBytes})
 	if err != nil {
 		h.fail(w, http.StatusInternalServerError, p, err)
 		return
 	}
 	v.Missing, v.Partial = res.Missing, res.Partial
 	entries := modsec.ParseAudit(res.Lines)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Host)
+	}
+	slices.Sort(names)
+	hosts, err := ops.HostDomains(r.Context(), h.Core, slices.Compact(names))
+	if err != nil {
+		h.fail(w, http.StatusInternalServerError, p, err)
+		return
+	}
 	search := strings.ToLower(v.Search)
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
-		d, known := hosts[e.Host]
-		if v.Domain != "" && !known {
+		d := hosts[e.Host]
+		if v.Domain != "" && d != v.Domain {
 			continue
 		}
 		if search != "" && !auditMatches(e, search) {
@@ -181,7 +214,12 @@ func (h *Handler) auditPage(w http.ResponseWriter, r *http.Request, p *page) {
 			v.More++
 			continue
 		}
-		v.Entries = append(v.Entries, auditRow{AuditEntry: e, Domain: d})
+		row := auditRow{AuditEntry: e, Domain: d}
+		for _, ru := range e.Rules {
+			protected := model.ClientMayRemove(ru.ID) != nil
+			row.Rules = append(row.Rules, auditRule{AuditRule: ru, Protected: protected, Removable: d != "" && !v.Locked && !protected && !ru.Unsure})
+		}
+		v.Entries = append(v.Entries, row)
 	}
 	p.Data = v
 	h.render(w, status, "audit", p)
@@ -195,41 +233,6 @@ func auditMatches(e modsec.AuditEntry, s string) bool {
 		parts = append(parts, string(r.ID), r.Msg)
 	}
 	return strings.Contains(strings.ToLower(strings.Join(parts, "\n")), s)
-}
-
-// auditHosts maps the host names of the server's domains, or of domain d
-// alone, to their domain: the domain, its parked domains and their www.
-// names.
-func (h *Handler) auditHosts(ctx context.Context, d model.Domain) (map[string]model.Domain, error) {
-	out := map[string]model.Domain{}
-	add := func(dom model.Domain, names []model.Domain) {
-		for _, n := range append([]model.Domain{dom}, names...) {
-			s := strings.ToLower(string(n))
-			for _, h := range []string{s, "www." + s} {
-				if _, ok := out[h]; !ok {
-					out[h] = dom
-				}
-			}
-		}
-	}
-	if d != "" {
-		dl, err := ops.DomainLogs(ctx, h.Core, d)
-		if err != nil {
-			return nil, err
-		}
-		add(d, dl.Names)
-		return out, nil
-	}
-	rows, err := ops.ListDomains(ctx, h.Core)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		if row.Registered {
-			add(row.Name, row.Parked)
-		}
-	}
-	return out, nil
 }
 
 // disableRule removes the posted rule for the posted domain and returns

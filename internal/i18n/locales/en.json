@@ -464,7 +464,7 @@
   "audit.title": "ModSecurity audit log",
   "audit.domain_title": "ModSecurity audit log of %s",
   "audit.back": "Back to ModSecurity",
-  "audit.intro": "The newest requests that triggered a rule, newest first. A rule that refuses legitimate requests of a domain can be removed for that domain here; the domain is rebuilt at once.",
+  "audit.intro": "The newest requests ModSecurity logged, newest first: those that triggered a rule, and those that got an error status other than 404. A rule that refuses legitimate requests of a domain can be removed for that domain here; the domain is rebuilt at once.",
   "audit.none": "ModSecurity is not available here.",
   "audit.locked": "The server locks the removed rules of domains, so rules cannot be removed per domain; remove them for every domain on the ModSecurity page.",
   "audit.search": "Find a host, address, request or rule",
@@ -485,5 +485,7 @@
   "job.back.crs": "Back to ModSecurity",
   "job.title.modsecurity": "Change of the ModSecurity settings",
   "job.back.modsecurity": "Back to ModSecurity",
-  "job.warnings": "Warnings"
+  "job.warnings": "Warnings",
+  "audit.unsure": "The message names other rule IDs too, which may come from the request itself; check the log before removing a rule.",
+  "audit.protected": "This rule decides the blocking: removing it would stop ModSecurity blocking anything on the domain. Remove the rule that raised the score instead."
 }

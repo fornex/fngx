@@ -98,6 +98,12 @@ func TestModSecPage_S2(t *testing.T) {
 	m.st.Active, m.st.Previous = "", ""
 	body = r.get("page=modsecurity").Body.String()
 	mustContain(t, body, "Install OWASP CRS 4.8.0", "none installed")
+	// Without the module nothing can be installed.
+	m.st.NoModule, m.st.Previous = true, "4.6.0"
+	body = r.get("page=modsecurity").Body.String()
+	if strings.Contains(body, "Install OWASP CRS") || strings.Contains(body, "Roll back") {
+		t.Error("rule set actions offered without the module")
+	}
 }
 
 const auditLog = `---Ab12Cd34---A--
@@ -110,7 +116,9 @@ Host: www.parked.example
 HTTP/1.1 403
 
 ---Ab12Cd34---H--
-ModSecurity: Access denied [id "942100"] [msg "SQL Injection Attack Detected via libinjection"]
+ModSecurity: Warning. [file "/crs/rules/REQUEST-942.conf"] [line "46"] [id "942100"] [msg "SQL Injection Attack Detected via libinjection"]
+ModSecurity: Access denied with code 403 (phase 2). [file "/crs/rules/REQUEST-949.conf"] [line "80"] [id "949110"] [msg "Inbound Anomaly Score Exceeded (Total Score: 5)"]
+ModSecurity: Warning. Matched "Operator ` + "`Rx' against variable `ARGS:q' (Value: `[id \"932100\"]' )\"" + ` [file "/crs/rules/REQUEST-941.conf"] [line "55"] [id "941100"] [msg "XSS Attack Detected via libinjection"]
 
 ---Ab12Cd34---Z--
 
@@ -141,9 +149,10 @@ func TestAuditPage_S4(t *testing.T) {
 	if strings.Index(body, "unknown.example") > strings.Index(body, "www.parked.example") {
 		t.Error("not newest first")
 	}
-	if strings.Count(body, `name="for"`) != 1 {
-		t.Error("a remove button for an unknown host")
+	if strings.Count(body, `name="for"`) != 1 || strings.Contains(body, `name="rule" value="949110"`) || strings.Contains(body, `name="rule" value="941100"`) {
+		t.Error("a remove button for an unknown host, a blocking rule or an unsure ID")
 	}
+	mustContain(t, body, "This rule decides the blocking", "The message names other rule IDs too")
 	w = r.post("page=audit", url.Values{"csrf": {r.csrf()}, "for": {"alice.example"}, "rule": {"942100"}})
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Rule 942100 is removed for alice.example.") {
 		t.Fatalf("disable: %d\n%s", w.Code, w.Body)
