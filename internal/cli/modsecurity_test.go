@@ -33,7 +33,7 @@ func writeTestFile(t *testing.T, p, data string) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(data), 0o600); err != nil { //nolint:gosec // test path
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

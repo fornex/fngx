@@ -43,7 +43,7 @@ func modsecForTest(t *testing.T) (te *testEnv, module string) {
 	if module == "" {
 		module = filepath.Join(filepath.Dir(filepath.Dir(te.ng.bin)), "modules", ModSecModuleName)
 	}
-	if _, err := os.Stat(module); err != nil { //nolint:gosec // path from the test environment
+	if _, err := os.Stat(module); err != nil {
 		t.Fatalf("ModSecurity module: %v", err)
 	}
 	return te, module

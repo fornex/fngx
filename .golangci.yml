@@ -18,6 +18,15 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+  exclusions:
+    rules:
+      # G703 (taint-based path traversal) reports test helpers that write
+      # under t.TempDir, and not on every run, so a nolint directive for it
+      # fails nolintlint whenever gosec stays quiet.
+      - path: _test\.go
+        linters:
+          - gosec
+        text: "G703"
 
 issues:
   max-issues-per-linter: 0
