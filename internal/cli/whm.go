@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fornex/fngx/internal/adminrules"
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/model"
@@ -133,6 +134,7 @@ func runWHM(args []string, stdout, stderr io.Writer) int {
 		Script: plugin.Script, LocaleDir: files.locale, LockWait: whmLockWait, Log: logger,
 		StartJob: func(id string) error { return startJob(passed, id) },
 		Services: &whmServices{p: &p, source: *source, log: logger}, Logs: logPaths(),
+		Rules: adminrules.Open(adminRulesRoot(&p)),
 	}
 	if err := cgi.Serve(h); err != nil {
 		fmt.Fprintf(stderr, "%s whm cgi: %v\n", product.Name, err)

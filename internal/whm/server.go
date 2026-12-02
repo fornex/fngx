@@ -13,6 +13,12 @@ import (
 
 // serverView is the data of the server settings page (U-1).
 type serverView struct {
+	// Page is the page the form posts to; Intro its introduction.
+	Page, Intro string
+	// Section is the Job.Section of a change made here.
+	Section string
+	// Deny links to the blocked addresses (the firewall page).
+	Deny    bool
 	Version string
 	Groups  []groupView
 	// Active is the job still applying an earlier change; the form is
@@ -24,11 +30,24 @@ type serverView struct {
 	Invalid []errorLink
 }
 
-// serverPage shows and saves the server settings (U-1). A change is
-// checked at once and then applied by a background job (customer
-// decision W3), which rebuilds every domain.
+// serverPage shows and saves the server settings (U-1).
 func (h *Handler) serverPage(w http.ResponseWriter, r *http.Request, p *page) {
 	p.Title, p.Nav = p.T("server.title"), "server"
+	h.serverSettings(w, r, p, &serverView{Page: "server", Intro: p.T("server.intro")}, ops.ServerPage())
+}
+
+// firewallPage shows and saves the server's firewall settings (U-3): the
+// defaults of the per-domain switches with their access levels, and the
+// values nginx takes once for the server.
+func (h *Handler) firewallPage(w http.ResponseWriter, r *http.Request, p *page) {
+	p.Title, p.Nav = p.T("firewall.title"), "firewall"
+	h.serverSettings(w, r, p, &serverView{Page: "firewall", Section: "firewall", Intro: p.T("firewall.intro"), Deny: true}, ops.FirewallPage())
+}
+
+// serverSettings shows and saves groups of the server layer. A change is
+// checked at once and then applied by a background job (customer
+// decision W3), which rebuilds every domain.
+func (h *Handler) serverSettings(w http.ResponseWriter, r *http.Request, p *page, v *serverView, groups []ops.Group) {
 	st, err := h.Core.Store()
 	if err != nil {
 		h.fail(w, http.StatusInternalServerError, p, err)
@@ -39,14 +58,13 @@ func (h *Handler) serverPage(w http.ResponseWriter, r *http.Request, p *page) {
 		h.fail(w, http.StatusInternalServerError, p, err)
 		return
 	}
-	v := &serverView{Version: ops.Version(srv)}
+	v.Version = ops.Version(srv)
 	if v.Active, err = h.Jobs.Active(); err != nil {
 		h.logger().Warn("jobs", "error", err.Error())
 	}
 	if last, err := h.Jobs.Latest(); err == nil && last != nil && (v.Active == nil || last.ID != v.Active.ID) {
 		v.Last = last
 	}
-	groups := ops.ServerPage()
 	var submitted url.Values
 	errs := map[string]string{}
 	status := http.StatusOK
@@ -75,7 +93,7 @@ func (h *Handler) serverPage(w http.ResponseWriter, r *http.Request, p *page) {
 				p.Flash = append(p.Flash, flash{Kind: "info", Text: p.T("server.unchanged")})
 				submitted = nil
 			} else {
-				job, err := h.Jobs.Create(p.id.User, version, edits)
+				job, err := h.Jobs.CreateIn(v.Section, p.id.User, version, edits)
 				if err == nil {
 					if err = h.StartJob(job.ID); err != nil {
 						if ferr := h.Jobs.Fail(job.ID, err); ferr != nil {

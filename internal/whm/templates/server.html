@@ -1,5 +1,6 @@
 {{define "server"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
-<p class="fngx-intro">{{.T "server.intro"}}</p>
+<p class="fngx-intro">{{$v.Intro}}</p>
+{{if $v.Deny}}<p><a href="{{.URL "deny"}}">{{.T "firewall.deny_link"}}</a></p>{{end}}
 {{if $v.Active}}
 <div class="alert alert-info" role="status">{{.T "server.job_active"}} <a href="{{.URL "job" "id" $v.Active.ID}}">{{.T "server.job_link"}}</a></div>
 {{else if $v.Last}}{{if eq (print $v.Last.State) "failed"}}
@@ -7,7 +8,7 @@
 {{end}}{{end}}
 {{if $v.Error}}<div class="alert alert-danger" role="alert">{{$v.Error}}</div>{{end}}
 {{template "invalid" (iargs $p $v.Invalid)}}
-<form method="post" action="{{.URL "server"}}" class="fngx-form">
+<form method="post" action="{{.URL $v.Page}}" class="fngx-form">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="version" value="{{$v.Version}}">
 {{range $v.Groups}}

@@ -6,6 +6,7 @@
 <nav class="fngx-nav" aria-label="Sections">
   <ul>
     <li><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=server">Server settings</a></li>
+    <li><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=firewall">Firewall</a></li>
     <li><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=domains" aria-current="page" class="active">Domains</a></li>
     <li><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=services">Services</a></li>
     <li><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=logs">Logs</a></li>
@@ -13,7 +14,7 @@
 </nav>
 
 
-<p><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=domains">Back to the domain list</a> · <a href="/cpsess0123456789/cgi/fngx/index.cgi?domain=alice.example&amp;page=logs">Logs of this domain</a></p>
+<p><a href="/cpsess0123456789/cgi/fngx/index.cgi?page=domains">Back to the domain list</a></p>
 <dl class="fngx-facts">
   <dt>Account</dt><dd>alice</dd>
   
@@ -24,10 +25,14 @@
   
   
 </dl>
+<nav class="fngx-tabs" aria-label="Parts of the domain page"><ul>
+<li><a href="/cpsess0123456789/cgi/fngx/index.cgi?name=alice.example&amp;page=domain&amp;tab=general" aria-current="page" class="active">General</a></li><li><a href="/cpsess0123456789/cgi/fngx/index.cgi?name=alice.example&amp;page=domain&amp;tab=firewall">Firewall</a></li><li><a href="/cpsess0123456789/cgi/fngx/index.cgi?name=alice.example&amp;page=domain&amp;tab=modules">Modules</a></li><li><a href="/cpsess0123456789/cgi/fngx/index.cgi?domain=alice.example&amp;page=logs">Logs</a></li>
+</ul></nav>
 
 
 
-<form method="post" action="/cpsess0123456789/cgi/fngx/index.cgi?name=alice.example&amp;page=domain" class="fngx-form">
+
+<form method="post" action="/cpsess0123456789/cgi/fngx/index.cgi?name=alice.example&amp;page=domain&amp;tab=general" class="fngx-form">
 <input type="hidden" name="csrf" value="636af1c33e5bc4ee9073e8576001f18d1c00d27bedce5c0da31753dc5374c372">
 <input type="hidden" name="version" value="82992c8d3b87d5cb">
 
@@ -377,5 +382,6 @@
   <span class="help-block">Rebuilds this domain only; nginx is tested and reloaded.</span>
 </div>
 </form>
+
 
 </div>

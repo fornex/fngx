@@ -142,6 +142,29 @@ var (
 		intField(string(model.FieldFPMReqTimeout), func(e model.Effective) (any, model.Layer) { return res(e.PHP.RequestTimeout) }),
 		intField(string(model.FieldFCGIReadTimeout), func(e model.Effective) (any, model.Layer) { return res(e.PHP.FCGIReadTimeout) }),
 	}
+	// The firewall's per-domain switches (S-5, U-3). fw_deny has a page
+	// of its own (decision 65), like the server's list.
+	fwLimitFields = []Field{
+		boolField(string(model.FieldFwReqIP), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.ReqIP) }),
+		intField(string(model.FieldFwReqIPBurst), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.ReqIPBurst) }),
+		boolField(string(model.FieldFwReqHost), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.ReqHost) }),
+		intField(string(model.FieldFwReqHostBurst), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.ReqHostBurst) }),
+		intField(string(model.FieldFwConnIP), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.ConnIP) }),
+		intField(string(model.FieldFwConnHost), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.ConnHost) }),
+		intField(string(model.FieldFwRate), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.Rate) }),
+		intField(string(model.FieldFwMaxRanges), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.MaxRanges) }),
+	}
+	fwFilterFields = []Field{
+		{Key: string(model.FieldFwMethods), Kind: KindList, eff: func(e model.Effective) (any, model.Layer) { return res(e.Firewall.Methods) }},
+		boolField(string(model.FieldFwBadUA), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.BadUA) }),
+		boolField(string(model.FieldFwScanners), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.Scanners) }),
+		boolField(string(model.FieldFwXSS), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.XSS) }),
+		boolField(string(model.FieldFwSQLi), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.SQLi) }),
+		boolField(string(model.FieldFwFileInj), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.FileInj) }),
+		boolField(string(model.FieldFwRefererSpam), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.RefererSpam) }),
+		enumField(string(model.FieldFwFrameOptions), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.FrameOptions) }, model.FrameOff, model.FrameSameOrigin, model.FrameDeny),
+		boolField(string(model.FieldFwXSSHeader), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.XSSHeader) }),
+	}
 	tuningFields = []Field{
 		textField(string(model.FieldMaxBodySize), func(e model.Effective) (any, model.Layer) { return res(e.Tuning.MaxBodySize) }),
 		textField(string(model.FieldBodyBufferSize), func(e model.Effective) (any, model.Layer) { return res(e.Tuning.BodyBufferSize) }),
@@ -181,6 +204,35 @@ func ServerPage() []Group {
 		{ID: "php", Fields: slices.Clone(phpFields)},
 		{ID: "tuning", Fields: append(slices.Clone(tuningFields),
 			serverField("tls.protocols", KindSet, string(model.TLSv1), string(model.TLSv11), string(model.TLSv12), string(model.TLSv13)),
+		)},
+	}
+}
+
+// FirewallPage returns the groups of the server's firewall page (U-3):
+// the defaults of the per-domain switches with their access levels, and
+// the values nginx takes only once for the server. The blocked addresses
+// have a page of their own.
+func FirewallPage() []Group {
+	return []Group{
+		{ID: "fw_limits", Fields: append(slices.Clone(fwLimitFields),
+			serverField("firewall.req_ip_rate", KindText),
+			serverField("firewall.req_host_rate", KindText),
+			serverField("firewall.zone_size_mb", KindInt),
+		)},
+		{ID: "fw_timeouts", Fields: []Field{
+			serverField("firewall.client_header_timeout", KindInt),
+			serverField("firewall.client_body_timeout", KindInt),
+			serverField("firewall.send_timeout", KindInt),
+			serverField("firewall.keepalive_timeout", KindInt),
+			serverField("firewall.keepalive_requests", KindInt),
+		}},
+		{ID: "fw_filters", Fields: append(slices.Clone(fwFilterFields),
+			serverField("firewall.bad_user_agents", KindList),
+			serverField("firewall.scanners", KindList),
+			serverField("firewall.xss", KindList),
+			serverField("firewall.sqli", KindList),
+			serverField("firewall.file_injection", KindList),
+			serverField("firewall.referer_spam", KindList),
 		)},
 	}
 }

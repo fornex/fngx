@@ -19,7 +19,21 @@ JSON file in this project's own fixture format, described in
 
 The admin's rules (T-6) are read from `SETTINGS/admin-rules/<domain>/`
 (`/etc/fngx/settings/admin-rules` by default), where `fngx migrate
-cpnginx` puts the rules of Cpnginx ([migrate.md](migrate.md)).
+cpnginx` puts the rules of Cpnginx ([migrate.md](migrate.md)). With
+`-source`, a domain the fixture gives no admin rules gets the ones in
+that directory. `fngx rules` shows and replaces them:
+
+```
+fngx rules show DOMAIN [PART] [options]
+fngx rules set DOMAIN PART FILE [options]
+```
+
+PART is `http-rewrite`, `http-include`, `https-rewrite` or
+`https-include`; FILE `-` is standard input, and an empty file removes
+the part. `set` rebuilds the domain; when nginx refuses the rules they
+are put back as they were (A-5). The HTTPS parts are used only while the
+domain has a certificate. The WHM domain page edits the same files
+([whm.md](whm.md#domains-u-2)).
 
 > **Not ready for production.** Client rules (T-7) have no source yet
 > outside the fixture file. Application templates (T-2) are built in;

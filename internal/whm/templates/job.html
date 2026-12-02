@@ -1,5 +1,5 @@
 {{define "job"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}{{$j := $v.Job}}
-<p><a href="{{$v.Back}}">{{.T (printf "job.back.%s" $v.Kind)}}</a></p>
+<p><a href="{{$v.Back}}">{{.T (printf "job.back.%s" $v.Key)}}</a></p>
 <div class="fngx-job" data-poll="{{if $v.Running}}{{$v.PollURL}}{{end}}">
 <p role="status" class="fngx-job-state fngx-job-{{$j.State}}">
   <strong>{{.T (printf "job.state.%s" $j.State)}}</strong>
