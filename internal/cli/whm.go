@@ -28,6 +28,7 @@ import (
 	"github.com/fornex/fngx/internal/pipeline/fixture"
 	"github.com/fornex/fngx/internal/product"
 	"github.com/fornex/fngx/internal/services"
+	"github.com/fornex/fngx/internal/tmplstore"
 	"github.com/fornex/fngx/internal/whm"
 	"github.com/fornex/fngx/internal/whm/plugin"
 )
@@ -101,7 +102,7 @@ func runWHM(args []string, stdout, stderr io.Writer) int {
 	var passed []string
 	fs.Visit(func(f *flag.Flag) { passed = append(passed, "-"+f.Name+"="+f.Value.String()) })
 	core := &whmCore{p: &p, source: *source}
-	jobs := ops.Jobs{Dir: files.jobs}
+	jobs := ops.Jobs{Dir: files.jobs, Templates: tmplstore.Store{Dir: resolveTemplates("")}}
 	logger, closeLog := whmLogger(p.log, stderr)
 	defer closeLog()
 
@@ -183,6 +184,9 @@ var startJob = func(passed []string, id string) error {
 type whmCore struct {
 	p      *paths
 	source string
+	// templates is the custom template directory; empty takes the one
+	// given to install.
+	templates string
 }
 
 func (c *whmCore) Store() (*store.Store, error) { return store.Open(c.p.settings) }
@@ -203,7 +207,7 @@ func (c *whmCore) Source() (pipeline.Source, func(), error) {
 }
 
 func (c *whmCore) Change(ctx context.Context, t pipeline.Target, change pipeline.ChangeFunc) (*pipeline.ChangeResult, error) {
-	pl, closeLog, err := newPipeline(c.p, c.source, "")
+	pl, closeLog, err := newPipeline(c.p, c.source, c.templates)
 	if err != nil {
 		return &pipeline.ChangeResult{}, err
 	}

@@ -41,6 +41,7 @@ func commands() []command {
 		{name: "migrate", summary: "Move the settings of Cpnginx into the plugin (U-12)", run: runMigrate},
 		{name: "firewall", summary: "List, add or remove blocked addresses (U-3)", run: runFirewall},
 		{name: "rules", summary: "Show or replace the admin's own nginx rules of a domain (T-6, U-5)", run: runRules},
+		{name: "templates", summary: "List, show, replace or remove the admin's templates (T-3, U-4)", run: runTemplates},
 		{name: "service", summary: "Reload or restart nginx, restart PHP-FPM (U-6)", run: runService},
 		{name: "logs", summary: "Show the last lines of the logs (U-7)", run: runLogs},
 		{name: "whm", summary: "Serve the WHM pages (U-1 to U-7)", run: runWHM},

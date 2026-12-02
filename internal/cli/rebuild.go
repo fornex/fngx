@@ -339,10 +339,16 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 	if ex, ok := extras.(serverExtras); ok {
 		ex.php.SetLogger(logger)
 	}
-	pl, err = pipeline.New(pipeline.Config{
+	pcfg := pipeline.Config{
 		Store: st, Source: src, Extras: extras, Renderer: r, Server: srv, Engine: eng,
 		Logger: logger, ModSecurity: p.modsecInput,
-	})
+	}
+	if rcfg.Custom != nil {
+		// The templates are read again under the lock, so that a change
+		// of a template (U-4) is rendered by the operation that makes it.
+		pcfg.Reload = func() (*render.Renderer, error) { return render.New(rcfg) }
+	}
+	pl, err = pipeline.New(pcfg)
 	if err != nil {
 		return nil, nil, err
 	}
