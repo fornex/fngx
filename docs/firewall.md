@@ -69,6 +69,22 @@ ineffective. Blocks that must apply everywhere belong in `firewall.deny`.
 `defaults.fw_deny` is only a default that each domain may replace, and it
 writes a copy of the list for every domain.
 
+## Command line
+
+```
+fngx firewall deny list [-domain DOMAIN] [-search TEXT] [options]
+fngx firewall deny add [-domain DOMAIN] ADDRESS... [options]
+fngx firewall deny remove [-domain DOMAIN] ADDRESS... [options]
+```
+
+Without `-domain` the commands use the server's `deny` list, with it the
+domain's own `fw_deny`. Addresses are checked and stored in canonical
+form. A change rebuilds what it concerns (every domain for the server's
+list, the one domain for its own) and is undone when the rebuild does not
+apply. `-search` prints the entries that contain the text or, for an
+address, the networks that hold it. The WHM firewall page and the domain
+page edit the same settings ([whm.md](whm.md#firewall-u-3)).
+
 ## Signature lists
 
 No list is made up. Each built-in entry is documented by its source:

@@ -36,9 +36,10 @@ can be switched on per domain; it is off after installation, and the rule
 set is downloaded and verified by `fngx modsecurity crs install`
 ([docs/modsecurity.md](docs/modsecurity.md)).
 
-In WHM, the admin sets the server defaults, decides which settings
-accounts and clients may change, and changes the mode, PHP version, cache
-and proxy values of each domain, rebuilds every domain, reloads or restarts
+In WHM, the admin sets the server defaults and the firewall, decides
+which settings accounts and clients may change, blocks addresses, changes
+the mode, PHP version, cache, proxy values, firewall, modules and own
+nginx rules of each domain, rebuilds every domain, reloads or restarts
 nginx and PHP-FPM, and reads the server's and each domain's logs
 ([docs/whm.md](docs/whm.md)).
 

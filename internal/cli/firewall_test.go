@@ -27,7 +27,7 @@ func TestFirewallDenyCommand_U3(t *testing.T) {
 	if code, out, _ := e.run("firewall", "deny", "list", "-search", "192.0.2.200"); code != ExitOK || out != "192.0.2.0/24\n" {
 		t.Errorf("search: %d %q", code, out)
 	}
-	if data, err := os.ReadFile(filepath.Join(e.dir, "root", "live", "firewall", "http.conf")); err != nil || !strings.Contains(string(data), "192.0.2.0/24") { //nolint:gosec // test file
+	if data, err := os.ReadFile(filepath.Join(e.dir, "root", "live", "firewall", "http.conf")); err != nil || !strings.Contains(string(data), "192.0.2.0/24") {
 		t.Errorf("server list not generated: %v\n%s", err, data)
 	}
 	if code, out, _ := e.run("firewall", "-source", src, "deny", "add", "192.0.2.0/24"); code != ExitOK || out != "nothing to change\n" {
@@ -41,7 +41,7 @@ func TestFirewallDenyCommand_U3(t *testing.T) {
 	if code, out, _ := e.run("firewall", "-source", src, "-domain", "b.test", "deny", "list"); code != ExitOK || out != "203.0.113.9\n" {
 		t.Errorf("domain list: %d %q", code, out)
 	}
-	if data, err := os.ReadFile(filepath.Join(e.dir, "root", "live", "domains", "b.test", "firewall-http.conf")); err != nil || !strings.Contains(string(data), "203.0.113.9") { //nolint:gosec // test file
+	if data, err := os.ReadFile(filepath.Join(e.dir, "root", "live", "domains", "b.test", "firewall-http.conf")); err != nil || !strings.Contains(string(data), "203.0.113.9") {
 		t.Errorf("domain list not generated: %v\n%s", err, data)
 	}
 	if code, _, _ := e.run("firewall", "-source", src, "-domain", "b.test", "deny", "remove", "203.0.113.9"); code != ExitOK {

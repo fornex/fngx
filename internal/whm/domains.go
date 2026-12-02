@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/ops"
@@ -72,20 +73,50 @@ func (h *Handler) domainsPage(w http.ResponseWriter, r *http.Request, p *page) {
 
 // domainView is the data of the domain page (U-2).
 type domainView struct {
-	State   *ops.DomainState
-	Groups  []groupView
-	Error   string
-	Invalid []errorLink
-	Result  *ops.Summary
-	Changed bool
+	// Tab is the tab shown (customer decision 64); Tabs link to each.
+	Tab   string
+	Tabs  []tabLink
+	State *ops.DomainState
+	// Rules are the admin's rules (modules tab, T-6, U-5); nil hides them.
+	Rules []rulePart
+	// RulesVersion is the Version of the rules the form shows.
+	RulesVersion string
+	Groups       []groupView
+	Error        string
+	Invalid      []errorLink
+	Result       *ops.Summary
+	Changed      bool
 	// Reverted: the change was not applied and was undone.
 	Reverted bool
 }
 
-// domainPage shows and changes the settings of one domain (U-2). A change
-// is applied at once: it rebuilds only this domain.
+// tabLink is a tab of the domain page.
+type tabLink struct {
+	ID, Label, URL string
+	Current        bool
+}
+
+// rulePart is one part of the admin's rules of a domain.
+type rulePart struct {
+	Name, Label, Help, Text string
+}
+
+// domainPage shows and changes the settings of one domain (U-2), one tab
+// at a time (customer decision 64): the main settings, the firewall
+// (U-3) and the modules with the admin's rules (U-5). A change is applied
+// at once: it rebuilds only this domain.
 func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 	p.Nav = "domains"
+	tab := r.URL.Query().Get("tab")
+	if tab == "" {
+		tab = ops.TabGeneral
+	}
+	groups, ok := ops.DomainTab(tab)
+	if !ok {
+		p.Title = p.T("domain.title_unknown")
+		h.fail(w, http.StatusNotFound, p, errors.New("no such tab"))
+		return
+	}
 	d, err := model.ParseDomain(r.URL.Query().Get("name"))
 	if err != nil {
 		p.Title = p.T("domain.title_unknown")
@@ -93,8 +124,12 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 		return
 	}
 	p.Title = p.T("domain.title", string(d))
-	groups := ops.DomainPage()
-	v := &domainView{}
+	v := &domainView{Tab: tab}
+	for _, t := range ops.DomainTabs {
+		v.Tabs = append(v.Tabs, tabLink{ID: t, Label: p.T("tab." + t), URL: p.URL("domain", "name", string(d), "tab", t), Current: t == tab})
+	}
+	v.Tabs = append(v.Tabs, tabLink{ID: "logs", Label: p.T("tab.logs"), URL: p.URL("logs", "domain", string(d))})
+	var rulesText map[string]string
 	var submitted url.Values
 	errs := map[string]string{}
 	status := http.StatusOK
@@ -103,43 +138,51 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 			h.fail(w, http.StatusForbidden, p, err)
 			return
 		}
-		submitted = r.PostForm
-		edits, ferrs := ops.LayerEdits(submitted, groups)
-		for k, e := range ferrs {
-			errs[k] = e.Error()
-		}
-		if len(errs) == 0 {
-			res, err := ops.ChangeDomain(r.Context(), h.Core, d, r.PostForm.Get("version"), edits, h.LockWait)
-			if res != nil {
-				v.Changed, v.Reverted, v.Result = res.Changed, res.Reverted, ops.Summarize(res.Rebuild)
+		if r.PostForm.Get("form") == "rules" {
+			if tab != ops.TabModules || h.Rules == nil {
+				h.fail(w, http.StatusBadRequest, p, errors.New("the admin's rules are on the modules tab"))
+				return
 			}
-			switch {
-			case err == nil:
-				h.logger().Info("domain changed", "user", p.id.User, "domain", string(d), "changed", v.Changed)
-				submitted = nil
-				if v.Changed {
-					p.Flash = append(p.Flash, flash{Kind: "success", Text: p.T("domain.applied")})
-				} else {
-					p.Flash = append(p.Flash, flash{Kind: "info", Text: p.T("domain.unchanged")})
-				}
-			case errors.Is(err, ops.ErrBusy):
-				v.Error = p.T("error.busy")
-				status = http.StatusServiceUnavailable
-			case errors.Is(err, pipeline.ErrNotApplied):
-				v.Error = p.T("domain.not_applied", err.Error())
-				status = http.StatusUnprocessableEntity
-			default:
-				errs, v.Error = fieldErrors(err)
-				status = http.StatusUnprocessableEntity
-				if errors.Is(err, ops.ErrConflict) {
-					status = http.StatusConflict
-				}
-				if errors.Is(err, pipeline.ErrUnknownDomain) {
-					status = http.StatusNotFound
-				}
-			}
+			status, rulesText = h.saveRules(r, p, v, d)
 		} else {
-			status = http.StatusUnprocessableEntity
+			submitted = r.PostForm
+			edits, ferrs := ops.LayerEdits(submitted, groups)
+			for k, e := range ferrs {
+				errs[k] = e.Error()
+			}
+			if len(errs) == 0 {
+				res, err := ops.ChangeDomain(r.Context(), h.Core, d, r.PostForm.Get("version"), edits, h.LockWait)
+				if res != nil {
+					v.Changed, v.Reverted, v.Result = res.Changed, res.Reverted, ops.Summarize(res.Rebuild)
+				}
+				switch {
+				case err == nil:
+					h.logger().Info("domain changed", "user", p.id.User, "domain", string(d), "changed", v.Changed)
+					submitted = nil
+					if v.Changed {
+						p.Flash = append(p.Flash, flash{Kind: "success", Text: p.T("domain.applied")})
+					} else {
+						p.Flash = append(p.Flash, flash{Kind: "info", Text: p.T("domain.unchanged")})
+					}
+				case errors.Is(err, ops.ErrBusy):
+					v.Error = p.T("error.busy")
+					status = http.StatusServiceUnavailable
+				case errors.Is(err, pipeline.ErrNotApplied):
+					v.Error = p.T("domain.not_applied", err.Error())
+					status = http.StatusUnprocessableEntity
+				default:
+					errs, v.Error = fieldErrors(err)
+					status = http.StatusUnprocessableEntity
+					if errors.Is(err, ops.ErrConflict) {
+						status = http.StatusConflict
+					}
+					if errors.Is(err, pipeline.ErrUnknownDomain) {
+						status = http.StatusNotFound
+					}
+				}
+			} else {
+				status = http.StatusUnprocessableEntity
+			}
 		}
 	}
 	state, err := ops.LoadDomain(r.Context(), h.Core, d)
@@ -176,6 +219,65 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 		v.Groups = append(v.Groups, gv)
 	}
 	v.Invalid = errorLinks(v.Groups)
+	if tab == ops.TabModules && h.Rules != nil {
+		cur, err := h.Rules.Load(d)
+		if err != nil {
+			h.fail(w, http.StatusInternalServerError, p, err)
+			return
+		}
+		v.RulesVersion = ops.Version(cur)
+		for _, name := range ops.RuleParts {
+			text, _ := ops.RulePart(&cur, name)
+			part := rulePart{Name: name, Label: p.T("rules." + name), Help: p.Opt("rules." + name + ".help"), Text: *text}
+			if t, ok := rulesText[name]; ok {
+				part.Text = t
+			}
+			v.Rules = append(v.Rules, part)
+		}
+	}
 	p.Data = v
 	h.render(w, status, "domain", p)
+}
+
+// saveRules replaces the admin's rules of d from the form (T-6, U-5) and
+// returns the status of the page and, when the rules were not saved, the
+// submitted text to show again.
+func (h *Handler) saveRules(r *http.Request, p *page, v *domainView, d model.Domain) (int, map[string]string) {
+	var after render.AdminRules
+	submitted := map[string]string{}
+	for _, name := range ops.RuleParts {
+		// Browsers send CR LF in a text area; nginx files use LF.
+		text := strings.ReplaceAll(r.PostForm.Get("rules."+name), "\r\n", "\n")
+		submitted[name] = text
+		part, _ := ops.RulePart(&after, name)
+		*part = text
+	}
+	res, err := ops.ChangeAdminRules(r.Context(), h.Core, h.Rules, d, r.PostForm.Get("rules_version"), after, h.LockWait)
+	if res != nil {
+		v.Changed, v.Reverted, v.Result = res.Changed, res.Reverted, ops.Summarize(res.Rebuild)
+	}
+	switch {
+	case err == nil:
+		h.logger().Info("admin rules changed", "user", p.id.User, "domain", string(d), "changed", v.Changed)
+		if v.Changed {
+			p.Flash = append(p.Flash, flash{Kind: "success", Text: p.T("domain.applied")})
+		} else {
+			p.Flash = append(p.Flash, flash{Kind: "info", Text: p.T("domain.unchanged")})
+		}
+		return http.StatusOK, nil
+	case errors.Is(err, ops.ErrBusy):
+		v.Error = p.T("error.busy")
+		return http.StatusServiceUnavailable, submitted
+	case errors.Is(err, ops.ErrConflict):
+		v.Error = err.Error()
+		return http.StatusConflict, submitted
+	case errors.Is(err, pipeline.ErrUnknownDomain):
+		v.Error = err.Error()
+		return http.StatusNotFound, submitted
+	case errors.Is(err, pipeline.ErrNotApplied):
+		v.Error = p.T("domain.not_applied", err.Error())
+	default:
+		v.Error = err.Error()
+	}
+	return http.StatusUnprocessableEntity, submitted
 }

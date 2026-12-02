@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fornex/fngx/internal/adminrules"
 	"github.com/fornex/fngx/internal/i18n"
 	"github.com/fornex/fngx/internal/logs"
 	"github.com/fornex/fngx/internal/ops"
@@ -57,6 +58,9 @@ type Handler struct {
 	Services Services
 	// Logs are the locations of the logs (U-7).
 	Logs logs.Paths
+	// Rules is the store of the admin's rules of each domain (T-6, U-5);
+	// nil hides them.
+	Rules *adminrules.Store
 	// Secret is the key of the form tokens (LoadSecret).
 	Secret []byte
 	// Script is the URL path of the CGI below the session token,
@@ -147,6 +151,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("page") {
 	case "", "server":
 		h.serverPage(w, r, p)
+	case "firewall":
+		h.firewallPage(w, r, p)
+	case "deny":
+		h.denyPage(w, r, p)
 	case "domains":
 		h.domainsPage(w, r, p)
 	case "domain":
@@ -162,8 +170,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// maxForm limits the size of a submitted form.
-const maxForm = 1 << 20
+// maxForm limits the size of a submitted form: the four parts of the
+// admin's rules (adminrules.MaxSize each, percent-encoded) fit.
+const maxForm = 4 << 20
 
 // URL returns the URL of a page with its parameters, below the session
 // token.

@@ -1,5 +1,5 @@
 {{define "domain"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}{{$s := $v.State}}
-<p><a href="{{.URL "domains"}}">{{.T "domain.back"}}</a> · <a href="{{.URL "logs" "domain" (print $s.Domain)}}">{{.T "domain.logs"}}</a></p>
+<p><a href="{{.URL "domains"}}">{{.T "domain.back"}}</a></p>
 <dl class="fngx-facts">
   <dt>{{.T "col.user"}}</dt><dd>{{$s.User}}</dd>
   {{with $s.Row}}
@@ -16,10 +16,14 @@
   </dd>
   {{end}}
 </dl>
+<nav class="fngx-tabs" aria-label="{{.T "tab.label"}}"><ul>
+{{range $v.Tabs}}<li><a href="{{.URL}}"{{if .Current}} aria-current="page" class="active"{{end}}>{{.Label}}</a></li>{{end}}
+</ul></nav>
+{{if eq $v.Tab "firewall"}}<p><a href="{{.URL "deny" "domain" (print $s.Domain)}}">{{.T "domain.deny_link"}}</a></p>{{end}}
 {{if $v.Error}}<div class="alert alert-danger" role="alert"><pre class="fngx-pre">{{$v.Error}}</pre>{{if $v.Reverted}}<p>{{.T "domain.reverted"}}</p>{{end}}</div>{{end}}
 {{template "invalid" (iargs $p $v.Invalid)}}
 {{with $v.Result}}<section aria-labelledby="result"><h2 id="result">{{$p.T "report.title"}}</h2>{{template "summary" (sargs $p .)}}</section>{{end}}
-<form method="post" action="{{.URL "domain" "name" (print $s.Domain)}}" class="fngx-form">
+<form method="post" action="{{.URL "domain" "name" (print $s.Domain) "tab" $v.Tab}}" class="fngx-form">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="version" value="{{$s.Version}}">
 {{range $v.Groups}}
@@ -49,4 +53,27 @@
   <span class="help-block">{{.T "domain.save_help"}}</span>
 </div>
 </form>
+{{if $v.Rules}}
+<section class="fngx-group" aria-labelledby="g-rules">
+<h2 id="g-rules">{{.T "rules.title"}}</h2>
+<p class="help-block">{{.T "rules.help"}}</p>
+<form method="post" action="{{.URL "domain" "name" (print $s.Domain) "tab" $v.Tab}}" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="form" value="rules">
+<input type="hidden" name="rules_version" value="{{$v.RulesVersion}}">
+{{range $v.Rules}}
+<div class="form-group">
+<label for="r-{{.Name}}">{{.Label}}</label>
+<textarea class="form-control fngx-code" id="r-{{.Name}}" name="rules.{{.Name}}" rows="6" spellcheck="false"{{if .Help}} aria-describedby="r-{{.Name}}-help"{{end}}>
+{{.Text}}</textarea>
+{{if .Help}}<p class="help-block" id="r-{{.Name}}-help">{{.Help}}</p>{{end}}
+</div>
+{{end}}
+<div class="fngx-actions">
+  <button type="submit" class="btn btn-primary">{{.T "rules.save"}}</button>
+  <span class="help-block">{{.T "rules.save_help"}}</span>
+</div>
+</form>
+</section>
+{{end}}
 {{template "bottom" .}}{{end}}

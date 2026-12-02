@@ -5,16 +5,20 @@ The plugin adds a section to WHM for the server admin, with these pages:
 - **Server settings** (U-1): the defaults of every domain, and for each
   setting who may change it below the server. What the admin locks, a
   client cannot switch on.
+- **Firewall** (U-3): the defaults of the nginx firewall with their access
+  levels, the server's limits and signature lists, and the addresses
+  blocked on every domain.
 - **Domains** (U-2): every domain, subdomain and addon domain with its
   parked domains, account, mode, PHP version, cache and state; a page per
-  domain changes its mode, PHP version, cache and proxy values.
+  domain, in tabs, changes its mode, PHP version, cache and proxy values,
+  its firewall and blocked addresses (U-3), its nginx modules and the
+  admin's own nginx rules (U-5, T-6).
 - **Services** (U-6): rebuild every domain, reload or restart nginx,
   restart PHP-FPM.
 - **Logs** (U-7): the last lines of the server's logs and of each
   domain's.
 
-The firewall, templates, modules and ModSecurity (U-3 to U-5), the cPanel
-pages for clients (U-8, U-9) and Feature Manager (U-10) come later; see
+Templates and ModSecurity (U-4, S-1 to S-4), the cPanel pages for clients (U-8, U-9) and Feature Manager (U-10) come later; see
 [Next parts](#next-parts).
 
 The interface is in English; other languages are files
@@ -141,9 +145,48 @@ If another operation (a rebuild, a cPanel hook, another change) holds the
 lock for more than 20 seconds, nothing is changed and the page says to try
 again.
 
+The domain page has tabs (customer decision 64), each a form of its own:
+
+- **General**: mode, PHP version, cache, request limits and Apache.
+- **Firewall** (U-3): the domain's switches of the nginx firewall
+  ([firewall.md](firewall.md)) and a link to its blocked addresses. The
+  rates and the signature lists are the server's.
+- **Modules** (U-5): directory listing, hotlink protection, redirects,
+  MP4 and FLV streaming and user directories; below them the admin's own
+  nginx rules of the domain (T-6): a rewrite and an include part for
+  HTTP and for HTTPS, as `fngx rules` shows and sets them. The rules are
+  trusted text: they go into the domain's configuration as they are, and
+  `nginx -t` decides. Rules nginx refuses are not applied and the
+  previous rules are put back (A-5); the page shows nginx's message and
+  keeps the text that was refused in the form.
+- **Logs**: the logs page of the domain.
+
 Blocking a domain and limiting its requests (U-14) are shown on the list
 and the domain page; they are set with `fngx domain block|limit`
 ([domain-state.md](domain-state.md)).
+
+## Firewall (U-3)
+
+The firewall page works like the server settings page: the defaults of
+the per-domain switches with an access level each, and the values nginx
+takes once for the server (the request rates, the zone size, the
+timeouts and keep-alive, and the signature lists). A change is applied by
+a background job that rebuilds every domain. Everything is off after
+installation ([firewall.md](firewall.md)).
+
+**Blocked addresses** (row 26, customer decision 66) has a page of its
+own, for the server's list and, from a domain's firewall tab, for the
+domain's own list. It adds addresses and networks (several at once, one
+per line or separated by spaces or commas), removes the chosen ones and
+searches: by text, or by an address, which finds the networks that hold
+it. At most 1000 entries are shown; a search narrows a longer list.
+Entries are stored in canonical form, so `192.0.2.7/24` becomes
+`192.0.2.0/24`. The server's list (up to 20,000 entries) blocks on every
+domain and is changed by a background job; a domain's list (up to 500)
+is changed at once and rebuilds that domain. A domain without a list of
+its own shows the default it inherits; its first entry starts a list of
+its own. The same changes are made by `fngx firewall deny`
+([firewall.md](firewall.md#command-line)).
 
 ## Services (U-6)
 
@@ -213,7 +256,7 @@ to run again.
 | `/var/lib/fngx/whm/fngx.conf` | the AppConfig file the installer registers |
 | `/var/cpanel/apps/fngx.conf` | cPanel's copy, written by `register_appconfig` |
 | `/var/lib/fngx/whm/secret` | the key of the form tokens |
-| `/var/lib/fngx/whm/jobs/` | background jobs (server settings, rebuilds) |
+| `/var/lib/fngx/whm/jobs/` | background jobs (server settings, firewall, blocked addresses, rebuilds) |
 | `/etc/fngx/locale/` | the admin's language files (optional) |
 
 `register_appconfig` copies the file into `/var/cpanel/apps/` and reloads
@@ -278,12 +321,12 @@ the standard CGI ones.
 
 What the next parts of the interfaces need, and where it goes:
 
-- **More WHM pages (U-3 to U-5).** A page is a handler in `internal/whm`
-  (a `case` in `Handler.ServeHTTP`, a template, a link in the `top`
-  template) and, for settings, a list of fields in `internal/ops`
-  (`ops.Group`). The firewall (U-3) adds the `fw_*` settings and the
-  server's lists; ModSecurity its switches and rule lists. A server-wide
-  operation is a kind of `ops.Job`.
+- **More WHM pages (U-4, ModSecurity).** A page is a handler in
+  `internal/whm` (a `case` in `Handler.ServeHTTP`, a template, a link in
+  the `top` template) and, for settings, a list of fields in
+  `internal/ops` (`ops.Group`); a server page reuses `serverSettings`, a
+  domain tab is a case of `ops.DomainTab`. A server-wide operation is a
+  kind of `ops.Job`.
 - **cPanel pages (U-8, U-9, A-7).** The client's interface runs as the
   client. Root work goes through an AdminBin module
   ([discovery](discovery/cpanel.md#running-privileged-code-adminbin)) that

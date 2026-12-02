@@ -1,0 +1,54 @@
+{{define "deny"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
+{{if $v.Domain}}
+<p><a href="{{.URL "domain" "name" (print $v.Domain) "tab" "firewall"}}">{{.T "domain.back_to"}}</a></p>
+<p class="fngx-intro">{{.T "deny.domain_intro"}}</p>
+{{else}}
+<p><a href="{{.URL "firewall"}}">{{.T "deny.back"}}</a></p>
+<p class="fngx-intro">{{.T "deny.intro"}}</p>
+{{if $v.Active}}<div class="alert alert-info" role="status">{{.T "server.job_active"}} <a href="{{.URL "job" "id" $v.Active.ID}}">{{.T "server.job_link"}}</a></div>{{end}}
+{{end}}
+{{if $v.Error}}<div class="alert alert-danger" role="alert"><pre class="fngx-pre">{{$v.Error}}</pre>{{if $v.Reverted}}<p>{{.T "domain.reverted"}}</p>{{end}}</div>{{end}}
+{{with $v.Result}}<section aria-labelledby="result"><h2 id="result">{{$p.T "report.title"}}</h2>{{template "summary" (sargs $p .)}}</section>{{end}}
+
+<section class="fngx-group" aria-labelledby="deny-add">
+<h2 id="deny-add">{{.T "deny.add_title"}}</h2>
+<form method="post" action="{{.URL "deny" "domain" (print $v.Domain)}}" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="version" value="{{$v.Version}}">
+<input type="hidden" name="action" value="add">
+<label for="deny-text">{{.T "deny.add_label"}}</label>
+<textarea class="form-control" id="deny-text" name="add" rows="4" aria-describedby="deny-help">{{$v.Add}}</textarea>
+<p class="help-block" id="deny-help">{{.T "deny.add_help" (print $v.Limit)}}</p>
+<button type="submit" class="btn btn-primary"{{if and (not $v.Domain) $v.Active}} disabled{{end}}>{{.T "deny.add_button"}}</button>
+</form>
+</section>
+
+<section class="fngx-group" aria-labelledby="deny-list">
+<h2 id="deny-list">{{.T "deny.list_title"}}</h2>
+{{if $v.Inherited}}<p>{{.T "deny.inherited"}}{{if $v.Effective}} {{range $i, $b := $v.Effective}}{{if $i}}, {{end}}<code>{{$b}}</code>{{end}}{{end}}</p>{{end}}
+<form method="get" action="{{.URL ""}}" class="fngx-inline" role="search">
+<input type="hidden" name="page" value="deny">
+{{if $v.Domain}}<input type="hidden" name="domain" value="{{$v.Domain}}">{{end}}
+<label for="deny-q">{{.T "deny.search"}}</label>
+<input class="form-control" type="search" id="deny-q" name="q" value="{{$v.Search}}">
+<button type="submit" class="btn btn-default">{{.T "deny.search_button"}}</button>
+</form>
+<p>{{.T "deny.count" $v.Total}}{{if $v.Search}} {{.T "deny.found" (len $v.List)}}{{end}}</p>
+{{if $v.List}}
+<form method="post" action="{{.URL "deny" "domain" (print $v.Domain)}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="version" value="{{$v.Version}}">
+<input type="hidden" name="action" value="remove">
+<table class="table table-condensed fngx-deny">
+  <thead><tr><th scope="col"><span class="sr-only">{{.T "deny.choose"}}</span></th><th scope="col">{{.T "deny.entry"}}</th></tr></thead>
+  <tbody>
+  {{range $i, $b := $v.List}}<tr><td><input type="checkbox" name="entry" value="{{$b}}" id="e-{{$i}}"></td><td><label for="e-{{$i}}"><code>{{$b}}</code></label></td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{if $v.More}}<p class="help-block">{{.T "deny.more" (len $v.List)}}</p>{{end}}
+<button type="submit" class="btn btn-danger"{{if and (not $v.Domain) $v.Active}} disabled{{end}}>{{.T "deny.remove_button"}}</button>
+</form>
+{{end}}
+</section>
+{{template "bottom" .}}{{end}}
