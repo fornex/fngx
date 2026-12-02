@@ -25,6 +25,7 @@ import (
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/pipeline/fixture"
 	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/services"
 	"github.com/fornex/fngx/internal/whm"
 	"github.com/fornex/fngx/internal/whm/plugin"
 )
@@ -38,11 +39,11 @@ func whmUsage(w io.Writer) {
   %[1]s whm cgi [options]
   %[1]s whm job [options] ID
 
-The WHM pages (U-1, U-2; docs/whm.md). "cgi" serves one request of the
+The WHM pages (U-1 to U-7; docs/whm.md). "cgi" serves one request of the
 WHM plugin as a CGI program; cPanel runs it through the plugin's wrapper,
 which checks the WHM user and adds WHM's header and footer. "job" applies
-a change of the server settings that the server settings page queued; the
-page starts it in the background.
+a background job a page queued (a change of the server settings, a rebuild
+of every domain); the page starts it in the background.
 
 Options:
 `, product.Name)
@@ -130,6 +131,7 @@ func runWHM(args []string, stdout, stderr io.Writer) int {
 		Core: core, Jobs: jobs, ACL: whm.ACL{Resellers: *resellers}, Secret: secret,
 		Script: plugin.Script, LocaleDir: files.locale, LockWait: whmLockWait, Log: logger,
 		StartJob: func(id string) error { return startJob(passed, id) },
+		Services: &whmServices{p: &p, source: *source, log: logger}, Logs: logPaths(),
 	}
 	if err := cgi.Serve(h); err != nil {
 		fmt.Fprintf(stderr, "%s whm cgi: %v\n", product.Name, err)
@@ -228,3 +230,64 @@ func (c *whmCore) PHPVersions(ctx context.Context) ([]model.PHPVersion, error) {
 }
 
 var _ ops.Core = (*whmCore)(nil)
+
+// whmServices is whm.Services on the real nginx and PHP-FPM, with the
+// same bounded wait for the lock as a domain change.
+type whmServices struct {
+	p      *paths
+	source string
+	log    *slog.Logger
+}
+
+func (s *whmServices) nginx() services.Nginx {
+	n := newNginxService(s.p, s.log)
+	n.LockWait = whmLockWait
+	return n
+}
+
+func (s *whmServices) Status(context.Context) whm.ServiceStatus {
+	st := collectStatus(s.p)
+	out := whm.ServiceStatus{Nginx: st.Nginx, PID: st.PID, Live: st.Live, Pending: st.Pending, ApplyError: st.ApplyError}
+	if out.Nginx == "not running" {
+		out.Nginx = "stopped"
+	}
+	return out
+}
+
+func (s *whmServices) PHP(ctx context.Context) ([]phpfpm.VersionStatus, error) {
+	if s.source != "" {
+		return nil, nil
+	}
+	m, err := newPHPManager(phpfpm.DefaultRoot)
+	if err != nil {
+		return nil, err
+	}
+	return m.List(ctx)
+}
+
+func (s *whmServices) ReloadNginx(ctx context.Context) error  { return s.nginx().Reload(ctx) }
+func (s *whmServices) RestartNginx(ctx context.Context) error { return s.nginx().Restart(ctx) }
+
+func (s *whmServices) RestartPHP(ctx context.Context, versions []model.PHPVersion) ([]model.PHPVersion, error) {
+	php, err := newPHPService(s.p, s.log)
+	if err != nil {
+		return nil, err
+	}
+	php.LockWait = whmLockWait
+	var vs []phpfpm.Version
+	for _, v := range versions {
+		pv, err := phpfpm.ParseVersion(v)
+		if err != nil {
+			return nil, err
+		}
+		vs = append(vs, pv)
+	}
+	done, err := php.Restart(ctx, vs)
+	out := make([]model.PHPVersion, 0, len(done))
+	for _, v := range done {
+		out = append(out, v.Name())
+	}
+	return out, err
+}
+
+var _ whm.Services = (*whmServices)(nil)

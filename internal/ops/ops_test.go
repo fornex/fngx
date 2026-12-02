@@ -424,3 +424,38 @@ func TestChanges(t *testing.T) {
 		t.Errorf("Changes = %+v, want both", got)
 	}
 }
+
+// U-6: a rebuild job rebuilds every domain and changes no settings; a
+// job file without a kind is a change of the server settings.
+func TestJobRebuild_U6(t *testing.T) {
+	c := newFakeCore(t)
+	j := Jobs{Dir: t.TempDir()}
+	job, err := j.CreateRebuild("root")
+	if err != nil || job.KindOf() != JobRebuild {
+		t.Fatalf("%+v %v", job, err)
+	}
+	if _, err := j.CreateRebuild("root"); !errors.Is(err, ErrJobActive) {
+		t.Errorf("second job: %v", err)
+	}
+	if err := j.Run(ctx, c, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := j.Load(job.ID)
+	if got.State != JobDone || got.Result.Changed || got.Result.Summary == nil || !c.targets[0].All {
+		t.Errorf("job %+v %+v %v", got, got.Result, c.targets)
+	}
+	if _, err := c.st.LoadServer(); err == nil {
+		t.Error("a rebuild wrote the server file")
+	}
+	c.fail = errors.New("nginx -t failed")
+	job2, _ := j.CreateRebuild("root")
+	if err := j.Run(ctx, c, job2.ID); err == nil {
+		t.Error("failed rebuild reported done")
+	}
+	if got, _ := j.Load(job2.ID); got.State != JobFailed {
+		t.Errorf("failed rebuild = %+v", got)
+	}
+	if (&Job{}).KindOf() != JobServer {
+		t.Error("empty kind is not a server change")
+	}
+}

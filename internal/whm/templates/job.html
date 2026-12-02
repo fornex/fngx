@@ -1,5 +1,5 @@
 {{define "job"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}{{$j := $v.Job}}
-<p><a href="{{.URL "server"}}">{{.T "job.back"}}</a></p>
+<p><a href="{{$v.Back}}">{{.T (printf "job.back.%s" $v.Kind)}}</a></p>
 <div class="fngx-job" data-poll="{{if $v.Running}}{{$v.PollURL}}{{end}}">
 <p role="status" class="fngx-job-state fngx-job-{{$j.State}}">
   <strong>{{.T (printf "job.state.%s" $j.State)}}</strong>
@@ -10,15 +10,17 @@
   <dt>{{.T "job.created"}}</dt><dd>{{$j.Created.UTC.Format "2006-01-02 15:04:05 UTC"}}</dd>
   {{if $j.Finished}}<dt>{{.T "job.finished"}}</dt><dd>{{time $j.Finished}}</dd>{{end}}
 </dl>
+{{if $v.Changes}}
 <h2>{{.T "job.changes"}}</h2>
 <table class="table table-condensed">
   <thead><tr><th scope="col">{{.T "col.setting"}}</th><th scope="col">{{.T "job.new_value"}}</th></tr></thead>
   <tbody>{{range $v.Changes}}<tr><td>{{.Label}}</td><td><code>{{.Value}}</code></td></tr>{{end}}</tbody>
 </table>
+{{end}}
 {{with $j.Result}}
 <h2>{{$p.T "report.title"}}</h2>
 {{if .Error}}<div class="alert alert-danger" role="alert"><pre class="fngx-pre">{{.Error}}</pre>{{if .Reverted}}<p>{{$p.T "job.reverted"}}</p>{{end}}</div>{{end}}
-{{if and (not .Error) (not .Changed)}}<p>{{$p.T "job.nothing_changed"}}</p>{{end}}
+{{if and (not .Error) (not .Changed) (eq $v.Kind "server")}}<p>{{$p.T "job.nothing_changed"}}</p>{{end}}
 {{with .Summary}}{{template "summary" (sargs $p .)}}{{end}}
 {{end}}
 </div>

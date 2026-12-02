@@ -22,6 +22,8 @@
   <ul>
     <li><a href="{{.URL "server"}}"{{if eq .Nav "server"}} aria-current="page" class="active"{{end}}>{{.T "nav.server"}}</a></li>
     <li><a href="{{.URL "domains"}}"{{if eq .Nav "domains"}} aria-current="page" class="active"{{end}}>{{.T "nav.domains"}}</a></li>
+    <li><a href="{{.URL "services"}}"{{if eq .Nav "services"}} aria-current="page" class="active"{{end}}>{{.T "nav.services"}}</a></li>
+    <li><a href="{{.URL "logs"}}"{{if eq .Nav "logs"}} aria-current="page" class="active"{{end}}>{{.T "nav.logs"}}</a></li>
   </ul>
 </nav>
 {{range .Flash}}<div class="alert alert-{{.Kind}}" role="{{if eq .Kind "danger"}}alert{{else}}status{{end}}">{{.Text}}</div>

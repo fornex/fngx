@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fornex/fngx/internal/i18n"
+	"github.com/fornex/fngx/internal/logs"
 	"github.com/fornex/fngx/internal/ops"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -46,12 +47,16 @@ var (
 	TitleHeader = http.CanonicalHeaderKey("X-" + product.Name + "-Title")
 )
 
-// Handler serves the WHM pages (U-1, U-2). One CGI process serves one
+// Handler serves the WHM pages (U-1 to U-7). One CGI process serves one
 // request.
 type Handler struct {
 	Core ops.Core
 	Jobs ops.Jobs
 	ACL  ACL
+	// Services controls nginx and PHP-FPM (U-6).
+	Services Services
+	// Logs are the locations of the logs (U-7).
+	Logs logs.Paths
 	// Secret is the key of the form tokens (LoadSecret).
 	Secret []byte
 	// Script is the URL path of the CGI below the session token,
@@ -148,6 +153,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.domainPage(w, r, p)
 	case "job":
 		h.jobPage(w, r, p)
+	case "services":
+		h.servicesPage(w, r, p)
+	case "logs":
+		h.logsPage(w, r, p)
 	default:
 		http.NotFound(w, r)
 	}
