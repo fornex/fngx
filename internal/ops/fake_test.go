@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
@@ -44,6 +45,10 @@ type fakeCore struct {
 	lock chan struct{}
 	// fail makes the rebuild not apply.
 	fail error
+	// beforeChange is how long the pipeline works under the lock before
+	// it calls the change function (it reads the domain's owner and
+	// settings first).
+	beforeChange time.Duration
 	// targets records every Change target.
 	targets []pipeline.Target
 }
@@ -93,11 +98,25 @@ func (c *fakeCore) Change(ctx context.Context, t pipeline.Target, change pipelin
 	}
 	defer func() { c.lock <- struct{}{} }()
 	c.targets = append(c.targets, t)
+	if c.beforeChange > 0 {
+		time.Sleep(c.beforeChange)
+	}
 	undo, err := change(c.st)
 	if err != nil {
 		return res, err
 	}
 	res.Changed = undo != nil
+	// The rebuild runs with ctx: cancelled, it does not apply and the
+	// change is undone, as in the pipeline.
+	if ctx.Err() != nil {
+		if res.Changed {
+			if uerr := undo(c.st); uerr != nil {
+				return res, uerr
+			}
+			res.Reverted = true
+		}
+		return res, fmt.Errorf("%w: %w", pipeline.ErrNotApplied, ctx.Err())
+	}
 	res.Rebuild = &pipeline.Report{ID: "op1", Target: fmt.Sprint(t), Applied: c.fail == nil, Reloaded: c.fail == nil}
 	for _, d := range t.Domains {
 		o := pipeline.OutcomeApplied

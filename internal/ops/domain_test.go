@@ -202,21 +202,40 @@ func TestPage(t *testing.T) {
 // review).
 func TestChangeDomainBusyRace(t *testing.T) {
 	c := newFakeCore(t)
+	c.beforeChange = 30 * time.Microsecond
 	d := model.Domain("alice.example")
 	for i := range 200 {
 		st, _ := LoadDomain(ctx, c, d)
-		mode := []string{`"nginx"`, `"proxy"`}[i%2]
-		res, err := ChangeDomain(ctx, c, d, st.Version, []Edit{{Key: "mode", Value: json.RawMessage(mode)}}, time.Duration(i%3)*time.Microsecond)
+		before := *st.Layer.Mode
+		// Always ask for the other mode, so that a change shows; asking
+		// for the mode the domain already has would look applied after a
+		// busy run.
+		want := model.ModeNginx
+		if before == model.ModeNginx {
+			want = model.ModeProxy
+		}
+		wait := time.Duration(i%4) * 50 * time.Microsecond
+		if i%2 == 1 {
+			// Another operation holds the lock and lets it go around the
+			// moment the wait ends, so the timer and the lock race.
+			<-c.lock
+			time.AfterFunc(wait+time.Duration(i%3-1)*20*time.Microsecond, func() { c.lock <- struct{}{} })
+		}
+		res, err := ChangeDomain(ctx, c, d, st.Version, []Edit{{Key: "mode", Value: json.RawMessage(`"` + want + `"`)}}, wait)
+		if i%2 == 1 && errors.Is(err, ErrBusy) {
+			// Let the other operation finish before the next run.
+			<-c.lock
+			c.lock <- struct{}{}
+		}
 		layer, _ := c.st.LoadDomain(d)
-		applied := string(*layer.Mode) == strings.Trim(mode, `"`)
 		switch {
 		case err == nil:
-			if !applied {
-				t.Fatalf("run %d: success but mode %s", i, *layer.Mode)
+			if *layer.Mode != want || !res.Changed {
+				t.Fatalf("run %d: success but mode %s, changed %v", i, *layer.Mode, res.Changed)
 			}
 		case errors.Is(err, ErrBusy):
-			if res.Changed || applied {
-				t.Fatalf("run %d: busy but changed", i)
+			if res.Changed || *layer.Mode != before {
+				t.Fatalf("run %d: busy but changed (mode %s -> %s, changed %v)", i, before, *layer.Mode, res.Changed)
 			}
 		default:
 			t.Fatalf("run %d: %v", i, err)
