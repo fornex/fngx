@@ -234,7 +234,7 @@ func TestSocketPath(t *testing.T) {
 	if len(p) > maxSocketPath || !strings.HasPrefix(p, "/run/fngx-php-fpm/ea-php83/") || p != socketPath(DefaultRunDir, v, long) {
 		t.Errorf("long: %s (%d)", p, len(p))
 	}
-	if e := errorLog("/home/alice", "example.com"); e != "/home/alice/logs/example_com.php.error.log" {
+	if e := ErrorLog("/home/alice", "example.com"); e != "/home/alice/logs/example_com.php.error.log" {
 		t.Errorf("error log %s", e)
 	}
 }
@@ -738,5 +738,50 @@ func TestRemoveHalfRemoved(t *testing.T) {
 	v, _ := ParseVersion("ea-php83")
 	if err := r.m.Remove(ctx, v, false); err != nil || r.has("/etc/fngx/php-fpm/ea-php83") {
 		t.Fatalf("remove: %v", err)
+	}
+}
+
+// U-6: a restart tests the configuration first and leaves a master alone
+// when its pools fail the test; a version without pools is skipped.
+func TestRestart_U6(t *testing.T) {
+	r := newRig(t, "ea-php83", "alt-php83", "ea-php82")
+	v83, _ := ParseVersion("ea-php83")
+	alt, _ := ParseVersion("alt-php83")
+	v82, _ := ParseVersion("ea-php82")
+	r.write("/etc/fngx/php-fpm/ea-php83/pool.d/a.com.conf", "[a.com]")
+	r.write("/etc/fngx/php-fpm/alt-php83/pool.d/b.com.conf", "[b.com]\nbad_directive = 1")
+	r.run.active[Unit(v83)] = true
+	r.run.active[Unit(alt)] = true
+
+	if err := r.m.Restart(ctx, v83); err != nil {
+		t.Fatal(err)
+	}
+	if r.run.count("systemctl restart fngx-php-fpm@ea-php83.service") != 1 {
+		t.Errorf("calls %v", r.run.calls)
+	}
+	if err := r.m.Restart(ctx, alt); err == nil || !strings.Contains(err.Error(), "bad_directive") {
+		t.Errorf("broken pool: %v", err)
+	}
+	if r.run.count("systemctl restart fngx-php-fpm@alt-php83.service") != 0 {
+		t.Error("broken master restarted")
+	}
+	if err := r.m.Restart(ctx, v82); !errors.Is(err, ErrNoPools) {
+		t.Errorf("no pools: %v", err)
+	}
+	v74, _ := ParseVersion("ea-php74")
+	if err := r.m.Restart(ctx, v74); err == nil || !strings.Contains(err.Error(), "not set up") {
+		t.Errorf("not set up: %v", err)
+	}
+
+	r.run.calls = nil
+	done, err := r.m.RestartAll(ctx)
+	if err == nil || !strings.Contains(err.Error(), "alt-php83") {
+		t.Errorf("RestartAll error %v", err)
+	}
+	if len(done) != 1 || done[0] != v83 {
+		t.Errorf("restarted %v", done)
+	}
+	if r.run.count("systemctl restart") != 1 {
+		t.Errorf("calls %v", r.run.calls)
 	}
 }

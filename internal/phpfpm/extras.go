@@ -65,7 +65,7 @@ func (m *Manager) Domain(ctx context.Context, u model.User, d pipeline.Domain, e
 	php := eff.PHP
 	admin := slices.Clone(php.AdminINI)
 	if !hasINI(admin, "error_log") {
-		admin = append(admin, model.INIEntry("error_log="+errorLog(acct.Home, d.Name)))
+		admin = append(admin, model.INIEntry("error_log="+ErrorLog(acct.Home, d.Name)))
 	}
 	if !hasINI(admin, "log_errors") {
 		admin = append(admin, "log_errors=on")

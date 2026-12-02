@@ -404,6 +404,56 @@ func (m *Manager) restartActive(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// ErrNoPools is returned by Restart for a version without pools: its
+// master is stopped, and php-fpm refuses to start without a pool.
+var ErrNoPools = errors.New("no domain uses this version, so its master is stopped")
+
+// Restart restarts the master of v (U-6): the configuration is tested
+// with "php-fpm -t" first, so that a broken pool does not stop a running
+// master that still serves the other domains. Unlike the reload the
+// pipeline does, a restart ends the requests in progress.
+func (m *Manager) Restart(ctx context.Context, v Version) error {
+	if !m.IsSetUp(v) {
+		return fmt.Errorf("%s is not set up; run \"%s php add %s\"", v, product.Name, v)
+	}
+	pools, err := m.pools(v)
+	if err != nil {
+		return err
+	}
+	if len(pools) == 0 {
+		return fmt.Errorf("%s: %w", v, ErrNoPools)
+	}
+	if err := m.test(ctx, v); err != nil {
+		return err
+	}
+	if _, err := m.cfg.Run.Run(ctx, "systemctl", "restart", Unit(v)); err != nil {
+		return fmt.Errorf("restart %s: %w", Unit(v), err)
+	}
+	m.log.Info("master restarted", "version", v.String(), "pools", len(pools))
+	return nil
+}
+
+// RestartAll restarts the master of every set-up version that has pools
+// (U-6); versions without pools are skipped. Every version is tried.
+func (m *Manager) RestartAll(ctx context.Context) (restarted []Version, err error) {
+	versions, err := m.setUp()
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
+	for _, v := range versions {
+		err := m.Restart(ctx, v)
+		switch {
+		case errors.Is(err, ErrNoPools):
+		case err != nil:
+			errs = append(errs, err)
+		default:
+			restarted = append(restarted, v)
+		}
+	}
+	return restarted, errors.Join(errs...)
+}
+
 func (m *Manager) active(ctx context.Context, v Version) bool {
 	_, err := m.cfg.Run.Run(ctx, "systemctl", "is-active", "--quiet", Unit(v))
 	return err == nil

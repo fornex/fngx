@@ -122,11 +122,11 @@ func socketPath(runDir string, v Version, d model.Domain) string {
 	return path.Join(runDir, v.String(), hex.EncodeToString(sum[:16])+".sock")
 }
 
-// errorLog is the PHP error log of a domain: the place cPanel's own pools
+// ErrorLog is the PHP error log of a domain: the place cPanel's own pools
 // use, <home>/logs/<domain with '.' replaced by '_'>.php.error.log
 // (php_admin_value_error_log in "Configuration Values of PHP-FPM",
 // https://docs.cpanel.net/knowledge-base/php-fpm/configuration-values-of-php-fpm/).
-func errorLog(home string, d model.Domain) string {
+func ErrorLog(home string, d model.Domain) string {
 	return path.Join(home, "logs", strings.ReplaceAll(string(d), ".", "_")+".php.error.log")
 }
 

@@ -141,16 +141,21 @@ func runWHM(args []string, stdout, stderr io.Writer) int {
 // whmLogger writes to the operation journal (N-9), or to stderr when the
 // journal cannot be opened, so that a page still works.
 func whmLogger(path string, stderr io.Writer) (*slog.Logger, func()) {
+	return journalLogger(path, stderr, "whm")
+}
+
+// journalLogger is a logger of component on the operation journal.
+func journalLogger(path string, stderr io.Writer, component string) (*slog.Logger, func()) {
 	_, f, err := apply.OpenLog(path)
 	if err != nil {
-		return slog.New(slog.NewJSONHandler(stderr, nil)).With("component", "whm"), func() {}
+		return slog.New(slog.NewJSONHandler(stderr, nil)).With("component", component), func() {}
 	}
 	w, ok := f.(io.Writer)
 	if !ok {
 		_ = f.Close()
-		return slog.New(slog.NewJSONHandler(stderr, nil)).With("component", "whm"), func() {}
+		return slog.New(slog.NewJSONHandler(stderr, nil)).With("component", component), func() {}
 	}
-	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})).With("component", "whm"), func() { _ = f.Close() }
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})).With("component", component), func() { _ = f.Close() }
 }
 
 // startJob runs "whm job ID" as a process of its own session, so that it
