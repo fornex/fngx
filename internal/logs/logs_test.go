@@ -113,7 +113,7 @@ func TestDomainLogs_U7(t *testing.T) {
 	})
 	var ids []string
 	for _, l := range list {
-		ids = append(ids, l.ID+"="+l.Path)
+		ids = append(ids, l.ID+"="+l.File())
 	}
 	want := []string{
 		"access:0=/etc/apache2/logs/domlogs/example.com", "access:1=/etc/apache2/logs/domlogs/example.com-ssl_log",
@@ -125,8 +125,10 @@ func TestDomainLogs_U7(t *testing.T) {
 	ne, _ := Find(list, "nginx-error")
 	for l, want := range map[string]bool{
 		`2026/12/02 10:00:00 [error] 1#1: *5 open() "/x" failed, client: 192.0.2.1, server: example.com, request: "GET / HTTP/1.1", host: "www.example.com"`: true,
-		`... host: "example.com.evil"`:     false,
-		`... host: "other.example"`:        false,
+		`..., request: "GET / HTTP/1.1", host: "Example.COM:8080", referrer: "https://other.example/"`:                                                       true,
+		`..., host: "[::1]:80"`:            false,
+		`..., host: "example.com.evil"`:    false,
+		`..., host: "other.example"`:       false,
 		`... server: example.com, no host`: false,
 	} {
 		if ne.Match(l) != want {
@@ -136,5 +138,65 @@ func TestDomainLogs_U7(t *testing.T) {
 	srv := p.Server([]model.PHPVersion{"ea-php83", "../x"})
 	if l, ok := Find(srv, "php-fpm:ea-php83"); !ok || l.Path != "/var/log/fngx/php-fpm-ea-php83.log" || len(srv) != 5 {
 		t.Errorf("server logs %v", srv)
+	}
+}
+
+// A line an account wrote cannot reach a terminal with control characters.
+func TestClean(t *testing.T) {
+	if got := Clean("a\x1b[31mb\tc\x00d\u009be\xff"); got != "a\uFFFD[31mb\tc\uFFFDd\uFFFDe\uFFFD" {
+		t.Errorf("%q", got)
+	}
+}
+
+// A window that starts at the beginning of a line keeps that line.
+func TestTailWindowBoundary(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "log")
+	write(t, p, "old\n"+strings.Repeat("x", MaxBytes-1)+"\n")
+	res, err := Tail(p, Query{Lines: 100}, nil)
+	if err != nil || !res.Partial || len(res.Lines) != 1 || len(res.Lines[0]) < MaxLineBytes {
+		t.Fatalf("%v %+v", err, res)
+	}
+	write(t, p, "old\nnew\n"+strings.Repeat("y", MaxBytes-5)+"\n")
+	res, _ = Tail(p, Query{Lines: 100}, nil)
+	if len(res.Lines) != 2 || res.Lines[0] != "new" {
+		t.Errorf("%d %.20q", len(res.Lines), res.Lines[0])
+	}
+}
+
+// A domain's PHP log is read inside the home directory: a directory link
+// out of it and a hard link to another file are refused.
+func TestTailInsideHome(t *testing.T) {
+	base := t.TempDir()
+	home, outside := filepath.Join(base, "home"), filepath.Join(base, "outside")
+	write(t, filepath.Join(outside, "example_com.php.error.log"), "secret\n")
+	if err := os.MkdirAll(home, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(home, "logs")); err != nil {
+		t.Fatal(err)
+	}
+	php, ok := Find(DefaultPaths().Domain(Domain{Name: "example.com", Home: home}), "php")
+	if !ok {
+		t.Fatal("no php log")
+	}
+	if res, err := php.Tail(Query{Lines: 100}); err == nil && !res.Missing {
+		t.Errorf("link out of home followed: %+v", res)
+	}
+	if err := os.Remove(filepath.Join(home, "logs")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, "logs", "x"), "")
+	if err := os.Link(filepath.Join(outside, "example_com.php.error.log"), php.File()); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := php.Tail(Query{Lines: 100}); err == nil {
+		t.Errorf("hard link read: %+v", res)
+	}
+	if err := os.Remove(php.File()); err != nil {
+		t.Fatal(err)
+	}
+	write(t, php.File(), "PHP Warning\n")
+	if res, err := php.Tail(Query{Lines: 100}); err != nil || len(res.Lines) != 1 {
+		t.Errorf("own log: %+v %v", res, err)
 	}
 }

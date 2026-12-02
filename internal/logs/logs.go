@@ -8,9 +8,12 @@
 //
 // Only the end of a file is read, at most MaxBytes, so a large log costs
 // no more than a small one. Files are opened without following a symbolic
-// link in the last component and must be regular files: a domain's PHP
-// log is in the owner's home directory, and a FIFO or a device there must
-// not block or feed the reader.
+// link in the last component and must be regular files with one link: a
+// domain's PHP log is in the owner's home directory, which is opened as
+// an os.Root so that no link leads out of it, and a FIFO, a device or a
+// hard link to another file there must not block or feed the reader.
+// Control characters are replaced, since the lines may come from an
+// account's code and the command line prints them to root's terminal.
 package logs
 
 import (
@@ -83,7 +86,39 @@ type Result struct {
 // Tail returns the last lines of the file at p that match q and the
 // implicit filter match (nil takes every line).
 func Tail(p string, q Query, match func(string) bool) (*Result, error) {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0) //nolint:gosec // p comes from the log list (fixed paths or files in a domlogs directory), never from a request
+	return Log{Path: p, Match: match}.Tail(q)
+}
+
+// openFlags open a log without following a symbolic link in the last
+// component and without blocking on a FIFO.
+const openFlags = os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_CLOEXEC
+
+// open opens the file of l: Path, or with Root the file Path inside Root,
+// where no symbolic link may lead out of Root.
+func (l Log) open() (*os.File, error) {
+	if l.Root == "" {
+		return os.OpenFile(l.Path, openFlags, 0)
+	}
+	root, err := os.OpenRoot(l.Root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.OpenFile(l.Path, openFlags, 0)
+}
+
+// File is the full path of the file of l.
+func (l Log) File() string {
+	if l.Root != "" {
+		return filepath.Join(l.Root, l.Path)
+	}
+	return l.Path
+}
+
+// Tail returns the last lines of l that match q and l.Match.
+func (l Log) Tail(q Query) (*Result, error) {
+	p, match := l.File(), l.Match
+	f, err := l.open()
 	if errors.Is(err, fs.ErrNotExist) {
 		return &Result{Missing: true}, nil
 	}
@@ -98,15 +133,23 @@ func Tail(p string, q Query, match func(string) bool) (*Result, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: not a regular file", p)
 	}
+	// A second hard link may be another file of the system that the owner
+	// of the directory linked here.
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		return nil, fmt.Errorf("%s: has %d hard links", p, st.Nlink)
+	}
 	res := &Result{Size: fi.Size(), ModTime: fi.ModTime()}
 	off := max(fi.Size()-MaxBytes, 0)
 	res.Partial = off > 0
-	data, err := io.ReadAll(io.NewSectionReader(f, off, fi.Size()-off))
+	// One byte before the window says whether its first line is whole.
+	start := max(off-1, 0)
+	data, err := io.ReadAll(io.NewSectionReader(f, start, fi.Size()-start))
 	if err != nil {
 		return nil, err
 	}
 	if off > 0 {
-		// The first line is probably cut.
+		// Drop the line the window cuts; a window that starts a line
+		// keeps it, since the byte before it is the newline.
 		if i := strings.IndexByte(string(data), '\n'); i >= 0 {
 			data = data[i+1:]
 		}
@@ -128,18 +171,34 @@ func Tail(p string, q Query, match func(string) bool) (*Result, error) {
 		if len(l) > MaxLineBytes {
 			l = l[:MaxLineBytes] + " …"
 		}
-		res.Lines = append(res.Lines, strings.ToValidUTF8(l, "�"))
+		res.Lines = append(res.Lines, Clean(l))
 	}
 	slices.Reverse(res.Lines)
 	return res, nil
+}
+
+// Clean makes a line safe to show: invalid UTF-8 and control characters
+// other than a tab become U+FFFD, so that a line an account wrote cannot
+// send escape sequences to a terminal.
+func Clean(l string) string {
+	return strings.Map(func(r rune) rune {
+		if (r < 0x20 && r != '\t') || (r >= 0x7f && r < 0xa0) {
+			return utf8.RuneError
+		}
+		return r
+	}, strings.ToValidUTF8(l, "\uFFFD"))
 }
 
 // Log is one log a page offers.
 type Log struct {
 	// ID names the log in a request and in translations ("nginx-error",
 	// "php-fpm:ea-php83", "access:0").
-	ID   string
+	ID string
+	// Path is the file; with Root it is relative to Root.
 	Path string
+	// Root, if set, is a directory the file must stay in: its parts may
+	// belong to an account, so no symbolic link may lead out of it.
+	Root string
 	// Arg is the variable part of the name (the PHP version).
 	Arg string
 	// Match is the implicit filter; nil takes every line.
@@ -222,22 +281,41 @@ func (p Paths) Domain(d Domain) []Log {
 		out = append(out, Log{ID: fmt.Sprintf("access:%d", n), Arg: path.Base(a), Path: a})
 		n++
 	}
-	var hosts []string
+	hosts := map[string]bool{}
 	for _, name := range append([]model.Domain{d.Name}, d.Names...) {
-		hosts = append(hosts, `host: "`+string(name)+`"`)
+		hosts[strings.ToLower(string(name))] = true
 	}
 	out = append(out, Log{ID: "nginx-error", Path: filepath.Join(p.NginxDir, "error.log"), Match: func(l string) bool {
-		for _, h := range hosts {
-			if strings.Contains(l, h) {
-				return true
-			}
-		}
-		return false
+		return hosts[errorHost(l)]
 	}})
 	if h := d.Home; h != "" && path.IsAbs(h) && path.Clean(h) == h {
-		out = append(out, Log{ID: "php", Path: phpfpm.ErrorLog(h, d.Name)})
+		// The log is in a directory the account owns, so it is opened
+		// inside the home directory: a link there may not lead out.
+		rel, err := filepath.Rel(h, phpfpm.ErrorLog(h, d.Name))
+		if err == nil && filepath.IsLocal(rel) {
+			out = append(out, Log{ID: "php", Root: h, Path: rel})
+		}
 	}
 	return out
+}
+
+// errorHost returns the host of a line of nginx's error log: the Host
+// header as the client sent it, in lower case and without a port.
+func errorHost(l string) string {
+	const key = `, host: "`
+	i := strings.LastIndex(l, key)
+	if i < 0 {
+		return ""
+	}
+	h, _, ok := strings.Cut(l[i+len(key):], `"`)
+	if !ok {
+		return ""
+	}
+	h = strings.ToLower(h)
+	if j := strings.LastIndexByte(h, ':'); j >= 0 && !strings.Contains(h[j:], "]") {
+		h = h[:j]
+	}
+	return h
 }
 
 // allowed reports whether a is a file directly in one of the domlogs

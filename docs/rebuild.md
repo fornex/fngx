@@ -84,8 +84,10 @@ virtual host files name them (the `combined` customlog targets, such as
 `/etc/apache2/logs/domlogs/<domain>` and `<domain>-ssl_log`; only files in
 a domlogs directory are read), the lines of nginx's error log whose
 `host` is one of the domain's names, and the PHP error log of nginx mode
-(`<home>/logs/<domain with _>.php.error.log`). A log is opened without
-following a final symbolic link and must be a regular file.
+(`<home>/logs/<domain with _>.php.error.log`, opened inside the home
+directory so that no link leads out of it). A log is opened without
+following a final symbolic link and must be a regular file with a single
+link; control characters in its lines are replaced.
 
 The access logs are written by Apache, so in nginx mode, and for the
 static files nginx serves in hybrid mode, they lack the requests nginx

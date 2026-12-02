@@ -88,7 +88,7 @@ func (h *Handler) logsPage(w http.ResponseWriter, r *http.Request, p *page) {
 		return
 	}
 	v.Log = l
-	res, err := logs.Tail(l.Path, v.Query, l.Match)
+	res, err := l.Tail(v.Query)
 	if err != nil {
 		v.Problem = err.Error()
 	}

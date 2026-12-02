@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -248,7 +249,8 @@ func (s *whmServices) nginx() services.Nginx {
 func (s *whmServices) Status(context.Context) whm.ServiceStatus {
 	st := collectStatus(s.p)
 	out := whm.ServiceStatus{Nginx: st.Nginx, PID: st.PID, Live: st.Live, Pending: st.Pending, ApplyError: st.ApplyError}
-	if out.Nginx == "not running" {
+	// A stale PID file also means nginx is not running.
+	if strings.HasPrefix(out.Nginx, "not running") {
 		out.Nginx = "stopped"
 	}
 	return out

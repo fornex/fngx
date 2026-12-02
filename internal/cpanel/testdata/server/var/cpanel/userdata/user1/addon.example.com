@@ -1,4 +1,8 @@
 ---
+customlog:
+  -
+    format: combined
+    target: /etc/apache2/logs/domlogs/addon.example.com
 documentroot: /home/user1/public_html/example.org
 group: user1
 hascgi: '0'

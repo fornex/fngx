@@ -104,7 +104,7 @@ func TestLogsCommand_U7(t *testing.T) {
 		p.NginxDir = dir
 		return p
 	}
-	if err := os.WriteFile(filepath.Join(dir, "error.log"), []byte("one host: \"b.test\"\ntwo host: \"www.a.test\"\nthree host: \"a.test\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "error.log"), []byte("one, host: \"b.test\"\ntwo, host: \"www.a.test\"\nthree, host: \"a.test\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
@@ -112,11 +112,11 @@ func TestLogsCommand_U7(t *testing.T) {
 		t.Fatalf("list: %d %s %s", code, out.String(), errOut.String())
 	}
 	out.Reset()
-	if code := Run(append([]string{"logs", "-n", "1"}, append(e.args, "nginx-error")...), &out, &errOut); code != ExitOK || out.String() != "three host: \"a.test\"\n" {
+	if code := Run(append([]string{"logs", "-n", "1"}, append(e.args, "nginx-error")...), &out, &errOut); code != ExitOK || out.String() != "three, host: \"a.test\"\n" {
 		t.Fatalf("show: %d %q %s", code, out.String(), errOut.String())
 	}
 	out.Reset()
-	if code := Run(append([]string{"logs", "-domain", "a.test", "-grep", "WWW"}, append(e.args, "nginx-error")...), &out, &errOut); code != ExitOK || out.String() != "two host: \"www.a.test\"\n" {
+	if code := Run(append([]string{"logs", "-domain", "a.test", "-grep", "WWW"}, append(e.args, "nginx-error")...), &out, &errOut); code != ExitOK || out.String() != "two, host: \"www.a.test\"\n" {
 		t.Fatalf("domain: %d %q %s", code, out.String(), errOut.String())
 	}
 	out.Reset()

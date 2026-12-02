@@ -18,8 +18,9 @@ func TestAccessLogs_U7(t *testing.T) {
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("example.com: %v, %v", got, err)
 	}
-	if _, err := s.AccessLogs(ctx, "user1", "example.org"); err != nil {
-		t.Errorf("addon: %v", err)
+	got, err = s.AccessLogs(ctx, "user1", "example.org")
+	if err != nil || !slices.Equal(got, []string{"/etc/apache2/logs/domlogs/addon.example.com"}) {
+		t.Errorf("addon: %v, %v", got, err)
 	}
 	if _, err := s.AccessLogs(ctx, "user1", "other.example"); err == nil {
 		t.Error("foreign domain accepted")

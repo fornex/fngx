@@ -8,6 +8,7 @@ import (
 
 	"github.com/fornex/fngx/internal/logs"
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/pipeline"
 )
 
 // AccessLogSource is a cPanel data source that knows the access logs of a
@@ -47,7 +48,7 @@ func DomainLogs(ctx context.Context, c Core, d model.Domain) (logs.Domain, error
 		}
 	}
 	if !found {
-		return out, fmt.Errorf("%s is not in the cPanel data of account %s", d, u)
+		return out, fmt.Errorf("%w: %s is not a domain of account %s (an alias or a parked name has the logs of its domain)", pipeline.ErrNotFound, d, u)
 	}
 	if a, ok := src.(AccessLogSource); ok {
 		if out.AccessLogs, err = a.AccessLogs(ctx, u, d); err != nil {

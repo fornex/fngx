@@ -188,7 +188,7 @@ func TestLogsPage_U7(t *testing.T) {
 	r := newRig(t)
 	withServices(r)
 	dir := withLogs(t, r)
-	lines := "a host: \"alice.example\"\nb <script> host: \"bob.example\"\nc host: \"www.alice.example\"\n"
+	lines := "a, host: \"alice.example\"\nb <script>, host: \"bob.example\"\nc, host: \"WWW.Alice.example:443\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "error.log"), []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -197,18 +197,18 @@ func TestLogsPage_U7(t *testing.T) {
 		t.Fatalf("status %d\n%s", w.Code, w.Body)
 	}
 	mustContain(t, w.Body.String(), "nginx: errors", "PHP-FPM ea-php83", "PHP-FPM ea-php82",
-		"b &lt;script&gt; host", `<option value="200" selected>`)
+		"b &lt;script&gt;, host", `<option value="200" selected>`)
 	if strings.Contains(w.Body.String(), "ea-php74") {
 		t.Error("a version not set up is listed")
 	}
 	w = r.get("page=logs&log=nginx-error&lines=100&q=ALICE")
 	body := w.Body.String()
-	if strings.Contains(body, "bob.example") || !strings.Contains(body, "a host") || !strings.Contains(body, "c host") {
+	if strings.Contains(body, "bob.example") || !strings.Contains(body, "a, host") || !strings.Contains(body, "c, host") {
 		t.Errorf("filter:\n%s", body)
 	}
 	w = r.get("page=logs&domain=alice.example&log=nginx-error")
 	body = w.Body.String()
-	mustContain(t, body, "<title>Logs of alice.example</title>", "a host", "c host", "Back to the domain", `name="domain" value="alice.example"`)
+	mustContain(t, body, "<title>Logs of alice.example</title>", "a, host", "c, host", "Back to the domain", `name="domain" value="alice.example"`)
 	if strings.Contains(body, "bob.example") {
 		t.Error("another domain's line shown")
 	}

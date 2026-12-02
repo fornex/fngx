@@ -17,7 +17,7 @@
 <button type="submit" class="btn btn-primary">{{.T "logs.show"}}</button>
 </form>
 <p class="help-block">{{.T "logs.help"}}</p>
-<p><code>{{$v.Log.Path}}</code>{{if $v.Log.Match}} <span class="text-muted">{{.T "logs.host_filter"}}</span>{{end}}</p>
+<p><code>{{$v.Log.File}}</code>{{if $v.Log.Match}} <span class="text-muted">{{.T "logs.host_filter"}}</span>{{end}}</p>
 {{if $v.Problem}}<div class="alert alert-warning" role="alert">{{$v.Problem}}</div>
 {{else}}{{with $v.Result}}
 {{if .Missing}}<p>{{$p.T "logs.missing"}}</p>

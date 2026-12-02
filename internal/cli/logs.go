@@ -77,7 +77,7 @@ func runLogs(args []string, stdout, stderr io.Writer) int {
 	}
 	if fs.NArg() == 0 {
 		for _, l := range list {
-			fmt.Fprintf(stdout, "%-24s %s\n", l.ID, l.Path)
+			fmt.Fprintf(stdout, "%-24s %s\n", l.ID, l.File())
 		}
 		return ExitOK
 	}
@@ -86,13 +86,13 @@ func runLogs(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s logs: no log %q; run without an ID for the list\n", product.Name, fs.Arg(0))
 		return ExitUsage
 	}
-	res, err := logs.Tail(l.Path, logs.Query{Lines: *n, Filter: *grep}, l.Match)
+	res, err := l.Tail(logs.Query{Lines: *n, Filter: *grep})
 	if err != nil {
 		fmt.Fprintf(stderr, "%s logs: %v\n", product.Name, err)
 		return ExitError
 	}
 	if res.Missing {
-		fmt.Fprintf(stderr, "%s logs: %s does not exist\n", product.Name, l.Path)
+		fmt.Fprintf(stderr, "%s logs: %s does not exist\n", product.Name, l.File())
 		return ExitOK
 	}
 	for _, line := range res.Lines {
