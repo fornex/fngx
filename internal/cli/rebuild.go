@@ -250,7 +250,7 @@ func openSource(p *paths, fixtureFile string) (pipeline.Source, pipeline.Extras,
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		return src, src, func() {}, nil
+		return src, fixtureExtras{Extras: src, rules: adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}}, func() {}, nil
 	}
 	src, err := openCPanel()
 	if err != nil {
@@ -587,6 +587,24 @@ func resolveTemplates(flag string) string {
 		return ""
 	}
 	return flag
+}
+
+// fixtureExtras are the extras of a fixture, with the admin rules of the
+// settings directory for a domain the fixture gives none, so that "rules
+// set" works on a fixture as on a server.
+type fixtureExtras struct {
+	pipeline.Extras
+	rules adminrules.Extras
+}
+
+func (e fixtureExtras) Domain(ctx context.Context, u model.User, d pipeline.Domain, eff model.Effective) (pipeline.DomainExtras, error) {
+	ex, err := e.Extras.Domain(ctx, u, d, eff)
+	if err != nil || ex.Admin != (render.AdminRules{}) {
+		return ex, err
+	}
+	r, err := e.rules.Domain(ctx, u, d, eff)
+	ex.Admin = r.Admin
+	return ex, err
 }
 
 // serverExtras are the extras of a real server: the admin rules (T-6) and

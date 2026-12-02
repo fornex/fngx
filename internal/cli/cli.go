@@ -39,6 +39,8 @@ func commands() []command {
 		{name: "enable", summary: "Put nginx in front of Apache (I-6)", run: runEnable},
 		{name: "disable", summary: "Serve the sites with Apache alone (I-6)", run: runDisable},
 		{name: "migrate", summary: "Move the settings of Cpnginx into the plugin (U-12)", run: runMigrate},
+		{name: "firewall", summary: "List, add or remove blocked addresses (U-3)", run: runFirewall},
+		{name: "rules", summary: "Show or replace the admin's own nginx rules of a domain (T-6, U-5)", run: runRules},
 		{name: "service", summary: "Reload or restart nginx, restart PHP-FPM (U-6)", run: runService},
 		{name: "logs", summary: "Show the last lines of the logs (U-7)", run: runLogs},
 		{name: "whm", summary: "Serve the WHM pages (U-1 to U-7)", run: runWHM},

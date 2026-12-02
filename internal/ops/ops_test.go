@@ -23,7 +23,7 @@ var ctx = context.Background()
 // changes it and marks it as coming from the domain.
 func TestFieldsMatchModel(t *testing.T) {
 	seen := map[string]bool{}
-	for _, groups := range [][]Group{ServerPage()} {
+	for _, groups := range [][]Group{ServerPage(), FirewallPage()} {
 		for _, g := range groups {
 			for _, f := range g.Fields {
 				mf, ok := f.Setting()
@@ -44,13 +44,13 @@ func TestFieldsMatchModel(t *testing.T) {
 		}
 	}
 	// A sample value for each kind, set on the domain layer.
-	samples := map[Kind]string{KindBool: On, KindInt: "7", KindText: "", KindEnum: ""}
+	samples := map[Kind]string{KindBool: On, KindInt: "7", KindText: "", KindEnum: "", KindList: "GET"}
 	text := map[string]string{
 		"app_template": "wordpress", "cache_valid": "5m", "static_expires": "30d", "max_body_size": "64m",
 		"body_buffer_size": "16k", "proxy_buffer_size": "8k", "proxy_buffers": "8 8k", "proxy_busy_buffers_size": "16k",
 		"proxy_temp_file_write_size": "16k",
 	}
-	for _, g := range ServerPage() {
+	for _, g := range append(ServerPage(), FirewallPage()...) {
 		for _, f := range g.Fields {
 			if _, ok := f.Setting(); !ok {
 				continue
@@ -87,7 +87,7 @@ func TestFieldsMatchModel(t *testing.T) {
 			}
 		}
 	}
-	for _, k := range []string{"mode", "php_version", "cache", "proxy_read_timeout", "cache_valid"} {
+	for _, k := range []string{"mode", "php_version", "cache", "proxy_read_timeout", "cache_valid", "fw_req_ip", "fw_methods", "fw_frame_options"} {
 		if !seen[k] {
 			t.Errorf("field %s is on no page", k)
 		}
@@ -457,5 +457,45 @@ func TestJobRebuild_U6(t *testing.T) {
 	}
 	if (&Job{}).KindOf() != JobServer {
 		t.Error("empty kind is not a server change")
+	}
+}
+
+// U-3: every server-only field of the firewall page is a key of the
+// server's firewall object.
+func TestFirewallServerFields_U3(t *testing.T) {
+	sample := map[string]string{"firewall.req_ip_rate": "5r/s", "firewall.req_host_rate": "50r/m"}
+	for _, g := range FirewallPage() {
+		for _, f := range g.Fields {
+			if _, ok := f.Setting(); ok {
+				continue
+			}
+			v := sample[f.Key]
+			switch f.Kind {
+			case KindInt:
+				v = "30"
+			case KindList:
+				v = "example.net"
+			}
+			raw, err := f.Encode([]string{v})
+			if err != nil {
+				t.Fatalf("%s: %v", f.Key, err)
+			}
+			srv, err := EditServer(model.Server{}, []Edit{{Key: f.Key, Value: raw}})
+			if err != nil {
+				t.Fatalf("%s: %v", f.Key, err)
+			}
+			if got := f.Decode(ServerValue(srv, f)); !slices.Equal(got, []string{v}) {
+				t.Errorf("%s: %q", f.Key, got)
+			}
+		}
+	}
+	for _, tab := range DomainTabs {
+		groups, ok := DomainTab(tab)
+		if !ok || len(groups) == 0 {
+			t.Errorf("tab %s", tab)
+		}
+	}
+	if _, ok := DomainTab("x"); ok {
+		t.Error("unknown tab")
 	}
 }

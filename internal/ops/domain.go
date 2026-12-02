@@ -17,14 +17,42 @@ import (
 	"github.com/fornex/fngx/internal/pipeline"
 )
 
-// DomainPage returns the groups of the domain page (U-2): mode, PHP
-// version, cache and the values of requests to Apache.
+// DomainPage returns the groups of the main tab of the domain page (U-2):
+// mode, PHP version, cache and the values of requests to Apache.
 func DomainPage() []Group {
 	return []Group{
 		{ID: "general", Fields: slices.Clone(generalFields)},
 		{ID: "cache", Fields: slices.Clone(cacheFields)},
 		{ID: "tuning", Fields: slices.Clone(tuningFields)},
 	}
+}
+
+// Tabs of the domain page (customer decision 64).
+const (
+	TabGeneral  = "general"
+	TabFirewall = "firewall"
+	TabModules  = "modules"
+)
+
+// DomainTabs are the tabs of the domain page with settings, in order.
+var DomainTabs = []string{TabGeneral, TabFirewall, TabModules}
+
+// DomainTab returns the groups of a tab of the domain page; ok is false
+// for an unknown tab. The modules tab (U-5) also has the admin's rules
+// (ChangeAdminRules).
+func DomainTab(tab string) (groups []Group, ok bool) {
+	switch tab {
+	case TabGeneral:
+		return DomainPage(), true
+	case TabFirewall:
+		return []Group{
+			{ID: "fw_limits", Fields: slices.Clone(fwLimitFields)},
+			{ID: "fw_filters", Fields: slices.Clone(fwFilterFields)},
+		}, true
+	case TabModules:
+		return []Group{{ID: "site", Fields: slices.Clone(siteFields)}}, true
+	}
+	return nil, false
 }
 
 // ChangeDomain applies edits to the domain layer of d and rebuilds d (U-2).
