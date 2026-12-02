@@ -98,8 +98,8 @@ func runService(args []string, stdout, stderr io.Writer) int {
 	defer closeLog()
 
 	var err error
-	switch {
-	case what == "nginx":
+	switch what {
+	case "nginx":
 		n := newNginxService(&p, log)
 		if action == "reload" {
 			err = n.Reload(ctx)

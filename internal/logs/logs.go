@@ -83,7 +83,7 @@ type Result struct {
 // Tail returns the last lines of the file at p that match q and the
 // implicit filter match (nil takes every line).
 func Tail(p string, q Query, match func(string) bool) (*Result, error) {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0) //nolint:gosec // p comes from the log list (fixed paths or files in a domlogs directory), never from a request
 	if errors.Is(err, fs.ErrNotExist) {
 		return &Result{Missing: true}, nil
 	}
