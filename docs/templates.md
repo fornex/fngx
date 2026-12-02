@@ -78,14 +78,17 @@ client's own, and proxy mode leaves hidden files to Apache, as without
 nginx.
 
 To get the text of a built-in template as a starting point, use
-`render.Builtin("<name>")`; the WHM page and the CLI will expose it (U-4).
+`fngx templates show -builtin <name>` or the WHM templates page
+([Changing templates](#changing-templates-u-4)).
 
 ## Custom templates (T-3)
 
 Custom templates are kept in their own directory, separate from the built-in
 ones, which are compiled into the program. The directory is passed to the
-generator as `render.Config.Custom`; the installer will create it (proposed:
-`/etc/<product>/templates/`).
+generator as `render.Config.Custom`. install creates `/etc/fngx/templates`
+(mode 0700) and records it when no other directory is given with
+`install -templates DIR`; `-templates none` keeps the built-in templates
+only ([install.md](install.md)).
 
 - A file named `<mode>.conf.tmpl` (`proxy`, `hybrid` or `nginx`) replaces the
   built-in template of that mode for every domain in that mode.
@@ -125,6 +128,44 @@ generator as `render.Config.Custom`; the installer will create it (proposed:
 
 The main file is not replaceable: the apply engine depends on its `pid`
 directive and its relative includes.
+
+## Changing templates (U-4)
+
+The WHM templates page ([whm.md](whm.md#templates-u-4)) and the command
+
+```
+fngx templates list
+fngx templates show NAME [-builtin]
+fngx templates set NAME FILE      # FILE "-" reads standard input
+fngx templates remove NAME
+```
+
+change the admin's templates in the recorded directory (`-templates DIR`
+names another). NAME is `<mode>.conf.tmpl` or `apps/<name>.conf`. A text
+must be UTF-8 without NUL bytes, at most 256 KB, and accepted by the
+generator together with the other custom templates; it is then saved
+and every domain is rebuilt in the same operation, which reads the
+templates again under the operation lock.
+
+A rebuild of every domain keeps a domain that fails on its own on its
+live configuration (N-4). A template change therefore rebuilds once
+before it to learn which domains fail already; when the change makes
+other domains fail, the previous file is put back with another rebuild
+and the change fails with those domains and the first error (A-5). A
+domain that failed before the change does not stop it. Only failures at
+the render and `nginx -t` stages count, and for a mode template only
+domains in that mode. The rebuilds take the operation lock one after the
+other, so a domain that starts failing for another reason between them
+(a cPanel event, a missing certificate) is counted against the template
+and the change is put back; it can simply be made again. When the
+template was changed again before the previous text could be put back,
+the newer text stays and the change says so. A job that is stopped still
+puts the previous text back.
+
+The check before saving reads every file of the directory, as the
+generator does: a file put there by hand that the generator refuses (a
+wrong name such as `other.conf.tmpl`, or a syntax error) fails every
+change and every rebuild until it is fixed or removed by hand.
 
 ## Application templates (T-2)
 
@@ -278,9 +319,9 @@ suffixes are ignored. The text is trusted admin input: it is checked for
 UTF-8 without NUL bytes, written to `apps/<name>.conf` and checked with
 `nginx -t` with every domain that uses it before it goes live (T-9, A-5).
 
-To start from a built-in template, copy its text:
-`render.Builtin("apps/wordpress.conf")`; the WHM page and the CLI will
-expose it (U-4). `Renderer.AppTemplates()` lists the templates a domain
+To start from a built-in template, copy its text with
+`fngx templates show -builtin apps/wordpress.conf` or on the WHM
+templates page ([Changing templates](#changing-templates-u-4)). `Renderer.AppTemplates()` lists the templates a domain
 can select, and `Renderer.IsCustomApp(name)` tells the admin's from the
 built-in ones.
 

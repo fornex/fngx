@@ -1,0 +1,86 @@
+{{define "templates"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
+{{$off := or $v.NoDir $v.Active}}
+{{if $v.Name}}<p><a href="{{.URL "templates"}}">{{.T "templates.back"}}</a></p>{{end}}
+<p class="fngx-intro">{{.T "templates.intro"}}</p>
+{{if $v.NoDir}}<div class="alert alert-warning" role="status">{{.T "templates.no_dir"}}</div>{{end}}
+{{if $v.Active}}<div class="alert alert-info" role="status">{{.T "server.job_active"}} <a href="{{.URL "job" "id" $v.Active.ID}}">{{.T "server.job_link"}}</a></div>{{end}}
+{{if $v.Error}}<div class="alert alert-danger" role="alert"><pre class="fngx-pre">{{$v.Error}}</pre></div>{{end}}
+{{if not $v.Name}}
+<table class="table table-condensed fngx-templates">
+  <thead><tr><th scope="col">{{.T "templates.name"}}</th><th scope="col">{{.T "templates.kind"}}</th><th scope="col">{{.T "templates.state"}}</th></tr></thead>
+  <tbody>
+  {{range $v.List}}<tr>
+    <td><a href="{{$p.URL "templates" "name" .Name}}"><code>{{.Name}}</code></a></td>
+    <td>{{$p.T (printf "templates.kind.%s" .Kind)}}</td>
+    <td>{{if and .Custom .Builtin}}{{$p.T "templates.state.replaced"}}{{else if .Custom}}{{$p.T "templates.state.custom"}}{{else}}{{$p.T "templates.state.builtin"}}{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+<section class="fngx-group" aria-labelledby="tpl-new">
+<h2 id="tpl-new">{{.T "templates.new_title"}}</h2>
+<form method="get" action="{{.URL ""}}" class="fngx-form">
+<input type="hidden" name="page" value="templates">
+<label for="tpl-new-name">{{.T "templates.new_name"}}</label>
+<input class="form-control" type="text" id="tpl-new-name" name="new" required pattern="[a-z0-9][a-z0-9_\-]*" aria-describedby="tpl-new-help">
+<p class="help-block" id="tpl-new-help">{{.T "templates.new_help"}}</p>
+<label for="tpl-new-from">{{.T "templates.copy_from"}}</label>
+<select class="form-control" id="tpl-new-from" name="from">
+  <option value="">{{.T "templates.copy_none"}}</option>
+  {{range $v.Builtins}}<option value="{{.}}">{{.}}</option>{{end}}
+</select>
+<button type="submit" class="btn btn-default"{{if $v.NoDir}} disabled{{end}}>{{.T "templates.new_button"}}</button>
+</form>
+</section>
+{{else}}
+<p>{{if and $v.Custom $v.Builtin}}{{.T "templates.state.replaced"}}{{else if $v.Custom}}{{.T "templates.state.custom"}}{{else}}{{.T "templates.state.builtin"}}{{end}}.
+{{if $v.From}} {{.T "templates.copied" $v.From}}{{end}}</p>
+<section class="fngx-group" aria-labelledby="tpl-edit">
+<h2 id="tpl-edit">{{.T "templates.edit"}}</h2>
+<form method="post" action="{{.URL "templates"}}" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="name" value="{{$v.Name}}">
+<input type="hidden" name="version" value="{{$v.Version}}">
+<input type="hidden" name="action" value="save">
+<label for="tpl-text">{{.T "templates.text"}}</label>
+<textarea class="form-control fngx-code" id="tpl-text" name="text" rows="24" spellcheck="false" aria-describedby="tpl-help">
+{{$v.Text}}</textarea>
+<p class="help-block" id="tpl-help">{{.T "templates.save_help" (print $v.MaxSize)}}</p>
+<button type="submit" class="btn btn-primary"{{if $off}} disabled{{end}}>{{.T "templates.save"}}</button>
+</form>
+</section>
+<section class="fngx-group" aria-labelledby="tpl-upload">
+<h2 id="tpl-upload">{{.T "templates.upload_title"}}</h2>
+<form method="post" action="{{.URL "templates"}}" enctype="multipart/form-data" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="name" value="{{$v.Name}}">
+<input type="hidden" name="version" value="{{$v.Version}}">
+<input type="hidden" name="action" value="upload">
+<label for="tpl-file">{{.T "templates.file"}}</label>
+<input type="file" id="tpl-file" name="file" required>
+<button type="submit" class="btn btn-default"{{if $off}} disabled{{end}}>{{.T "templates.upload"}}</button>
+</form>
+</section>
+{{if $v.Custom}}
+<section class="fngx-group" aria-labelledby="tpl-remove">
+<h2 id="tpl-remove">{{.T "templates.remove_title"}}</h2>
+<form method="post" action="{{.URL "templates"}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="name" value="{{$v.Name}}">
+<input type="hidden" name="version" value="{{$v.Version}}">
+<input type="hidden" name="action" value="remove">
+<p>{{if $v.Builtin}}{{.T "templates.remove_help"}}{{else}}{{.T "templates.remove_help_own"}}{{end}}</p>
+<div class="checkbox"><label><input type="checkbox" name="confirm" value="yes" required> {{.T "templates.remove_confirm" $v.Name}}</label></div>
+<button type="submit" class="btn btn-danger"{{if $off}} disabled{{end}}>{{.T "templates.remove"}}</button>
+</form>
+</section>
+{{end}}
+{{if and $v.Builtin $v.Custom}}
+<details class="fngx-group">
+<summary>{{.T "templates.builtin_text"}}</summary>
+<pre class="fngx-pre fngx-code">{{$v.Builtin}}</pre>
+<p><a href="{{.URL "templates" "name" $v.Name "from" $v.Name}}">{{.T "templates.copy_builtin"}}</a></p>
+</details>
+{{end}}
+{{end}}
+{{template "bottom" .}}{{end}}

@@ -31,7 +31,7 @@ type jobChange struct {
 }
 
 // jobNav is the section a job of each kind belongs to.
-var jobNav = map[ops.JobKind]string{ops.JobServer: "server", ops.JobRebuild: "services"}
+var jobNav = map[ops.JobKind]string{ops.JobServer: "server", ops.JobRebuild: "services", ops.JobTemplate: "templates"}
 
 // jobSections are the pages besides the server page that start changes
 // of the server settings, with their place in the menu.
@@ -80,6 +80,15 @@ func (h *Handler) jobPage(w http.ResponseWriter, r *http.Request, p *page) {
 		return
 	}
 	v := &jobView{Job: job, Running: running, PollURL: p.URL("job", "id", job.ID, "format", "json"), Back: p.URL(back), Kind: string(job.KindOf()), Key: key}
+	if job.KindOf() == ops.JobTemplate {
+		// The template and what the job does with it (U-4).
+		v.Back = p.URL("templates", "name", job.Template)
+		val := p.T("job.template_removed")
+		if job.Text != nil {
+			val = p.T("job.template_text", len(*job.Text))
+		}
+		v.Changes = append(v.Changes, jobChange{Label: job.Template, Value: val})
+	}
 	labels := map[string]string{ops.ServerDenyKey: p.T("deny.title")}
 	for _, g := range slices.Concat(ops.ServerPage(), ops.FirewallPage()) {
 		for _, f := range g.Fields {

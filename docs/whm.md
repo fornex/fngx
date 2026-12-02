@@ -13,12 +13,15 @@ The plugin adds a section to WHM for the server admin, with these pages:
   domain, in tabs, changes its mode, PHP version, cache and proxy values,
   its firewall and blocked addresses (U-3), its nginx modules and the
   admin's own nginx rules (U-5, T-6).
+- **Templates** (U-4): the templates every domain's configuration is
+  generated from, built-in and the admin's own; view, copy, edit, upload
+  and remove.
 - **Services** (U-6): rebuild every domain, reload or restart nginx,
   restart PHP-FPM.
 - **Logs** (U-7): the last lines of the server's logs and of each
   domain's.
 
-Templates and ModSecurity (U-4, S-1 to S-4), the cPanel pages for
+ModSecurity (S-1 to S-4), the cPanel pages for
 clients (U-8, U-9) and Feature Manager (U-10) come later; see
 [Next parts](#next-parts).
 
@@ -194,6 +197,36 @@ page refuses changes; when the list in effect comes from another level,
 the page says so. The same changes are made by `fngx firewall deny`
 ([firewall.md](firewall.md#command-line)).
 
+## Templates (U-4)
+
+The page lists the templates of the three modes and the application
+templates, with which are built-in and which are the admin's own
+([templates.md](templates.md)). A template's page shows its text in an
+editor: the admin's text, or a copy of the built-in one to start from;
+when the admin's text replaces a built-in one, the built-in text is shown
+below it and can be copied into the editor. A new application template
+starts empty or from a copy of a built-in one (customer decision 60).
+
+**Save** (the editor) and **Upload** (a file of at most 256 KB) check
+the text with the generator first: a text it refuses is not queued, and
+the editor keeps it with the error. The change is then a background job
+that saves the file and rebuilds every domain. A rebuild of every domain
+keeps a domain that fails on its own on its live configuration (N-4),
+so the job compares the failed domains with those that failed before
+the change: when the new text makes other domains fail (nginx refuses
+it, for example), the previous text is put back and the job reports the
+domains and the error. **Remove** deletes the admin's text, after a
+confirmation: the built-in one applies again, and an application
+template only the admin had is gone. A stale form (the template changed
+since the page was opened) and a text that changes nothing are refused
+at once, without a job.
+
+The texts are saved in the custom templates directory install records,
+`/etc/fngx/templates` unless `install -templates` names another
+([install.md](install.md)). Without one the page only shows the
+templates. The same changes are made by `fngx templates`
+([templates.md](templates.md#changing-templates-u-4)).
+
 ## Services (U-6)
 
 The page shows whether nginx runs, the live configuration generation, and
@@ -327,7 +360,7 @@ the standard CGI ones.
 
 What the next parts of the interfaces need, and where it goes:
 
-- **More WHM pages (U-4, ModSecurity).** A page is a handler in
+- **More WHM pages (ModSecurity).** A page is a handler in
   `internal/whm` (a `case` in `Handler.ServeHTTP`, a template, a link in
   the `top` template) and, for settings, a list of fields in
   `internal/ops` (`ops.Group`); a server page reuses `serverSettings`, a

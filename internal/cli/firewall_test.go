@@ -112,3 +112,63 @@ func TestRulesCommand_U5(t *testing.T) {
 		}
 	}
 }
+
+// U-4, decision 60: a template is replaced and goes live in the same
+// rebuild; one nginx refuses is put back; remove returns to the built-in
+// template.
+func TestTemplatesCommand_U4(t *testing.T) {
+	e := newCLIEnv(t, strings.Replace(cliFixture, "%s", "", 1))
+	src := filepath.Join(e.dir, "source.json")
+	dir := filepath.Join(e.dir, "templates")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := e.run("rebuild", "-templates", dir, "all"); code != ExitOK {
+		t.Fatalf("rebuild: %d %s%s", code, out, errOut)
+	}
+	code, builtin, _ := e.run("templates", "-templates", dir, "show", "proxy.conf.tmpl")
+	if code != ExitOK || !strings.Contains(builtin, "server") {
+		t.Fatalf("show: %d %q", code, builtin)
+	}
+	file := filepath.Join(e.dir, "proxy.conf.tmpl")
+	if err := os.WriteFile(file, []byte("# admin template\n"+builtin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := e.run("templates", "-source", src, "-templates", dir, "set", "proxy.conf.tmpl", file)
+	if code != ExitOK || out != "applied\n" {
+		t.Fatalf("set: %d %q %s", code, out, errOut)
+	}
+	live := filepath.Join(e.dir, "root", "live", "vhosts", "a.test.conf")
+	if data, _ := os.ReadFile(live); !strings.Contains(string(data), "# admin template") { //nolint:gosec // test file
+		t.Errorf("template not live:\n%s", data)
+	}
+	if _, out, _ := e.run("templates", "-templates", dir, "list"); !strings.Contains(out, "proxy.conf.tmpl              admin's, replaces the built-in one") || !strings.Contains(out, "apps/wordpress.conf") {
+		t.Errorf("list:\n%s", out)
+	}
+	if err := os.WriteFile(file, []byte("# BROKEN\n"+builtin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := e.run("templates", "-source", src, "-templates", dir, "set", "proxy.conf.tmpl", file); code != ExitError || !strings.Contains(errOut, "unknown directive") || !strings.Contains(errOut, "a.test, b.test") {
+		t.Errorf("refused by nginx: %d %s", code, errOut)
+	}
+	if _, out, _ := e.run("templates", "-templates", dir, "show", "proxy.conf.tmpl"); !strings.HasPrefix(out, "# admin template\n") {
+		t.Errorf("not put back: %.40q", out)
+	}
+	if err := os.WriteFile(file, []byte("{{ broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := e.run("templates", "-source", src, "-templates", dir, "set", "proxy.conf.tmpl", file); code != ExitError {
+		t.Errorf("syntax error: %d", code)
+	}
+	if code, _, _ := e.run("templates", "-source", src, "-templates", dir, "remove", "proxy.conf.tmpl"); code != ExitOK {
+		t.Errorf("remove: %d", code)
+	}
+	if data, _ := os.ReadFile(live); strings.Contains(string(data), "# admin template") { //nolint:gosec // test file
+		t.Error("built-in template not back")
+	}
+	for _, args := range [][]string{{"show"}, {"show", "main.conf.tmpl"}, {"set", "proxy.conf.tmpl"}, {"edit", "proxy.conf.tmpl"}} {
+		if code, _, _ := e.run("templates", args...); code != ExitUsage {
+			t.Errorf("%v: %d", args, code)
+		}
+	}
+}

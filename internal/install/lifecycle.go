@@ -59,7 +59,9 @@ type Config struct {
 	// Templates is the directory of custom templates (T-3) given to
 	// install; the hook units pass it to every drain and reconcile, which
 	// would otherwise render with the built-in templates. Empty keeps the
-	// one recorded at the last install, "none" clears it.
+	// one recorded at the last install, or sets up <Etc>/templates when
+	// none is recorded (U-4: the WHM templates page saves there); "none"
+	// clears it.
 	Templates string
 }
 
@@ -328,10 +330,19 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 		st.Installed = true
 		switch in.cfg.Templates {
 		case "":
+			if st.Templates == "" && !st.NoTemplates {
+				dir := path.Join(in.p.Etc, "templates")
+				if err := t.step(ctx, "create "+dir, func(context.Context) (undoFunc, error) {
+					return in.mkdirStep(dir)
+				}); err != nil {
+					return err
+				}
+				st.Templates = dir
+			}
 		case "none":
-			st.Templates = ""
+			st.Templates, st.NoTemplates = "", true
 		default:
-			st.Templates = in.cfg.Templates
+			st.Templates, st.NoTemplates = in.cfg.Templates, false
 		}
 		for _, d := range []string{in.p.Settings, in.p.Config} {
 			if !slices.Contains(st.Dirs, d) {
@@ -1091,4 +1102,19 @@ func (in *Installer) disable(ctx context.Context) error {
 	}
 	t.log.Info("operation done", "op", t.op)
 	return nil
+}
+
+// mkdirStep creates dir (mode 0700: the templates are the admin's) and
+// undoes that by removing it while it is still empty. An existing
+// directory is kept as it is.
+func (in *Installer) mkdirStep(dir string) (undoFunc, error) {
+	if _, err := in.sys.Lstat(dir); err == nil {
+		return noUndo, nil
+	} else if !isNotExist(err) {
+		return nil, err
+	}
+	if err := in.sys.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return func(context.Context) error { return in.sys.Remove(dir) }, nil
 }
