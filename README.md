@@ -40,8 +40,8 @@ In WHM, the admin sets the server defaults and the firewall, decides
 which settings accounts and clients may change, blocks addresses, changes
 the mode, PHP version, cache, proxy values, firewall, modules and own
 nginx rules of each domain, rebuilds every domain, reloads or restarts
-nginx and PHP-FPM, and reads the server's and each domain's logs
-([docs/whm.md](docs/whm.md)).
+nginx and PHP-FPM, edits the vhost and application templates, and reads
+the server's and each domain's logs ([docs/whm.md](docs/whm.md)).
 
 Planned features: request limits and blocking, proxy and FastCGI caching,
 the rest of the WHM pages and the cPanel pages, a command-line tool, and

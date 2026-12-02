@@ -177,7 +177,10 @@ In this order; each step is skipped when it is already done:
    Apache's original ports.
 6. The cPanel hooks that keep the configuration in line with cPanel (A-2,
    [hooks.md](hooks.md)), with the custom templates directory of
-   `-templates` (kept for later installs): the script
+   `-templates` (kept for later installs; without it, install creates
+   `/etc/fngx/templates` with mode 0700 and records it, and
+   `-templates none` keeps the built-in templates only,
+   [templates.md](templates.md#custom-templates-t-3)): the script
    `/usr/local/cpanel/3rdparty/bin/fngx-hook`, the units
    `fngx-queue.path`, `fngx-queue.service`, `fngx-reconcile.timer` and
    `fngx-reconcile.service` (the path unit and the timer are enabled and

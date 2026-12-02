@@ -165,6 +165,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.servicesPage(w, r, p)
 	case "logs":
 		h.logsPage(w, r, p)
+	case "templates":
+		h.templatesPage(w, r, p)
 	default:
 		http.NotFound(w, r)
 	}
