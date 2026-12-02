@@ -152,7 +152,20 @@ live configuration (N-4). A template change therefore rebuilds once
 before it to learn which domains fail already; when the change makes
 other domains fail, the previous file is put back with another rebuild
 and the change fails with those domains and the first error (A-5). A
-domain that failed before the change does not stop it.
+domain that failed before the change does not stop it. Only failures at
+the render and `nginx -t` stages count, and for a mode template only
+domains in that mode. The rebuilds take the operation lock one after the
+other, so a domain that starts failing for another reason between them
+(a cPanel event, a missing certificate) is counted against the template
+and the change is put back; it can simply be made again. When the
+template was changed again before the previous text could be put back,
+the newer text stays and the change says so. A job that is stopped still
+puts the previous text back.
+
+The check before saving reads every file of the directory, as the
+generator does: a file put there by hand that the generator refuses (a
+wrong name such as `other.conf.tmpl`, or a syntax error) fails every
+change and every rebuild until it is fixed or removed by hand.
 
 ## Application templates (T-2)
 

@@ -179,17 +179,16 @@ func (j Jobs) CreateRebuild(user string) (*Job, error) {
 
 // CreateTemplate stores a new queued change of the admin's template name
 // (U-4): text replaces it, nil removes it. version is the
-// TemplateVersion the change was made on. The template is checked first.
+// TemplateVersion the change was made on. The change is checked first:
+// a stale version is ErrConflict, a change that changes nothing
+// ErrTemplateUnchanged.
 func (j Jobs) CreateTemplate(user, name, version string, text *string) (*Job, error) {
-	if text != nil {
-		if err := j.Templates.Check(name, *text); err != nil {
-			return nil, err
-		}
-	} else if _, err := tmplstore.ParseName(name); err != nil {
+	noop, err := checkTemplateChange(j.Templates, name, version, text)
+	if err != nil {
 		return nil, err
 	}
-	if j.Templates.Dir == "" {
-		return nil, tmplstore.ErrNoDir
+	if noop {
+		return nil, ErrTemplateUnchanged
 	}
 	return j.create(&Job{Kind: JobTemplate, User: user, Template: name, Version: version, Text: text})
 }

@@ -43,8 +43,9 @@ type fakeCore struct {
 	php     []model.PHPVersion
 	// lock is the operation lock: a token in the channel is the lock free.
 	lock chan struct{}
-	// fail makes the rebuild not apply.
-	fail error
+	// fail makes the rebuild not apply; failChanged only the rebuild of a
+	// change that changed something.
+	fail, failChanged error
 	// beforeChange is how long the pipeline works under the lock before
 	// it calls the change function (it reads the domain's owner and
 	// settings first).
@@ -109,6 +110,10 @@ func (c *fakeCore) Change(ctx context.Context, t pipeline.Target, change pipelin
 		return res, err
 	}
 	res.Changed = undo != nil
+	fail := c.fail
+	if res.Changed && c.failChanged != nil {
+		fail = c.failChanged
+	}
 	// The rebuild runs with ctx: cancelled, it does not apply and the
 	// change is undone, as in the pipeline.
 	if ctx.Err() != nil {
@@ -120,27 +125,27 @@ func (c *fakeCore) Change(ctx context.Context, t pipeline.Target, change pipelin
 		}
 		return res, fmt.Errorf("%w: %w", pipeline.ErrNotApplied, ctx.Err())
 	}
-	res.Rebuild = &pipeline.Report{ID: "op1", Target: fmt.Sprint(t), Applied: c.fail == nil, Reloaded: c.fail == nil}
+	res.Rebuild = &pipeline.Report{ID: "op1", Target: fmt.Sprint(t), Applied: fail == nil, Reloaded: fail == nil}
 	for _, d := range t.Domains {
 		o := pipeline.OutcomeApplied
-		if c.fail != nil {
+		if fail != nil {
 			o = pipeline.OutcomeFailed
 		}
-		res.Rebuild.Domains = append(res.Rebuild.Domains, pipeline.DomainResult{Domain: d, Outcome: o, Stage: pipeline.StageNginx, Error: errString(c.fail)})
+		res.Rebuild.Domains = append(res.Rebuild.Domains, pipeline.DomainResult{Domain: d, Outcome: o, Stage: pipeline.StageNginx, Error: errString(fail)})
 	}
 	if t.All && c.allFail != nil {
 		for _, d := range c.allFail() {
 			res.Rebuild.Domains = append(res.Rebuild.Domains, pipeline.DomainResult{Domain: d, Outcome: pipeline.OutcomeFailed, Stage: pipeline.StageNginx, Error: "unknown directive"})
 		}
 	}
-	if c.fail != nil {
+	if fail != nil {
 		if res.Changed {
 			if uerr := undo(c.st); uerr != nil {
-				return res, errors.Join(c.fail, uerr)
+				return res, errors.Join(fail, uerr)
 			}
 			res.Reverted = true
 		}
-		return res, fmt.Errorf("%w: %w", pipeline.ErrNotApplied, c.fail)
+		return res, fmt.Errorf("%w: %w", pipeline.ErrNotApplied, fail)
 	}
 	return res, nil
 }

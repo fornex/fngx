@@ -179,7 +179,10 @@ In this order; each step is skipped when it is already done:
    [hooks.md](hooks.md)), with the custom templates directory of
    `-templates` (kept for later installs; without it, install creates
    `/etc/fngx/templates` with mode 0700 and records it, and
-   `-templates none` keeps the built-in templates only,
+   `-templates none` keeps the built-in templates only, also for later
+   installs; an installation made before this recorded nothing for
+   `none`, so its next install creates the directory, which changes
+   nothing while it is empty,
    [templates.md](templates.md#custom-templates-t-3)): the script
    `/usr/local/cpanel/3rdparty/bin/fngx-hook`, the units
    `fngx-queue.path`, `fngx-queue.service`, `fngx-reconcile.timer` and

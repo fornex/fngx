@@ -127,6 +127,9 @@ func runTemplates(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if dir == "" {
+		return fail(tmplstore.ErrNoDir)
+	}
 	core := &whmCore{p: &p, source: *source, templates: dir}
 	res, err := ops.ChangeTemplate(ctx, core, ts, pos[1], ops.TemplateVersion(before, had), text)
 	if err != nil {

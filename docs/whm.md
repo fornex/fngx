@@ -216,7 +216,10 @@ so the job compares the failed domains with those that failed before
 the change: when the new text makes other domains fail (nginx refuses
 it, for example), the previous text is put back and the job reports the
 domains and the error. **Remove** deletes the admin's text, after a
-confirmation, so the built-in one applies again.
+confirmation: the built-in one applies again, and an application
+template only the admin had is gone. A stale form (the template changed
+since the page was opened) and a text that changes nothing are refused
+at once, without a job.
 
 The texts are saved in the custom templates directory install records,
 `/etc/fngx/templates` unless `install -templates` names another

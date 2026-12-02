@@ -85,6 +85,17 @@ func TestStore_U4(t *testing.T) {
 	if _, _, err := s.Custom("nginx.conf.tmpl"); err == nil {
 		t.Error("link read")
 	}
+	// A file the generator refuses, put there by hand, fails the check
+	// as it would fail the rebuild.
+	if err := os.Remove(filepath.Join(s.Dir, "nginx.conf.tmpl")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir, "other.conf.tmpl"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check("apps/shop.conf", "x"); err == nil || !strings.Contains(err.Error(), "other.conf.tmpl") {
+		t.Errorf("file the generator refuses: %v", err)
+	}
 	if err := (Store{}).Save("apps/x.conf", "x"); !errors.Is(err, ErrNoDir) {
 		t.Errorf("no dir: %v", err)
 	}

@@ -81,20 +81,23 @@ func TestTemplatesPage_U4(t *testing.T) {
 	body = w.Body.String()
 	mustContain(t, body, "The admin&#39;s, replaces the built-in one", "The built-in text", "Remove the admin&#39;s text")
 	version = attr(body, `name="version" value="`)
-	// A stale form: the job refuses it.
+	// The editor keeps a text that starts with an empty line.
+	mustContain(t, body, "aria-describedby=\"tpl-help\">\n# mine\n")
+	// A stale form is refused at once; an unchanged one queues nothing.
 	w = r.post("page=templates", url.Values{"csrf": {r.csrf()}, "name": {"proxy.conf.tmpl"}, "version": {"stale"}, "action": {"save"}, "text": {builtin}})
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("stale: %d", w.Code)
+	if w.Code != http.StatusConflict || len(r.jobs) != 1 {
+		t.Fatalf("stale: %d %v", w.Code, r.jobs)
 	}
-	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[1]); err == nil {
-		t.Error("stale change applied")
+	w = r.post("page=templates", url.Values{"csrf": {r.csrf()}, "name": {"proxy.conf.tmpl"}, "version": {version}, "action": {"save"}, "text": {"# mine\n" + builtin}})
+	if w.Code != http.StatusOK || len(r.jobs) != 1 || !strings.Contains(w.Body.String(), "Nothing changed.") {
+		t.Fatalf("unchanged: %d %v", w.Code, r.jobs)
 	}
 	// Upload.
 	w = r.upload(url.Values{"csrf": {r.csrf()}, "name": {"proxy.conf.tmpl"}, "version": {version}, "action": {"upload"}}, "# uploaded\n"+builtin)
-	if w.Code != http.StatusSeeOther || len(r.jobs) != 3 {
+	if w.Code != http.StatusSeeOther || len(r.jobs) != 2 {
 		t.Fatalf("upload: %d %v\n%s", w.Code, r.jobs, w.Body)
 	}
-	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[2]); err != nil {
+	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[1]); err != nil {
 		t.Fatal(err)
 	}
 	if got, _, _ := ts.Custom("proxy.conf.tmpl"); !strings.HasPrefix(got, "# uploaded\n") {
@@ -103,20 +106,20 @@ func TestTemplatesPage_U4(t *testing.T) {
 	version = ops.TemplateVersion("# uploaded\n"+builtin, true)
 	// A text the generator refuses is not queued; the editor keeps it.
 	w = r.post("page=templates", url.Values{"csrf": {r.csrf()}, "name": {"proxy.conf.tmpl"}, "version": {version}, "action": {"save"}, "text": {"{{ broken"}})
-	if w.Code != http.StatusUnprocessableEntity || len(r.jobs) != 3 || !strings.Contains(w.Body.String(), "{{ broken</textarea>") {
+	if w.Code != http.StatusUnprocessableEntity || len(r.jobs) != 2 || !strings.Contains(w.Body.String(), "{{ broken</textarea>") {
 		t.Errorf("broken: %d %v", w.Code, r.jobs)
 	}
 	// Remove: only with the confirmation.
 	form := url.Values{"csrf": {r.csrf()}, "name": {"proxy.conf.tmpl"}, "version": {version}, "action": {"remove"}}
-	if w = r.post("page=templates", form); w.Code != http.StatusUnprocessableEntity || len(r.jobs) != 3 {
+	if w = r.post("page=templates", form); w.Code != http.StatusUnprocessableEntity || len(r.jobs) != 2 {
 		t.Errorf("unconfirmed: %d", w.Code)
 	}
 	form.Set("confirm", "yes")
-	if w = r.post("page=templates", form); w.Code != http.StatusSeeOther || len(r.jobs) != 4 {
+	if w = r.post("page=templates", form); w.Code != http.StatusSeeOther || len(r.jobs) != 3 {
 		t.Fatalf("remove: %d\n%s", w.Code, w.Body)
 	}
-	mustContain(t, r.get("page=job&id="+r.jobs[3]).Body.String(), "removed, the built-in text applies")
-	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[3]); err != nil {
+	mustContain(t, r.get("page=job&id="+r.jobs[2]).Body.String(), "removed, the built-in text applies")
+	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[2]); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := ts.Custom("proxy.conf.tmpl"); ok {
@@ -125,6 +128,15 @@ func TestTemplatesPage_U4(t *testing.T) {
 	// A new application template starts from a copy or an empty text.
 	w = r.get("page=templates&new=shop&from=apps%2Fwordpress.conf")
 	mustContain(t, w.Body.String(), "<title>Template apps/shop.conf</title>", "The editor holds a copy of the built-in apps/wordpress.conf")
+	if strings.Contains(r.get("page=templates").Body.String(), `<option value="proxy.conf.tmpl">`) {
+		t.Error("a mode template offered as the start of an application template")
+	}
+	// An existing admin's template is not replaced by a copy.
+	if err := ts.Save("apps/shop.conf", "# shop\n"); err != nil {
+		t.Fatal(err)
+	}
+	w = r.get("page=templates&new=shop&from=apps%2Fwordpress.conf")
+	mustContain(t, w.Body.String(), "The admin already has a template of this name", "\n# shop\n</textarea>")
 	if w = r.get("page=templates&new=Bad%20Name"); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("bad name: %d", w.Code)
 	}

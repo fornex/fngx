@@ -96,6 +96,11 @@ func (h *Handler) templatesPage(w http.ResponseWriter, r *http.Request, p *page)
 	v.Builtin, _ = tmplstore.Builtin(v.Name)
 	if r.Method != http.MethodPost || (v.Text == "" && r.PostForm.Get("action") != "save") {
 		switch from := q.Get("from"); {
+		case from != "" && custom:
+			// The admin's text is kept; the editor never replaces it
+			// with a copy unasked.
+			v.Text = own
+			p.Flash = append(p.Flash, flash{Kind: "warning", Text: p.T("templates.exists")})
 		case from != "":
 			text, ok := tmplstore.Builtin(from)
 			if !ok {
@@ -122,7 +127,7 @@ func (h *Handler) listTemplates(w http.ResponseWriter, status int, p *page, v *t
 	}
 	v.List = list
 	for _, t := range list {
-		if t.Builtin {
+		if t.Builtin && t.Kind == tmplstore.KindApp {
 			v.Builtins = append(v.Builtins, t.Name)
 		}
 	}
@@ -170,9 +175,13 @@ func (h *Handler) changeTemplate(w http.ResponseWriter, r *http.Request, p *page
 			}
 		}
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, ops.ErrTemplateUnchanged):
+		p.Flash = append(p.Flash, flash{Kind: "info", Text: p.T("server.unchanged")})
+		return false, http.StatusOK
+	case err != nil:
 		v.Error = err.Error()
-		if errors.Is(err, ops.ErrJobActive) {
+		if errors.Is(err, ops.ErrJobActive) || errors.Is(err, ops.ErrConflict) {
 			return false, http.StatusConflict
 		}
 		return false, http.StatusUnprocessableEntity

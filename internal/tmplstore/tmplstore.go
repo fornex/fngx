@@ -185,7 +185,7 @@ func (s Store) names() ([]string, error) {
 }
 
 // Check reports whether text may be saved as name: UTF-8 without NUL
-// bytes, at most MaxSize, and, with the other templates of the directory,
+// bytes, at most MaxSize, and, with the other files of the directory,
 // accepted by the generator (a syntax error in a mode template fails
 // every domain of that mode). nginx -t checks the result when it is
 // applied.
@@ -199,18 +199,31 @@ func (s Store) Check(name, text string) error {
 	if !utf8.ValidString(text) || strings.IndexByte(text, 0) >= 0 {
 		return fmt.Errorf("%s: must be UTF-8 text without NUL bytes", name)
 	}
+	// The generator reads the directory as it is, any file in it, so
+	// the check does too: a file there it refuses fails the check, as it
+	// would fail the rebuild.
 	overlay := fstest.MapFS{}
-	names, err := s.names()
-	if err != nil {
-		return err
-	}
-	for _, n := range names {
-		t, ok, err := s.Custom(n)
+	if s.Dir != "" {
+		dir := os.DirFS(s.Dir)
+		err := fs.WalkDir(dir, ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) && p == "." {
+					return fs.SkipAll
+				}
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			data, err := fs.ReadFile(dir, p)
+			if err != nil {
+				return err
+			}
+			overlay[p] = &fstest.MapFile{Data: data}
+			return nil
+		})
 		if err != nil {
 			return err
-		}
-		if ok {
-			overlay[n] = &fstest.MapFile{Data: []byte(t)}
 		}
 	}
 	overlay[name] = &fstest.MapFile{Data: []byte(text)}

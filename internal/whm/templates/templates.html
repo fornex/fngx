@@ -43,7 +43,8 @@
 <input type="hidden" name="version" value="{{$v.Version}}">
 <input type="hidden" name="action" value="save">
 <label for="tpl-text">{{.T "templates.text"}}</label>
-<textarea class="form-control fngx-code" id="tpl-text" name="text" rows="24" spellcheck="false" aria-describedby="tpl-help">{{$v.Text}}</textarea>
+<textarea class="form-control fngx-code" id="tpl-text" name="text" rows="24" spellcheck="false" aria-describedby="tpl-help">
+{{$v.Text}}</textarea>
 <p class="help-block" id="tpl-help">{{.T "templates.save_help" (print $v.MaxSize)}}</p>
 <button type="submit" class="btn btn-primary"{{if $off}} disabled{{end}}>{{.T "templates.save"}}</button>
 </form>
