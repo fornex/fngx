@@ -1,0 +1,47 @@
+{{define "audit"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
+{{if $v.Domain}}<p><a href="{{.URL "domain" "name" (print $v.Domain) "tab" "modsecurity"}}">{{.T "domain.back_to"}}</a></p>
+{{else}}<p><a href="{{.URL "modsecurity"}}">{{.T "audit.back"}}</a></p>{{end}}
+<p class="fngx-intro">{{.T "audit.intro"}}</p>
+{{if $v.Locked}}<div class="alert alert-warning" role="status">{{.T "audit.locked"}}</div>{{end}}
+{{if $v.Error}}<div class="alert alert-danger" role="alert"><pre class="fngx-pre">{{$v.Error}}</pre></div>{{end}}
+<form method="get" action="{{.URL ""}}" class="fngx-inline" role="search">
+<input type="hidden" name="page" value="audit">
+{{if $v.Domain}}<input type="hidden" name="domain" value="{{$v.Domain}}">{{end}}
+<label for="audit-q">{{.T "audit.search"}}</label>
+<input class="form-control" type="search" id="audit-q" name="q" value="{{$v.Search}}">
+<button type="submit" class="btn btn-default">{{.T "deny.search_button"}}</button>
+</form>
+{{if $v.Missing}}<p>{{.T "audit.missing"}}</p>
+{{else if not $v.Entries}}<p>{{.T "audit.empty"}}</p>
+{{else}}
+{{if $v.Partial}}<p class="help-block">{{.T "audit.partial"}}</p>{{end}}
+<table class="table table-condensed fngx-audit">
+  <thead><tr>
+    <th scope="col">{{.T "audit.time"}}</th>
+    <th scope="col">{{.T "audit.host"}}</th>
+    <th scope="col">{{.T "audit.client"}}</th>
+    <th scope="col">{{.T "audit.request"}}</th>
+    <th scope="col">{{.T "audit.status"}}</th>
+    <th scope="col">{{.T "audit.rules"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $v.Entries}}{{$e := .}}<tr>
+    <td>{{.Time}}</td>
+    <td>{{.Host}}</td>
+    <td>{{.Client}}</td>
+    <td><code>{{.Request}}</code></td>
+    <td>{{if .Status}}{{.Status}}{{end}}</td>
+    <td>{{range .Rules}}<div class="fngx-rule"><code>{{.ID}}</code> {{.Msg}}
+      {{if and $e.Domain (not $v.Locked)}}<form method="post" action="{{$p.URL "audit" "domain" (print $v.Domain) "q" $v.Search}}" class="fngx-inline">
+      <input type="hidden" name="csrf" value="{{$p.CSRF}}">
+      <input type="hidden" name="for" value="{{$e.Domain}}">
+      <input type="hidden" name="rule" value="{{.ID}}">
+      <button type="submit" class="btn btn-xs btn-default">{{$p.T "audit.disable" (print $e.Domain)}}</button>
+      </form>{{end}}</div>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{if $v.More}}<p>{{.T "audit.more" $v.More}}</p>{{end}}
+{{end}}
+{{template "bottom" .}}{{end}}

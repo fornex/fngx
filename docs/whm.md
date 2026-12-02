@@ -8,11 +8,14 @@ The plugin adds a section to WHM for the server admin, with these pages:
 - **Firewall** (U-3): the defaults of the nginx firewall with their access
   levels, the server's limits and signature lists, and the addresses
   blocked on every domain.
+- **ModSecurity** (S-1 to S-4): the switch that allows it, the defaults
+  with their access levels, the rules removed for every domain, the
+  rule set (install, update, roll back) and the audit log.
 - **Domains** (U-2): every domain, subdomain and addon domain with its
   parked domains, account, mode, PHP version, cache and state; a page per
   domain, in tabs, changes its mode, PHP version, cache and proxy values,
   its firewall and blocked addresses (U-3), its nginx modules and the
-  admin's own nginx rules (U-5, T-6).
+  admin's own nginx rules (U-5, T-6), and its ModSecurity settings.
 - **Templates** (U-4): the templates every domain's configuration is
   generated from, built-in and the admin's own; view, copy, edit, upload
   and remove.
@@ -21,8 +24,8 @@ The plugin adds a section to WHM for the server admin, with these pages:
 - **Logs** (U-7): the last lines of the server's logs and of each
   domain's.
 
-ModSecurity (S-1 to S-4), the cPanel pages for
-clients (U-8, U-9) and Feature Manager (U-10) come later; see
+The cPanel pages for clients (U-8, U-9) and Feature Manager (U-10) come
+later; see
 [Next parts](#next-parts).
 
 The interface is in English; other languages are files
@@ -127,8 +130,8 @@ every domain with one `nginx -t` and one reload, and undoes the change if
 nginx refused it. While a job is queued or running, the form is read-only.
 The last 20 jobs are kept in `/var/lib/fngx/whm/jobs/`.
 
-Not on this page yet: the firewall (U-3), ModSecurity, the php.ini lists
-(U-9), the domain states and the request limit profile (U-14), the
+The firewall and ModSecurity have pages of their own. Not in WHM yet: the
+php.ini lists (U-9), the domain states and the request limit profile (U-14), the
 settings of accounts.
 
 ## Domains (U-2)
@@ -196,6 +199,40 @@ While the server locks `fw_deny`, a domain's list has no effect and the
 page refuses changes; when the list in effect comes from another level,
 the page says so. The same changes are made by `fngx firewall deny`
 ([firewall.md](firewall.md#command-line)).
+
+## ModSecurity (S-1 to S-4)
+
+The page works like the server settings page
+([modsecurity.md](modsecurity.md#settings)): **Allowed on the server**
+(decision 42; nginx loads the module only then), the defaults of
+**ModSecurity on**, **Engine** (on, or detection only; decision 41) and
+**Removed rules** with their access levels, and the server's own values:
+the rules removed for every domain, the paranoia level, the anomaly
+thresholds and the audit log switch. A change is a background job that
+rebuilds every domain; allowing ModSecurity also writes the audit log's
+directory and logrotate file, as `fngx modsecurity allow on` does.
+
+**Rule set** (decision 66) shows whether ModSecurity is ready (the module
+is built and a rule set is active, or why not), the active and the
+previous OWASP CRS release, and offers **Install** (no release yet),
+**Update** (an older release than the default of this version) and
+**Roll back** (to the previous release). Each runs as a background job
+with the same steps as `fngx modsecurity crs install|update|rollback`:
+download, SHA-256 and PGP check, `nginx -t`, then activation with a
+rebuild of every domain; a release that fails is not activated. Removing
+releases stays on the command line.
+
+**Audit log** (decisions 44, 67) shows the newest 200 requests that
+triggered a rule, newest first, from the last 2 MB of the log: time,
+host, client, request, status and the rules with their messages, with a
+search over all of these. Each rule of a request for a known domain (the
+domain, its parked domains and their www. names) has **Remove for
+DOMAIN**, which adds the rule to that domain's removed rules at once and
+rebuilds the domain, like a domain page change. A domain without a list
+of its own starts from the one it inherits; a rule removed already, for
+the domain or for every domain, changes nothing. While the server locks
+the removed rules of domains, the page offers no removal. A domain's
+**ModSecurity** tab has its own settings and links to its entries.
 
 ## Templates (U-4)
 
@@ -360,7 +397,7 @@ the standard CGI ones.
 
 What the next parts of the interfaces need, and where it goes:
 
-- **More WHM pages (ModSecurity).** A page is a handler in
+- **More WHM pages.** A page is a handler in
   `internal/whm` (a `case` in `Handler.ServeHTTP`, a template, a link in
   the `top` template) and, for settings, a list of fields in
   `internal/ops` (`ops.Group`); a server page reuses `serverSettings`, a

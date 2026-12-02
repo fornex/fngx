@@ -61,6 +61,9 @@ type Handler struct {
 	// Rules is the store of the admin's rules of each domain (T-6, U-5);
 	// nil hides them.
 	Rules *adminrules.Store
+	// ModSec tells about the ModSecurity module and rule set (S-1); nil
+	// hides the rule set and the audit log.
+	ModSec ModSecInfo
 	// Secret is the key of the form tokens (LoadSecret).
 	Secret []byte
 	// Script is the URL path of the CGI below the session token,
@@ -167,6 +170,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.logsPage(w, r, p)
 	case "templates":
 		h.templatesPage(w, r, p)
+	case "modsecurity":
+		h.modsecPage(w, r, p)
+	case "audit":
+		h.auditPage(w, r, p)
 	default:
 		http.NotFound(w, r)
 	}

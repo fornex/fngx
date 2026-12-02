@@ -18,7 +18,9 @@ type serverView struct {
 	// Section is the Job.Section of a change made here.
 	Section string
 	// Deny links to the blocked addresses (the firewall page).
-	Deny    bool
+	Deny bool
+	// ModSec is the rule set and the audit log (the ModSecurity page).
+	ModSec  *modsecView
 	Version string
 	Groups  []groupView
 	// Active is the job still applying an earlier change; the form is

@@ -31,11 +31,11 @@ type jobChange struct {
 }
 
 // jobNav is the section a job of each kind belongs to.
-var jobNav = map[ops.JobKind]string{ops.JobServer: "server", ops.JobRebuild: "services", ops.JobTemplate: "templates"}
+var jobNav = map[ops.JobKind]string{ops.JobServer: "server", ops.JobRebuild: "services", ops.JobTemplate: "templates", ops.JobCRS: "modsecurity"}
 
 // jobSections are the pages besides the server page that start changes
 // of the server settings, with their place in the menu.
-var jobSections = map[string]string{"firewall": "firewall", "deny": "firewall"}
+var jobSections = map[string]string{"firewall": "firewall", "deny": "firewall", "modsecurity": "modsecurity"}
 
 // maxListShown is the longest list the job page shows in full; a longer
 // one is shown as its number of entries.
@@ -90,7 +90,10 @@ func (h *Handler) jobPage(w http.ResponseWriter, r *http.Request, p *page) {
 		v.Changes = append(v.Changes, jobChange{Label: job.Template, Value: val})
 	}
 	labels := map[string]string{ops.ServerDenyKey: p.T("deny.title")}
-	for _, g := range slices.Concat(ops.ServerPage(), ops.FirewallPage()) {
+	if job.KindOf() == ops.JobCRS {
+		v.Changes = append(v.Changes, jobChange{Label: p.T("modsec.crs"), Value: p.T("modsec.crs." + job.Action)})
+	}
+	for _, g := range slices.Concat(ops.ServerPage(), ops.FirewallPage(), ops.ModSecPage()) {
 		for _, f := range g.Fields {
 			labels[f.Key] = p.label(f)
 		}
