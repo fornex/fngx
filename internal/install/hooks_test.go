@@ -322,3 +322,43 @@ func TestInstallTemplatesAbsoluteAndNone(t *testing.T) {
 		t.Errorf("unit still passes templates:\n%s", got)
 	}
 }
+
+// U-4: without -templates, install sets up <Etc>/templates (0700) for the
+// WHM templates page and records it; "none" is kept by a later install;
+// a failed install removes the directory it created.
+func TestInstallDefaultTemplates_U4(t *testing.T) {
+	p := DefaultPaths()
+	dir := path.Join(p.Etc, "templates")
+	r := newRig(t)
+	r.srv.fail["systemctl show --property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart -- "+ReconcileTimerName] = -1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded")
+	}
+	if _, err := os.Lstat(filepath.Join(r.srv.Root, dir)); !os.IsNotExist(err) {
+		t.Errorf("directory left after a failed install: %v", err)
+	}
+	r = newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.state(t); st.Templates != dir {
+		t.Errorf("templates = %q", st.Templates)
+	}
+	if fi, err := os.Lstat(filepath.Join(r.srv.Root, dir)); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Errorf("directory: %v %v", fi, err)
+	}
+	if got := r.srv.read(path.Join(p.SystemdDir, QueueServiceName)); !strings.Contains(got, " -templates "+dir+"\n") {
+		t.Errorf("unit:\n%s", got)
+	}
+	r.cfg.Templates = "none"
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Templates = ""
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.state(t); st.Templates != "" || !st.NoTemplates {
+		t.Errorf("none not kept: %+v", st)
+	}
+}

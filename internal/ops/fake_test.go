@@ -49,6 +49,9 @@ type fakeCore struct {
 	// it calls the change function (it reads the domain's owner and
 	// settings first).
 	beforeChange time.Duration
+	// allFail, when set, gives the domains a rebuild of every domain
+	// fails, without the rebuild failing as a whole (N-4).
+	allFail func() []model.Domain
 	// targets records every Change target.
 	targets []pipeline.Target
 }
@@ -124,6 +127,11 @@ func (c *fakeCore) Change(ctx context.Context, t pipeline.Target, change pipelin
 			o = pipeline.OutcomeFailed
 		}
 		res.Rebuild.Domains = append(res.Rebuild.Domains, pipeline.DomainResult{Domain: d, Outcome: o, Stage: pipeline.StageNginx, Error: errString(c.fail)})
+	}
+	if t.All && c.allFail != nil {
+		for _, d := range c.allFail() {
+			res.Rebuild.Domains = append(res.Rebuild.Domains, pipeline.DomainResult{Domain: d, Outcome: pipeline.OutcomeFailed, Stage: pipeline.StageNginx, Error: "unknown directive"})
+		}
 	}
 	if c.fail != nil {
 		if res.Changed {

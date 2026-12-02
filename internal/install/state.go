@@ -46,8 +46,11 @@ type State struct {
 	NginxUserCreated bool `json:"nginx_user_created,omitempty"`
 	// Templates is the custom templates directory (T-3) the hook units
 	// pass to drain and reconcile.
-	Templates string    `json:"templates,omitempty"`
-	Changed   time.Time `json:"changed"`
+	Templates string `json:"templates,omitempty"`
+	// NoTemplates: install was given "-templates none", so a later
+	// install does not set up the default directory again.
+	NoTemplates bool      `json:"no_templates,omitempty"`
+	Changed     time.Time `json:"changed"`
 }
 
 func loadState(sys System, p Paths) (State, bool, error) {

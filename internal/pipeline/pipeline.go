@@ -43,6 +43,11 @@ type Config struct {
 	Extras Extras
 	// Renderer generates the configuration. Required.
 	Renderer *render.Renderer
+	// Reload, when set, makes a new renderer under the lock of each
+	// operation, after a change function ran, so that a change of the
+	// templates (U-4) is rendered by the operation that makes it. An
+	// error fails the operation (and undoes its change).
+	Reload func() (*render.Renderer, error)
 	// Server is the server input of the generator. Addresses, IPv6,
 	// Dedicated and, when the source sets it, Apache are replaced with the source
 	// data; AppTemplates with Extras.AppTemplates when Extras is set.
@@ -408,7 +413,17 @@ func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog
 	for _, n := range names {
 		domains = append(domains, *o.inputs[n])
 	}
-	res, err := p.cfg.Renderer.All(&o.rsrv, domains)
+	r := p.cfg.Renderer
+	if p.cfg.Reload != nil {
+		nr, err := p.cfg.Reload()
+		if err != nil {
+			err = fmt.Errorf("pipeline: templates: %w", err)
+			o.abort(err)
+			return o.finish(rep), err
+		}
+		r = nr
+	}
+	res, err := r.All(&o.rsrv, domains)
 	if err != nil {
 		o.abort(err)
 		return o.finish(rep), fmt.Errorf("pipeline: %w", err)

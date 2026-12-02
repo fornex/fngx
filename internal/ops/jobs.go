@@ -20,6 +20,7 @@ import (
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/tmplstore"
 )
 
 // JobState is where a background job is.
@@ -43,6 +44,9 @@ const (
 	JobServer JobKind = "server"
 	// JobRebuild rebuilds every domain without a change (U-6).
 	JobRebuild JobKind = "rebuild"
+	// JobTemplate saves or removes one of the admin's templates and
+	// rebuilds every domain (U-4, customer decision 60).
+	JobTemplate JobKind = "template"
 )
 
 // Job is a server-wide operation applied in the background (customer
@@ -60,12 +64,17 @@ type Job struct {
 	Created  time.Time  `json:"created"`
 	Started  *time.Time `json:"started,omitempty"`
 	Finished *time.Time `json:"finished,omitempty"`
-	// Version and Edits are the arguments of ChangeServer.
-	Version string     `json:"version"`
-	Edits   []Edit     `json:"edits"`
-	State   JobState   `json:"state"`
-	PID     int        `json:"pid,omitempty"`
-	Result  *JobResult `json:"result,omitempty"`
+	// Version and Edits are the arguments of ChangeServer; for a
+	// template, Version is the TemplateVersion the change was made on.
+	Version string `json:"version"`
+	Edits   []Edit `json:"edits"`
+	// Template is the template a JobTemplate changes; Text its new text,
+	// nil to remove the admin's template.
+	Template string     `json:"template,omitempty"`
+	Text     *string    `json:"text,omitempty"`
+	State    JobState   `json:"state"`
+	PID      int        `json:"pid,omitempty"`
+	Result   *JobResult `json:"result,omitempty"`
 }
 
 // JobResult is the outcome of a job.
@@ -125,6 +134,8 @@ func Summarize(rep *pipeline.Report) *Summary {
 // Jobs keeps the jobs in a directory, one JSON file each.
 type Jobs struct {
 	Dir string
+	// Templates is the admin's template directory (JobTemplate).
+	Templates tmplstore.Store
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -164,6 +175,23 @@ func (j Jobs) CreateIn(section, user, version string, edits []Edit) (*Job, error
 // CreateRebuild stores a new queued rebuild of every domain (U-6).
 func (j Jobs) CreateRebuild(user string) (*Job, error) {
 	return j.create(&Job{Kind: JobRebuild, User: user})
+}
+
+// CreateTemplate stores a new queued change of the admin's template name
+// (U-4): text replaces it, nil removes it. version is the
+// TemplateVersion the change was made on. The template is checked first.
+func (j Jobs) CreateTemplate(user, name, version string, text *string) (*Job, error) {
+	if text != nil {
+		if err := j.Templates.Check(name, *text); err != nil {
+			return nil, err
+		}
+	} else if _, err := tmplstore.ParseName(name); err != nil {
+		return nil, err
+	}
+	if j.Templates.Dir == "" {
+		return nil, tmplstore.ErrNoDir
+	}
+	return j.create(&Job{Kind: JobTemplate, User: user, Template: name, Version: version, Text: text})
 }
 
 // KindOf returns the kind of job, JobServer for an empty one.
@@ -374,6 +402,8 @@ func (j Jobs) Run(ctx context.Context, c Core, id string) error {
 		res, err = ChangeServer(ctx, c, job.Version, job.Edits)
 	case JobRebuild:
 		res, err = c.Change(ctx, pipeline.Target{All: true}, func(*store.Store) (func(*store.Store) error, error) { return nil, nil })
+	case JobTemplate:
+		res, err = ChangeTemplate(ctx, c, j.Templates, job.Template, job.Version, job.Text)
 	default:
 		err = fmt.Errorf("unknown job kind %q", job.Kind)
 	}
