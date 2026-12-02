@@ -32,10 +32,11 @@ const (
 	TabGeneral  = "general"
 	TabFirewall = "firewall"
 	TabModules  = "modules"
+	TabModSec   = "modsecurity"
 )
 
 // DomainTabs are the tabs of the domain page with settings, in order.
-var DomainTabs = []string{TabGeneral, TabFirewall, TabModules}
+var DomainTabs = []string{TabGeneral, TabFirewall, TabModules, TabModSec}
 
 // DomainTab returns the groups of a tab of the domain page; ok is false
 // for an unknown tab. The modules tab (U-5) also has the admin's rules
@@ -51,6 +52,8 @@ func DomainTab(tab string) (groups []Group, ok bool) {
 		}, true
 	case TabModules:
 		return []Group{{ID: "site", Fields: slices.Clone(siteFields)}}, true
+	case TabModSec:
+		return []Group{{ID: "modsec", Fields: slices.Clone(modsecFields)}}, true
 	}
 	return nil, false
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/modsec"
 	"github.com/fornex/fngx/internal/ops"
 	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
@@ -102,7 +103,8 @@ func runWHM(args []string, stdout, stderr io.Writer) int {
 	var passed []string
 	fs.Visit(func(f *flag.Flag) { passed = append(passed, "-"+f.Name+"="+f.Value.String()) })
 	core := &whmCore{p: &p, source: *source}
-	jobs := ops.Jobs{Dir: files.jobs, Templates: tmplstore.Store{Dir: resolveTemplates("")}}
+	msf := newModSecFlags(&p, *source)
+	jobs := ops.Jobs{Dir: files.jobs, Templates: tmplstore.Store{Dir: resolveTemplates("")}, CRS: msf.crs, ModSecAllowed: msf.ensureFiles}
 	logger, closeLog := whmLogger(p.log, stderr)
 	defer closeLog()
 
@@ -135,7 +137,7 @@ func runWHM(args []string, stdout, stderr io.Writer) int {
 		Script: plugin.Script, LocaleDir: files.locale, LockWait: whmLockWait, Log: logger,
 		StartJob: func(id string) error { return startJob(passed, id) },
 		Services: &whmServices{p: &p, source: *source, log: logger}, Logs: logPaths(),
-		Rules: adminrules.Open(adminRulesRoot(&p)),
+		Rules: adminrules.Open(adminRulesRoot(&p)), ModSec: whmModSec{p: &p},
 	}
 	if err := cgi.Serve(h); err != nil {
 		fmt.Fprintf(stderr, "%s whm cgi: %v\n", product.Name, err)
@@ -299,3 +301,25 @@ func (s *whmServices) RestartPHP(ctx context.Context, versions []model.PHPVersio
 }
 
 var _ whm.Services = (*whmServices)(nil)
+
+// whmModSec tells the WHM ModSecurity page about the module and the rule
+// set (S-1): what "modsecurity status" and "crs list" print.
+type whmModSec struct{ p *paths }
+
+func (m whmModSec) Status(ctx context.Context) whm.ModSecStatus {
+	out := whm.ModSecStatus{Default: modsec.DefaultVersion, AuditLog: m.p.modsecLog}
+	if in, err := m.p.locateModSec(ctx, false); err != nil {
+		out.Problem = err.Error()
+	} else {
+		out.Available = true
+		out.Active = in.CRSVersion
+	}
+	st := modsec.Store{Root: m.p.crs}
+	if in, err := st.Active(); err == nil {
+		out.Active = in.Version
+	}
+	if in, err := st.Previous(); err == nil {
+		out.Previous = in.Version
+	}
+	return out
+}
