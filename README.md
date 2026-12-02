@@ -36,9 +36,12 @@ can be switched on per domain; it is off after installation, and the rule
 set is downloaded and verified by `fngx modsecurity crs install`
 ([docs/modsecurity.md](docs/modsecurity.md)).
 
+In WHM, the admin sets the server defaults and decides which settings
+accounts and clients may change ([docs/whm.md](docs/whm.md)).
+
 Planned features: request limits and blocking, proxy and FastCGI caching,
-WHM and cPanel interfaces, a command-line tool, and automatic migration
-from Cpnginx.
+the rest of the WHM pages and the cPanel pages, a command-line tool, and
+automatic migration from Cpnginx.
 
 ## Planned targets
 

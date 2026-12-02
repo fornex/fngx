@@ -81,6 +81,7 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 	// runs while the state directory, which holds the queue, is saved and
 	// removed.
 	in.removeHooks(remove)
+	in.removeWHM(remove)
 	archive := ""
 	if err := t.step(ctx, "save settings and configuration", func(context.Context) (undoFunc, error) {
 		var err error

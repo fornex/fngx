@@ -1,0 +1,239 @@
+# WHM pages
+
+The plugin adds a section to WHM for the server admin. This first part has
+one page:
+
+- **Server settings** (U-1): the defaults of every domain, and for each
+  setting who may change it below the server. What the admin locks, a
+  client cannot switch on.
+
+The domain list and the domain page (U-2) come next. The firewall,
+templates, modules, services and logs (U-3 to U-7), the cPanel pages for
+clients (U-8, U-9) and Feature Manager (U-10) come later; see
+[Next parts](#next-parts).
+
+The interface is in English; other languages are files
+([Languages](#languages-u-13)). A Russian translation is included.
+
+## How it runs
+
+```
+browser ──> cpsrvd (WHM, port 2087)
+              │  checks the login, the session token in the URL and the
+              │  AppConfig ACL "all"
+              ▼
+            cgi/fngx/index.cgi          (Perl, written by fngx install)
+              │  checks the ACL again with Whostmgr::ACLS::checkacl
+              │  sets the WHM user's language
+              ▼
+            fngx whm cgi                (Go: the pages, the checks, the pipeline)
+              │  checks the ACL a third time, serves the request
+              ▼
+            index.cgi puts the HTML into WHM's header and footer
+            (master_templates/master.tmpl) and prints it
+```
+
+The wrapper is short Perl because cPanel documents its ACL check and its
+page template for Perl (customer decision W1); everything else is in the
+program. A page the program returns with the `X-Fngx-Title` header is
+wrapped; a redirect, a style sheet or a plain error is passed on as it is.
+Without the wrapper (for example in tests) the program writes a whole HTML
+page.
+
+Every change goes through the same code as the command line: package `ops`
+turns a form into the JSON of a settings file and package `model` parses
+it, so the pages accept exactly what the settings files accept (N-6); the
+pipeline then tests the result with `nginx -t`, switches it atomically and
+reloads nginx, and undoes the change if it does not apply (A-5).
+
+## Who may use it
+
+Only root and WHM users with the privilege `all` (customer decision W2).
+The check happens three times:
+
+1. cpsrvd lets only users with the AppConfig ACL `acls=all` open the
+   plugin's URL
+   ([AppConfig configuration file](https://api.docs.cpanel.net/guides/guide-to-whm-plugins/guide-to-whm-plugins-appconfig-configuration-file)).
+2. The wrapper calls `Whostmgr::ACLS::init_acls()` and
+   `Whostmgr::ACLS::checkacl('all')`, as the plugin guide shows
+   ([Access control lists](https://api.docs.cpanel.net/guides/guide-to-whm-plugins/guide-to-whm-plugins-access-control-lists)).
+3. The program reads `REMOTE_USER` and allows `root` or a user whose line
+   in `/var/cpanel/resellers` lists `all`, the way the guide's PHP example
+   reads it.
+
+## Forms and requests
+
+- Pages that change something accept only POST. GET never changes
+  anything.
+- Every URL carries cPanel's session token (`/cpsess…/`), which cPanel
+  gives the CGI in `cp_security_token`. A link from another site does not
+  know it.
+- Every form carries a token of its own: an HMAC-SHA256 of the WHM user and
+  the session token with a key in `/var/lib/fngx/whm/secret` (created on
+  first use, root only). It does not rely on cPanel's referrer checks,
+  which are off on the test server (`referrersafety=0`). A request with an
+  `Origin` header of another host is refused.
+- Each form also carries the version of the settings it was built from. If
+  someone else changed them in the meantime, the change is refused and the
+  page asks to reload.
+- Responses are `Cache-Control: no-store` and `X-Content-Type-Options:
+  nosniff`. The pages load no script or style from another site; the one
+  script only reloads the page of a running job, and the pages work
+  without it.
+
+## Server settings (U-1)
+
+The page shows the settings in groups: mode and PHP, cache, site features,
+PHP-FPM pools, and request limits with the values of requests to Apache.
+For each per-domain setting it shows:
+
+- **Default for domains**: the server value, or "not set", in which case
+  the built-in value shown in brackets applies;
+- **Who may change it**: the access level.
+
+| Access level | Meaning |
+| --- | --- |
+| Locked: server value | Every domain gets the server value; values set for accounts or domains are ignored but kept. |
+| Admin per account or domain | The admin may set a value per account and per domain; the client may not. |
+| Client too | The client may also change it for own domains (the cPanel pages, U-8). What the server does not allow, such as a cache kind that is off, the client still cannot switch on. |
+
+Values that exist only on the server (the cache kinds the server allows,
+cache sizes, the session cookies, the static extensions of hybrid mode,
+the hotlink extensions, the SSL protocols) have no access level.
+
+A new domain gets the default mode when it is created and keeps it:
+changing the default mode does not switch existing sites (M-4).
+
+Saving checks every value first and shows the model's message next to the
+field. A valid change goes to a **background job** (customer decision W3),
+because rebuilding every domain of a large server can take longer than a
+web request may: the browser goes to the job's page, which follows it until
+it ends and then shows the result. The job runs `fngx whm job ID` in a
+process of its own: under the operation lock it saves the change, rebuilds
+every domain with one `nginx -t` and one reload, and undoes the change if
+nginx refused it. While a job is queued or running, the form is read-only.
+The last 20 jobs are kept in `/var/lib/fngx/whm/jobs/`.
+
+Not on this page yet: the firewall (U-3), ModSecurity, the php.ini lists
+(U-9), the domain states and the request limit profile (U-14), the
+settings of accounts.
+
+## Languages (U-13)
+
+English is built into the program. The program also includes Russian. The
+language is the WHM user's language in cPanel: the wrapper asks
+`Cpanel::Locale` for it. A language without a file, or a text missing in
+it, falls back to English.
+
+To add a language or change texts, put a file `<language>.json` in
+`/etc/fngx/locale/`, for example `de.json` or `pt_br.json`. It is one JSON
+object of texts by key; the keys are those of
+[`internal/i18n/locales/en.json`](../internal/i18n/locales/en.json). A
+file for a bundled language overrides only the texts it has. Keep the `%s`
+and `%d` placeholders in the same order. Keys starting with `_` are notes
+for translators. A file that cannot be read is skipped and logged in the
+operation journal.
+
+## Installing and removing
+
+`fngx install` writes the plugin's files and registers it; `fngx uninstall`
+unregisters it and removes them ([install.md](install.md)). Both are safe
+to run again.
+
+| Path | Content |
+| --- | --- |
+| `/usr/local/cpanel/whostmgr/docroot/cgi/fngx/index.cgi` | the wrapper (mode 0755) |
+| `/usr/local/cpanel/whostmgr/docroot/templates/fngx/page.tmpl` | the page template: WHM's header, footer and breadcrumbs |
+| `/usr/local/cpanel/whostmgr/docroot/addon_plugins/fngx.png` | the icon, 48×48 PNG |
+| `/var/lib/fngx/whm/fngx.conf` | the AppConfig file the installer registers |
+| `/var/cpanel/apps/fngx.conf` | cPanel's copy, written by `register_appconfig` |
+| `/var/lib/fngx/whm/secret` | the key of the form tokens |
+| `/var/lib/fngx/whm/jobs/` | background jobs of the server settings page |
+| `/etc/fngx/locale/` | the admin's language files (optional) |
+
+`register_appconfig` copies the file into `/var/cpanel/apps/` and reloads
+cpsrvd (seen in the code of cPanel 134); the plugin then appears in WHM
+under Plugins.
+
+The pages log to the operation journal (`/var/log/fngx/apply.log`) with
+`"component":"whm"`: changes, who asked for them, and errors.
+
+## Sources and checks
+
+From the cPanel developer documentation, read 30.11.2026:
+
+- AppConfig keys (`service=whostmgr`, `url`, `acls`, `entryurl`,
+  `displayname`, `icon`, `target`, `searchtext`), `register_appconfig` and
+  `unregister_appconfig`, the CGI directory and the icon directory and size:
+  [Guide to WHM plugins](https://api.docs.cpanel.net/guides/guide-to-whm-plugins/).
+- The ACL check in Perl and the PHP example reading
+  `/var/cpanel/resellers`:
+  [Access control lists](https://api.docs.cpanel.net/guides/guide-to-whm-plugins/guide-to-whm-plugins-access-control-lists).
+- `WRAPPER 'master_templates/master.tmpl'` with `header`, `theme`,
+  `breadcrumbdata`:
+  [Interfaces](https://api.docs.cpanel.net/guides/guide-to-whm-plugins/guide-to-whm-plugins-plugin-files/guide-to-whm-plugins-interfaces).
+- The backend may be in any language:
+  [Tutorial: create a WHM plugin](https://api.docs.cpanel.net/guides/quickstart-development-guide/tutorial-create-a-whm-plugin).
+
+Observed on the test server (cPanel 134.0.78, read only):
+
+- cPanel's own `live_tail_log.cgi` in the CGI directory is an ELF binary,
+  so cpsrvd runs compiled CGIs.
+- cPanel modules build links from `$ENV{cp_security_token}`; WHM.php reads
+  `REMOTE_USER` and `cp_security_token`.
+- `referrersafety=0` and `referrerblanksafety=0` in `cpanel.config`.
+- Other plugins use `entryurl` relative to `cgi/` and `target=_self`;
+  ConfigServer's CGI wraps its page with `Cpanel::Template::process_template`
+  and a template with `WRAPPER 'master_templates/master.tmpl'`.
+- `register_appconfig` writes the file into `/var/cpanel/apps/` and sends
+  cpsrvd a HUP.
+
+Checked on the test server (cPanel 134.0.78, CloudLinux 9, 01.12.2026),
+with the plugin registered by hand from a build of this branch, then
+removed:
+
+- `register_appconfig` printed "fngx registered"; the plugin appeared in
+  WHM's Plugins menu with its icon and opened inside WHM with WHM's
+  navigation; `unregister_appconfig fngx` removed it.
+- The wrapper's ACL check refused a cPanel user (403), and so did the
+  program on its own.
+- Russian text passes through `Cpanel::Template` unchanged (UTF-8).
+- WHM 134 shows `header` only in the window title and did not show the
+  breadcrumbs, so each page prints its own heading.
+- A change of the server settings ran as a background job and its page
+  refreshed when it ended; an invalid value came back with the model's
+  message next to the field.
+
+The exact list of environment variables cpsrvd passes to a CGI is not
+documented; the pages need only `REMOTE_USER`, `cp_security_token` and
+the standard CGI ones.
+
+## Next parts
+
+What the next parts of the interfaces need, and where it goes:
+
+- **Domains (U-2).** The domain list and the domain page, which change a
+  domain at once through `pipeline.Change` on that domain only.
+- **More WHM pages (U-3 to U-7).** A page is a handler in `internal/whm`
+  (a `case` in `Handler.ServeHTTP`, a template, a link in the `top`
+  template) and, for settings, a list of fields in `internal/ops`
+  (`ops.Group`). The firewall (U-3) adds the `fw_*` settings and the
+  server's lists; ModSecurity its switches and rule lists; services (U-6)
+  should run rebuilds as background jobs like the server page does
+  (`ops.Jobs`); logs (U-7) read files and need no lock.
+- **cPanel pages (U-8, U-9, A-7).** The client's interface runs as the
+  client. Root work goes through an AdminBin module
+  ([discovery](discovery/cpanel.md#running-privileged-code-adminbin)) that
+  takes the user from cPanel, checks the domain belongs to them, and calls
+  the program with fixed arguments. The program should then use the
+  domain operations of package `ops` (U-2) with `model.CheckClientChange`
+  (through `store.UpdateDomainAsClient`) in front, and the pipeline. The
+  translations and the field lists are shared. A
+  client on the Meridian theme may not see the plugin
+  ([discovery](discovery/cpanel.md#meridian-theme)).
+- **Feature Manager (U-10).** Each `install.json` link item becomes a
+  feature; the client side checks it with `Features::has_feature`. Finer
+  rights stay the access levels of this page.
+- **Accounts.** The model has an account layer; a page for it would use
+  `ops.EditSettings` on `store.LoadUser`/`SaveUser` and rebuild the
+  account's domains.

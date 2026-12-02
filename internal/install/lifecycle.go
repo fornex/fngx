@@ -346,6 +346,9 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 		if err := in.hookSteps(ctx, t, st.Templates); err != nil {
 			return err
 		}
+		if err := in.whmSteps(ctx, t); err != nil {
+			return err
+		}
 		if in.cfg.NoEnable {
 			return nil
 		}
