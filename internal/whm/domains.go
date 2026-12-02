@@ -246,8 +246,8 @@ func (h *Handler) saveRules(r *http.Request, p *page, v *domainView, d model.Dom
 	var after render.AdminRules
 	submitted := map[string]string{}
 	for _, name := range ops.RuleParts {
-		// Browsers send CR LF in a text area; nginx files use LF.
-		text := strings.ReplaceAll(r.PostForm.Get("rules."+name), "\r\n", "\n")
+		// Browsers send CR LF in a text area; the files use LF.
+		text := strings.ReplaceAll(strings.ReplaceAll(r.PostForm.Get("rules."+name), "\r\n", "\n"), "\r", "\n")
 		submitted[name] = text
 		part, _ := ops.RulePart(&after, name)
 		*part = text

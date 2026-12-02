@@ -52,6 +52,9 @@ type Job struct {
 	ID string `json:"id"`
 	// Kind is what the job does; empty is JobServer.
 	Kind JobKind `json:"kind,omitempty"`
+	// Section is the page a change of the server settings came from
+	// ("firewall", "deny"); empty is the server settings page.
+	Section string `json:"section,omitempty"`
 	// User is the WHM user who asked for the change.
 	User     string     `json:"user"`
 	Created  time.Time  `json:"created"`
@@ -149,7 +152,13 @@ func (j Jobs) path(id string) (string, error) {
 // Create stores a new queued change of the server settings and returns
 // it. It fails with ErrJobActive while another job is queued or running.
 func (j Jobs) Create(user, version string, edits []Edit) (*Job, error) {
-	return j.create(&Job{Kind: JobServer, User: user, Version: version, Edits: edits})
+	return j.CreateIn("", user, version, edits)
+}
+
+// CreateIn is Create for a change made on another page than the server
+// settings (Job.Section).
+func (j Jobs) CreateIn(section, user, version string, edits []Edit) (*Job, error) {
+	return j.create(&Job{Kind: JobServer, Section: section, User: user, Version: version, Edits: edits})
 }
 
 // CreateRebuild stores a new queued rebuild of every domain (U-6).

@@ -5,6 +5,7 @@ package whm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -35,6 +36,10 @@ func TestFirewallPage_U3(t *testing.T) {
 	if w.Code != http.StatusSeeOther || len(r.jobs) != 1 {
 		t.Fatalf("status %d jobs %v\n%s", w.Code, r.jobs, w.Body)
 	}
+	w = r.get("page=job&id=" + r.jobs[0])
+	mustContain(t, w.Body.String(), "<title>Change of the firewall settings</title>", "Back to the firewall",
+		"Block cross-site scripting", "Access: Block cross-site scripting", "Request rate per visitor",
+		`href="`+session+`/cgi/fngx/index.cgi?page=firewall" aria-current="page"`)
 	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +61,7 @@ func attr(s, from string) string {
 	return v
 }
 
-// Row 26, U-3, decision 66: the server's list is changed by a job; the
+// Row 26, U-3, decision 65: the server's list is changed by a job; the
 // page lists, searches and removes entries.
 func TestDenyServer_U3(t *testing.T) {
 	r := newRig(t)
@@ -70,6 +75,8 @@ func TestDenyServer_U3(t *testing.T) {
 	if w.Code != http.StatusSeeOther || len(r.jobs) != 1 {
 		t.Fatalf("add: %d %v\n%s", w.Code, r.jobs, w.Body)
 	}
+	w = r.get("page=job&id=" + r.jobs[0])
+	mustContain(t, w.Body.String(), "<title>Change of the blocked addresses</title>", "Back to the blocked addresses", "<td>Blocked addresses</td>")
 	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +156,42 @@ func TestDenyDomain_U3(t *testing.T) {
 	if w := r.get("page=deny&domain=nobody.example"); w.Code != http.StatusNotFound {
 		t.Errorf("unknown domain: %d", w.Code)
 	}
+
+	// Locked on the server: the page says so and refuses a change.
+	r.core.fail = nil
+	srv, _ := r.core.st.LoadServer()
+	srv.Access = map[model.Field]model.Access{model.FieldFwDeny: model.AccessLocked}
+	if err := r.core.st.SaveServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	w = r.get("page=deny&domain=alice.example")
+	mustContain(t, w.Body.String(), "The server locks the blocked addresses of domains")
+	s, _ = r.core.st.LoadDomain("alice.example")
+	w = r.post("page=deny&domain=alice.example", url.Values{"csrf": {r.csrf()}, "version": {ops.Version(s)}, "action": {"add"}, "add": {"203.0.113.10"}})
+	if w.Code != http.StatusConflict {
+		t.Errorf("locked: %d", w.Code)
+	}
+}
+
+// Decision 65: a long list is shown in pages; a search keeps its pages.
+func TestDenyPages_U3(t *testing.T) {
+	r := newRig(t)
+	var list []model.IPBlock
+	for i := range DenyPageSize + 10 {
+		list = append(list, model.IPBlock(fmt.Sprintf("10.0.%d.%d", i/256, i%256)))
+	}
+	if err := r.core.st.SaveServer(model.Server{Firewall: model.ServerFirewall{Deny: &list}}); err != nil {
+		t.Fatal(err)
+	}
+	body := r.get("page=deny").Body.String()
+	mustContain(t, body, "510 entries.", "Page 1 of 2", `value="10.0.1.243"`, "p=2")
+	if strings.Contains(body, `value="10.0.1.244"`) {
+		t.Error("page 1 shows entry 501")
+	}
+	body = r.get("page=deny&p=2").Body.String()
+	mustContain(t, body, `value="10.0.1.244"`, `value="10.0.1.253"`, "Page 2 of 2")
+	body = r.get("page=deny&q=10.0.1.25&p=9").Body.String()
+	mustContain(t, body, "5 found.", `value="10.0.1.250"`, `action="`+session+`/cgi/fngx/index.cgi?page=deny&amp;q=10.0.1.25"`)
 }
 
 // Decision 64, U-3, U-5: the domain page has tabs; each saves its own

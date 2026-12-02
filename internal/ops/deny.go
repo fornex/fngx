@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -28,7 +30,7 @@ const (
 func ParseBlocks(text string) ([]model.IPBlock, error) {
 	var out []model.IPBlock
 	var errs []error
-	for _, s := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r' }) {
+	for _, s := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' }) {
 		b, err := model.ParseIPBlock(s)
 		if err != nil {
 			errs = append(errs, err)
@@ -128,12 +130,29 @@ func DomainDeny(s model.Settings) (list []model.IPBlock, ok bool) {
 	return *s.Deny, true
 }
 
+// ErrDenyLocked is returned for a change of a domain's own list while the
+// server locks fw_deny: the domain's list would have no effect.
+var ErrDenyLocked = errors.New("the server locks the blocked addresses of domains; change the server's list or the access level on the firewall page")
+
 // ChangeDomainDeny adds and removes addresses of the domain's own list and
 // rebuilds the domain, as ChangeDomain does. A domain that inherits its
-// list starts from an empty one. version is the Version of the domain
-// layer; an empty version takes the current layer (the command line).
+// list starts from the inherited one, since its own list replaces it.
+// version is the Version of the domain layer; an empty version takes the
+// current layer (the command line).
 func ChangeDomainDeny(ctx context.Context, c Core, d model.Domain, version string, add, remove []model.IPBlock, lockWait time.Duration) (*pipeline.ChangeResult, error) {
 	if err := d.Validate(); err != nil {
+		return &pipeline.ChangeResult{}, err
+	}
+	src, done, err := c.Source()
+	if err != nil {
+		return &pipeline.ChangeResult{}, err
+	}
+	owner, err := src.Owner(ctx, d)
+	done()
+	if errors.Is(err, pipeline.ErrNotFound) {
+		return &pipeline.ChangeResult{}, fmt.Errorf("%w: %s is not in the cPanel data", pipeline.ErrUnknownDomain, d)
+	}
+	if err != nil {
 		return &pipeline.ChangeResult{}, err
 	}
 	return changeWithin(ctx, c, lockWait, pipeline.Target{Domains: []model.Domain{d}}, func(st *store.Store) (func(*store.Store) error, error) {
@@ -144,7 +163,25 @@ func ChangeDomainDeny(ctx context.Context, c Core, d model.Domain, version strin
 		if version != "" && Version(before) != version {
 			return nil, ErrConflict
 		}
-		cur, _ := DomainDeny(before)
+		srv, err := LoadServer(st)
+		if err != nil {
+			return nil, err
+		}
+		if srv.AccessFor(model.FieldFwDeny) == model.AccessLocked {
+			return nil, ErrDenyLocked
+		}
+		user, err := st.LoadUser(owner)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		// What the domain gets without a list of its own.
+		bare := before
+		bare.Deny = nil
+		inherited := model.Resolve(srv, user, bare).Firewall.Deny.Value
+		cur, own := DomainDeny(before)
+		if !own {
+			cur = inherited
+		}
 		list, changed := EditBlocks(cur, add, remove)
 		if !changed {
 			return nil, nil
@@ -152,6 +189,10 @@ func ChangeDomainDeny(ctx context.Context, c Core, d model.Domain, version strin
 		e, err := blocksEdit(DomainDenyKey, list)
 		if err != nil {
 			return nil, err
+		}
+		if len(list) == 0 && len(inherited) > 0 {
+			// An empty list of its own, not the inherited one.
+			e.Value = json.RawMessage("[]")
 		}
 		after, err := EditSettings(before, []Edit{e})
 		if err != nil {

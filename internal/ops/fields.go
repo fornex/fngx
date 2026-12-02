@@ -143,7 +143,7 @@ var (
 		intField(string(model.FieldFCGIReadTimeout), func(e model.Effective) (any, model.Layer) { return res(e.PHP.FCGIReadTimeout) }),
 	}
 	// The firewall's per-domain switches (S-5, U-3). fw_deny has a page
-	// of its own (decision 66), like the server's list.
+	// of its own (decision 65), like the server's list.
 	fwLimitFields = []Field{
 		boolField(string(model.FieldFwReqIP), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.ReqIP) }),
 		intField(string(model.FieldFwReqIPBurst), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.ReqIPBurst) }),

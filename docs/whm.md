@@ -18,7 +18,8 @@ The plugin adds a section to WHM for the server admin, with these pages:
 - **Logs** (U-7): the last lines of the server's logs and of each
   domain's.
 
-Templates and ModSecurity (U-4, S-1 to S-4), the cPanel pages for clients (U-8, U-9) and Feature Manager (U-10) come later; see
+Templates and ModSecurity (U-4, S-1 to S-4), the cPanel pages for
+clients (U-8, U-9) and Feature Manager (U-10) come later; see
 [Next parts](#next-parts).
 
 The interface is in English; other languages are files
@@ -174,18 +175,23 @@ timeouts and keep-alive, and the signature lists). A change is applied by
 a background job that rebuilds every domain. Everything is off after
 installation ([firewall.md](firewall.md)).
 
-**Blocked addresses** (row 26, customer decision 66) has a page of its
+**Blocked addresses** (row 26, customer decision 65) has a page of its
 own, for the server's list and, from a domain's firewall tab, for the
 domain's own list. It adds addresses and networks (several at once, one
 per line or separated by spaces or commas), removes the chosen ones and
 searches: by text, or by an address, which finds the networks that hold
-it. At most 1000 entries are shown; a search narrows a longer list.
-Entries are stored in canonical form, so `192.0.2.7/24` becomes
-`192.0.2.0/24`. The server's list (up to 20,000 entries) blocks on every
-domain and is changed by a background job; a domain's list (up to 500)
-is changed at once and rebuilds that domain. A domain without a list of
-its own shows the default it inherits; its first entry starts a list of
-its own. The same changes are made by `fngx firewall deny`
+it. The list is shown 500 entries per page. Entries are stored in
+canonical form, so `192.0.2.7/24` becomes `192.0.2.0/24`. The server's
+list (up to 20,000 entries) blocks on every domain and is changed by a
+background job; a domain's list (up to 500) is changed at once and
+rebuilds that domain.
+
+A domain's own list replaces the one it inherits (lists are not merged,
+[firewall.md](firewall.md#settings)), so its first change starts from
+the inherited entries, and emptying it keeps an empty list of its own.
+While the server locks `fw_deny`, a domain's list has no effect and the
+page refuses changes; when the list in effect comes from another level,
+the page says so. The same changes are made by `fngx firewall deny`
 ([firewall.md](firewall.md#command-line)).
 
 ## Services (U-6)

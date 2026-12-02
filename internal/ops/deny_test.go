@@ -18,7 +18,7 @@ import (
 
 // U-3, N-6: addresses are read in canonical form; a bad one is an error.
 func TestParseBlocks_U3(t *testing.T) {
-	got, err := ParseBlocks("192.0.2.7/24, 198.51.100.1\n2001:db8::1;192.0.2.0/24 ")
+	got, err := ParseBlocks("192.0.2.7/24, 198.51.100.1\n2001:db8::1\t192.0.2.0/24 ")
 	want := []model.IPBlock{"192.0.2.0/24", "198.51.100.1", "2001:db8::1"}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("%v %v", got, err)
@@ -86,6 +86,9 @@ func TestChangeDomainDeny_U3(t *testing.T) {
 	if err != nil || !res.Changed {
 		t.Fatalf("%+v %v", res, err)
 	}
+	if got := c.targets[len(c.targets)-1]; got.All || !slices.Equal(got.Domains, []model.Domain{d}) {
+		t.Errorf("target %+v", got)
+	}
 	s, _ := c.st.LoadDomain(d)
 	if got, ok := DomainDeny(s); !ok || len(got) != 2 || s.Mode == nil {
 		t.Fatalf("layer %+v", s)
@@ -118,6 +121,42 @@ func TestChangeDomainDeny_U3(t *testing.T) {
 	}
 	if _, err := ChangeDomainDeny(ctx, c, d, "", many, nil, time.Second); err == nil {
 		t.Error("over the limit accepted")
+	}
+}
+
+// Row 26: a domain's own list replaces the inherited one, so it starts
+// from it; emptied, it stays empty; a locked list is not changed.
+func TestChangeDomainDenyInherited_U3(t *testing.T) {
+	c := newFakeCore(t)
+	d := model.Domain("alice.example")
+	inherited := []model.IPBlock{"192.0.2.1", "192.0.2.2"}
+	if err := c.st.SaveServer(model.Server{Defaults: model.Settings{FirewallSettings: model.FirewallSettings{Deny: &inherited}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ChangeDomainDeny(ctx, c, d, "", []model.IPBlock{"203.0.113.1"}, nil, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := c.st.LoadDomain(d)
+	if got, own := DomainDeny(s); !own || !slices.Equal(got, []model.IPBlock{"192.0.2.1", "192.0.2.2", "203.0.113.1"}) {
+		t.Fatalf("own list %v %v", got, own)
+	}
+	if _, err := ChangeDomainDeny(ctx, c, d, "", nil, []model.IPBlock{"192.0.2.1", "192.0.2.2", "203.0.113.1"}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = c.st.LoadDomain(d)
+	if got, own := DomainDeny(s); !own || len(got) != 0 {
+		t.Fatalf("emptied list %v %v", got, own)
+	}
+	srv, _ := c.st.LoadServer()
+	srv.Access = map[model.Field]model.Access{model.FieldFwDeny: model.AccessLocked}
+	if err := c.st.SaveServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ChangeDomainDeny(ctx, c, d, "", []model.IPBlock{"203.0.113.2"}, nil, time.Second); !errors.Is(err, ErrDenyLocked) {
+		t.Errorf("locked: %v", err)
+	}
+	if _, err := ChangeDomainDeny(ctx, c, "nobody.example", "", []model.IPBlock{"203.0.113.2"}, nil, time.Second); !errors.Is(err, pipeline.ErrUnknownDomain) {
+		t.Errorf("unknown: %v", err)
 	}
 }
 

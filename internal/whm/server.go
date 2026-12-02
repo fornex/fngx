@@ -15,6 +15,8 @@ import (
 type serverView struct {
 	// Page is the page the form posts to; Intro its introduction.
 	Page, Intro string
+	// Section is the Job.Section of a change made here.
+	Section string
 	// Deny links to the blocked addresses (the firewall page).
 	Deny    bool
 	Version string
@@ -39,7 +41,7 @@ func (h *Handler) serverPage(w http.ResponseWriter, r *http.Request, p *page) {
 // values nginx takes once for the server.
 func (h *Handler) firewallPage(w http.ResponseWriter, r *http.Request, p *page) {
 	p.Title, p.Nav = p.T("firewall.title"), "firewall"
-	h.serverSettings(w, r, p, &serverView{Page: "firewall", Intro: p.T("firewall.intro"), Deny: true}, ops.FirewallPage())
+	h.serverSettings(w, r, p, &serverView{Page: "firewall", Section: "firewall", Intro: p.T("firewall.intro"), Deny: true}, ops.FirewallPage())
 }
 
 // serverSettings shows and saves groups of the server layer. A change is
@@ -91,7 +93,7 @@ func (h *Handler) serverSettings(w http.ResponseWriter, r *http.Request, p *page
 				p.Flash = append(p.Flash, flash{Kind: "info", Text: p.T("server.unchanged")})
 				submitted = nil
 			} else {
-				job, err := h.Jobs.Create(p.id.User, version, edits)
+				job, err := h.Jobs.CreateIn(v.Section, p.id.User, version, edits)
 				if err == nil {
 					if err = h.StartJob(job.ID); err != nil {
 						if ferr := h.Jobs.Fail(job.ID, err); ferr != nil {

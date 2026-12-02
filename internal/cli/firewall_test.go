@@ -61,7 +61,7 @@ func TestFirewallDenyCommand_U3(t *testing.T) {
 			t.Errorf("%v: %d", args, code)
 		}
 	}
-	if code, _, _ := e.run("firewall", "-source", src, "-domain", "c.test", "deny", "add", "192.0.2.1"); code != ExitUnknownDomain && code != ExitError {
+	if code, _, _ := e.run("firewall", "-source", src, "-domain", "c.test", "deny", "add", "192.0.2.1"); code != ExitUnknownDomain {
 		t.Errorf("unknown domain: %d", code)
 	}
 }

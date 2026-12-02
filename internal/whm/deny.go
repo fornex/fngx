@@ -5,15 +5,16 @@ package whm
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/ops"
 	"github.com/fornex/fngx/internal/pipeline"
 )
 
-// MaxDenyShown is the number of entries the page of blocked addresses
-// lists; a search narrows a longer list.
-const MaxDenyShown = 1000
+// DenyPageSize is the number of entries a page of the blocked addresses
+// lists.
+const DenyPageSize = 500
 
 // denyView is the data of the page of blocked addresses (U-3).
 type denyView struct {
@@ -21,10 +22,17 @@ type denyView struct {
 	Domain  model.Domain
 	Version string
 	Search  string
-	// List is the entries shown; Total the size of the whole list.
-	List  []model.IPBlock
-	Total int
-	More  bool
+	// List is the entries shown; Found the number that match the
+	// search; Total the size of the whole list.
+	List         []model.IPBlock
+	Found, Total int
+	// Page and Pages number the pages of the list.
+	Page, Pages      int
+	PrevURL, NextURL string
+	// From is where the list in effect comes from, when not the domain's
+	// own; Locked: the server locks the domain lists.
+	From   string
+	Locked bool
 	// Inherited: the domain has no list of its own; Effective is the one
 	// it inherits.
 	Inherited bool
@@ -39,12 +47,13 @@ type denyView struct {
 }
 
 // denyPage lists, searches, adds and removes blocked addresses (row 26,
-// U-3, customer decision 66). The server's list blocks on every domain;
+// U-3, customer decision 65). The server's list blocks on every domain;
 // a change is applied by a background job, as on the server page. A
 // domain's own list is changed at once and rebuilds only that domain.
 func (h *Handler) denyPage(w http.ResponseWriter, r *http.Request, p *page) {
 	q := r.URL.Query()
 	v := &denyView{Search: q.Get("q")}
+	v.Page, _ = strconv.Atoi(q.Get("p"))
 	p.Title, p.Nav = p.T("deny.title"), "firewall"
 	if name := q.Get("domain"); name != "" {
 		d, err := model.ParseDomain(name)
@@ -131,7 +140,7 @@ func (h *Handler) denyServer(w http.ResponseWriter, r *http.Request, p *page, v 
 	}
 	var job *ops.Job
 	if err == nil {
-		job, err = h.Jobs.Create(p.id.User, version, edits)
+		job, err = h.Jobs.CreateIn("deny", p.id.User, version, edits)
 	}
 	if err == nil {
 		if err = h.StartJob(job.ID); err != nil {
@@ -173,7 +182,7 @@ func (h *Handler) denyDomain(r *http.Request, p *page, v *denyView, add, remove 
 	case errors.Is(err, ops.ErrBusy):
 		v.Error = p.T("error.busy")
 		return http.StatusServiceUnavailable
-	case errors.Is(err, ops.ErrConflict):
+	case errors.Is(err, ops.ErrConflict), errors.Is(err, ops.ErrDenyLocked):
 		v.Error = err.Error()
 		return http.StatusConflict
 	case errors.Is(err, pipeline.ErrUnknownDomain):
@@ -215,14 +224,33 @@ func (h *Handler) loadDeny(w http.ResponseWriter, r *http.Request, p *page, v *d
 		v.Version, v.Limit = state.Version, model.MaxDomainDeny
 		var own bool
 		list, own = ops.DomainDeny(state.Layer)
+		eff := state.Effective.Firewall.Deny
 		if !own {
-			v.Inherited, v.Effective = true, state.Effective.Firewall.Deny.Value
+			v.Inherited, v.Effective = true, eff.Value
+		}
+		if eff.From != model.LayerDomain {
+			v.From = p.layerName(eff.From)
+		}
+		if st, err := h.Core.Store(); err == nil {
+			if srv, err := ops.LoadServer(st); err == nil {
+				v.Locked = srv.AccessFor(model.FieldFwDeny) == model.AccessLocked
+			}
 		}
 	}
 	v.Total = len(list)
-	v.List = ops.SearchBlocks(list, v.Search)
-	if len(v.List) > MaxDenyShown {
-		v.List, v.More = v.List[:MaxDenyShown], true
+	found := ops.SearchBlocks(list, v.Search)
+	v.Found = len(found)
+	v.Pages = max(1, (len(found)+DenyPageSize-1)/DenyPageSize)
+	v.Page = min(max(v.Page, 1), v.Pages)
+	v.List = found[(v.Page-1)*DenyPageSize : min(v.Page*DenyPageSize, len(found))]
+	link := func(n int) string {
+		return p.URL("deny", "domain", string(v.Domain), "q", v.Search, "p", strconv.Itoa(n))
+	}
+	if v.Page > 1 {
+		v.PrevURL = link(v.Page - 1)
+	}
+	if v.Page < v.Pages {
+		v.NextURL = link(v.Page + 1)
 	}
 	return true
 }

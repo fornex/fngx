@@ -78,7 +78,9 @@ fngx firewall deny remove [-domain DOMAIN] ADDRESS... [options]
 ```
 
 Without `-domain` the commands use the server's `deny` list, with it the
-domain's own `fw_deny`. Addresses are checked and stored in canonical
+domain's own `fw_deny`: its first change starts from the list the domain
+inherits, an emptied list stays empty rather than inherited again, and a
+locked `fw_deny` is refused. Addresses are checked and stored in canonical
 form. A change rebuilds what it concerns (every domain for the server's
 list, the one domain for its own) and is undone when the rebuild does not
 apply. `-search` prints the entries that contain the text or, for an

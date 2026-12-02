@@ -19,13 +19,16 @@
 <label for="deny-text">{{.T "deny.add_label"}}</label>
 <textarea class="form-control" id="deny-text" name="add" rows="4" aria-describedby="deny-help">{{$v.Add}}</textarea>
 <p class="help-block" id="deny-help">{{.T "deny.add_help" (print $v.Limit)}}</p>
-<button type="submit" class="btn btn-primary"{{if and (not $v.Domain) $v.Active}} disabled{{end}}>{{.T "deny.add_button"}}</button>
+<button type="submit" class="btn btn-primary"{{if or $v.Locked (and (not $v.Domain) $v.Active)}} disabled{{end}}>{{.T "deny.add_button"}}</button>
 </form>
 </section>
 
 <section class="fngx-group" aria-labelledby="deny-list">
 <h2 id="deny-list">{{.T "deny.list_title"}}</h2>
-{{if $v.Inherited}}<p>{{.T "deny.inherited"}}{{if $v.Effective}} {{range $i, $b := $v.Effective}}{{if $i}}, {{end}}<code>{{$b}}</code>{{end}}{{end}}</p>{{end}}
+{{if $v.Locked}}<div class="alert alert-warning" role="status">{{.T "deny.locked"}}</div>
+{{else if $v.Inherited}}<p>{{if $v.Effective}}{{.T "deny.inherited"}} {{range $i, $b := $v.Effective}}{{if $i}}, {{end}}<code>{{$b}}</code>{{end}}{{else}}{{.T "deny.inherited_none"}}{{end}}</p>
+<p class="help-block">{{.T "deny.inherited_help"}}</p>
+{{else if $v.From}}<div class="alert alert-warning" role="status">{{.T "deny.not_effective" $v.From}}</div>{{end}}
 <form method="get" action="{{.URL ""}}" class="fngx-inline" role="search">
 <input type="hidden" name="page" value="deny">
 {{if $v.Domain}}<input type="hidden" name="domain" value="{{$v.Domain}}">{{end}}
@@ -33,9 +36,9 @@
 <input class="form-control" type="search" id="deny-q" name="q" value="{{$v.Search}}">
 <button type="submit" class="btn btn-default">{{.T "deny.search_button"}}</button>
 </form>
-<p>{{.T "deny.count" $v.Total}}{{if $v.Search}} {{.T "deny.found" (len $v.List)}}{{end}}</p>
+<p>{{.T "deny.count" $v.Total}}{{if $v.Search}} {{.T "deny.found" $v.Found}}{{end}}</p>
 {{if $v.List}}
-<form method="post" action="{{.URL "deny" "domain" (print $v.Domain)}}">
+<form method="post" action="{{.URL "deny" "domain" (print $v.Domain) "q" $v.Search}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="version" value="{{$v.Version}}">
 <input type="hidden" name="action" value="remove">
@@ -46,9 +49,15 @@
   {{end}}
   </tbody>
 </table>
-{{if $v.More}}<p class="help-block">{{.T "deny.more" (len $v.List)}}</p>{{end}}
 <button type="submit" class="btn btn-danger"{{if and (not $v.Domain) $v.Active}} disabled{{end}}>{{.T "deny.remove_button"}}</button>
 </form>
+{{if gt $v.Pages 1}}
+<nav class="fngx-pages" aria-label="{{.T "domains.pages"}}">
+  {{if $v.PrevURL}}<a href="{{$v.PrevURL}}" rel="prev">{{.T "domains.prev"}}</a>{{end}}
+  <span>{{.T "domains.page_of" $v.Page $v.Pages}}</span>
+  {{if $v.NextURL}}<a href="{{$v.NextURL}}" rel="next">{{.T "domains.next"}}</a>{{end}}
+</nav>
+{{end}}
 {{end}}
 </section>
 {{template "bottom" .}}{{end}}
