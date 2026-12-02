@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -32,11 +33,25 @@ const (
 	JobFailed  JobState = "failed"
 )
 
-// Job is a change of the server settings applied in the background (U-1,
-// customer decision W3): rebuilding every domain can take longer than a
-// web request may.
+// JobKind is what a job does.
+type JobKind string
+
+// Job kinds.
+const (
+	// JobServer changes the server settings (U-1); the empty kind of jobs
+	// written before kinds existed is this one.
+	JobServer JobKind = "server"
+	// JobRebuild rebuilds every domain without a change (U-6).
+	JobRebuild JobKind = "rebuild"
+)
+
+// Job is a server-wide operation applied in the background (customer
+// decision W3): rebuilding every domain can take longer than a web
+// request may.
 type Job struct {
 	ID string `json:"id"`
+	// Kind is what the job does; empty is JobServer.
+	Kind JobKind `json:"kind,omitempty"`
 	// User is the WHM user who asked for the change.
 	User     string     `json:"user"`
 	Created  time.Time  `json:"created"`
@@ -131,9 +146,26 @@ func (j Jobs) path(id string) (string, error) {
 	return filepath.Join(j.Dir, id+".json"), nil
 }
 
-// Create stores a new queued job and returns it. It fails with
-// ErrJobActive while another job is queued or running.
+// Create stores a new queued change of the server settings and returns
+// it. It fails with ErrJobActive while another job is queued or running.
 func (j Jobs) Create(user, version string, edits []Edit) (*Job, error) {
+	return j.create(&Job{Kind: JobServer, User: user, Version: version, Edits: edits})
+}
+
+// CreateRebuild stores a new queued rebuild of every domain (U-6).
+func (j Jobs) CreateRebuild(user string) (*Job, error) {
+	return j.create(&Job{Kind: JobRebuild, User: user})
+}
+
+// KindOf returns the kind of job, JobServer for an empty one.
+func (job *Job) KindOf() JobKind {
+	if job.Kind == "" {
+		return JobServer
+	}
+	return job.Kind
+}
+
+func (j Jobs) create(job *Job) (*Job, error) {
 	if active, err := j.Active(); err != nil {
 		return nil, err
 	} else if active != nil {
@@ -144,11 +176,9 @@ func (j Jobs) Create(user, version string, edits []Edit) (*Job, error) {
 		return nil, err
 	}
 	now := j.now().UTC()
-	job := &Job{
-		// Sorting the IDs sorts the jobs by time.
-		ID:   now.Format("20060102-150405-") + fmt.Sprintf("%09d", now.Nanosecond()) + "-" + hex.EncodeToString(b[:]),
-		User: user, Created: now, Version: version, Edits: edits, State: JobQueued,
-	}
+	// Sorting the IDs sorts the jobs by time.
+	job.ID = now.Format("20060102-150405-") + fmt.Sprintf("%09d", now.Nanosecond()) + "-" + hex.EncodeToString(b[:])
+	job.Created, job.State = now, JobQueued
 	if err := j.save(job); err != nil {
 		return nil, err
 	}
@@ -314,8 +344,8 @@ func (j Jobs) prune() {
 	}
 }
 
-// Run runs a queued job in this process: ChangeServer, then the result in
-// the job file.
+// Run runs a queued job in this process, then writes the result in the
+// job file.
 func (j Jobs) Run(ctx context.Context, c Core, id string) error {
 	job, err := j.Load(id)
 	if err != nil {
@@ -329,7 +359,15 @@ func (j Jobs) Run(ctx context.Context, c Core, id string) error {
 	if err := j.save(job); err != nil {
 		return err
 	}
-	res, err := ChangeServer(ctx, c, job.Version, job.Edits)
+	var res *pipeline.ChangeResult
+	switch job.KindOf() {
+	case JobServer:
+		res, err = ChangeServer(ctx, c, job.Version, job.Edits)
+	case JobRebuild:
+		res, err = c.Change(ctx, pipeline.Target{All: true}, func(*store.Store) (func(*store.Store) error, error) { return nil, nil })
+	default:
+		err = fmt.Errorf("unknown job kind %q", job.Kind)
+	}
 	finished := j.now().UTC()
 	job.Finished = &finished
 	job.Result = &JobResult{}

@@ -40,3 +40,7 @@
 @media (prefers-reduced-motion: reduce) { .fngx-spinner { animation: none; } }
 .fngx .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 .fngx-title { font-size: 1.6em; margin: 0.5em 0; }
+.fngx-inline { display: inline-block; margin: 0 0.5em 0.5em 0; }
+.fngx-buttons { margin: 1em 0 0.5em; }
+.fngx-confirm { border: 1px solid #e0b4b4; background: #fff6f6; padding: 1em; margin: 1em 0; }
+.fngx-log { max-height: 70vh; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 0.85em; background: #f7f7f7; border: 1px solid #ddd; padding: 0.5em; }

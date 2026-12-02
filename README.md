@@ -38,7 +38,9 @@ set is downloaded and verified by `fngx modsecurity crs install`
 
 In WHM, the admin sets the server defaults, decides which settings
 accounts and clients may change, and changes the mode, PHP version, cache
-and proxy values of each domain ([docs/whm.md](docs/whm.md)).
+and proxy values of each domain, rebuilds every domain, reloads or restarts
+nginx and PHP-FPM, and reads the server's and each domain's logs
+([docs/whm.md](docs/whm.md)).
 
 Planned features: request limits and blocking, proxy and FastCGI caching,
 the rest of the WHM pages and the cPanel pages, a command-line tool, and

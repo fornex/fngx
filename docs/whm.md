@@ -1,7 +1,6 @@
 # WHM pages
 
-The plugin adds a section to WHM for the server admin. This first part has
-two pages:
+The plugin adds a section to WHM for the server admin, with these pages:
 
 - **Server settings** (U-1): the defaults of every domain, and for each
   setting who may change it below the server. What the admin locks, a
@@ -9,10 +8,14 @@ two pages:
 - **Domains** (U-2): every domain, subdomain and addon domain with its
   parked domains, account, mode, PHP version, cache and state; a page per
   domain changes its mode, PHP version, cache and proxy values.
+- **Services** (U-6): rebuild every domain, reload or restart nginx,
+  restart PHP-FPM.
+- **Logs** (U-7): the last lines of the server's logs and of each
+  domain's.
 
-The firewall, templates, modules, services and logs (U-3 to U-7), the
-cPanel pages for clients (U-8, U-9) and Feature Manager (U-10) come later;
-see [Next parts](#next-parts).
+The firewall, templates, modules and ModSecurity (U-3 to U-5), the cPanel
+pages for clients (U-8, U-9) and Feature Manager (U-10) come later; see
+[Next parts](#next-parts).
 
 The interface is in English; other languages are files
 ([Languages](#languages-u-13)). A Russian translation is included.
@@ -142,6 +145,44 @@ Blocking a domain and limiting its requests (U-14) are shown on the list
 and the domain page; they are set with `fngx domain block|limit`
 ([domain-state.md](domain-state.md)).
 
+## Services (U-6)
+
+The page shows whether nginx runs, the live configuration generation, and
+each PHP version set up for nginx mode with the number of its domains
+(customer decision 63):
+
+- **Rebuild every domain** runs `rebuild all` as a background job, like a
+  change of the server settings: the browser goes to the job's page. Only
+  one job runs at a time.
+- **Reload nginx** tests the live configuration and makes nginx re-read
+  it; open connections are kept (N-5).
+- **Restart nginx** and **Restart PHP-FPM** (one version or every version
+  with domains) first show a confirmation, because a restart cuts the
+  connections and requests in progress. nginx is tested with `nginx -t`
+  and PHP-FPM with `php-fpm -t` first; a failed test is shown and the
+  service keeps running.
+
+Each action waits at most 20 seconds for a running operation, like a
+domain change, and is the same code as `fngx service`
+([rebuild.md](rebuild.md#services-and-logs-u-6-u-7)).
+
+## Logs (U-7)
+
+The page shows the last lines of one log, newest at the bottom: 200 by
+default, or 100, 500 or 2000, with an optional filter by text that ignores
+case (customer decision 61). Only the last 2 MB of a file are searched.
+The logs are a fixed list; a request names a log by its ID, never by a
+path. The server's logs: nginx's errors and requests, the operation
+journal, Apache's errors and each PHP-FPM master. From a domain's page,
+**Logs of this domain**: its cPanel access logs (HTTP and HTTPS, from
+cPanel's virtual host files), the lines of nginx's error log for its
+names, and its PHP error log in nginx mode (decision 62). The same lists
+are printed by `fngx logs` ([rebuild.md](rebuild.md#services-and-logs-u-6-u-7)).
+
+cPanel's access logs are written by Apache: requests nginx answers itself
+(every request in nginx mode, static files in hybrid mode) are not in them
+yet (N-8).
+
 ## Languages (U-13)
 
 English is built into the program. The program also includes Russian. The
@@ -172,7 +213,7 @@ to run again.
 | `/var/lib/fngx/whm/fngx.conf` | the AppConfig file the installer registers |
 | `/var/cpanel/apps/fngx.conf` | cPanel's copy, written by `register_appconfig` |
 | `/var/lib/fngx/whm/secret` | the key of the form tokens |
-| `/var/lib/fngx/whm/jobs/` | background jobs of the server settings page |
+| `/var/lib/fngx/whm/jobs/` | background jobs (server settings, rebuilds) |
 | `/etc/fngx/locale/` | the admin's language files (optional) |
 
 `register_appconfig` copies the file into `/var/cpanel/apps/` and reloads
@@ -237,13 +278,12 @@ the standard CGI ones.
 
 What the next parts of the interfaces need, and where it goes:
 
-- **More WHM pages (U-3 to U-7).** A page is a handler in `internal/whm`
+- **More WHM pages (U-3 to U-5).** A page is a handler in `internal/whm`
   (a `case` in `Handler.ServeHTTP`, a template, a link in the `top`
   template) and, for settings, a list of fields in `internal/ops`
   (`ops.Group`). The firewall (U-3) adds the `fw_*` settings and the
-  server's lists; ModSecurity its switches and rule lists; services (U-6)
-  should run rebuilds as background jobs like the server page does
-  (`ops.Jobs`); logs (U-7) read files and need no lock.
+  server's lists; ModSecurity its switches and rule lists. A server-wide
+  operation is a kind of `ops.Job`.
 - **cPanel pages (U-8, U-9, A-7).** The client's interface runs as the
   client. Root work goes through an AdminBin module
   ([discovery](discovery/cpanel.md#running-privileged-code-adminbin)) that

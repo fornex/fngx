@@ -1,0 +1,29 @@
+{{define "logs"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
+{{if $v.Domain}}<p><a href="{{.URL "domain" "name" (print $v.Domain)}}">{{.T "logs.back_domain"}}</a></p>{{end}}
+{{if $v.Error}}<div class="alert alert-danger" role="alert">{{$v.Error}}</div>{{end}}
+<form method="get" action="{{.URL ""}}" class="fngx-filter" role="search">
+<input type="hidden" name="page" value="logs">
+{{if $v.Domain}}<input type="hidden" name="domain" value="{{$v.Domain}}">{{end}}
+<label for="l-log">{{.T "logs.log"}}</label>
+<select class="form-control" id="l-log" name="log">
+  {{range $v.Logs}}<option value="{{.Value}}"{{if eq .Value $v.Log.ID}} selected{{end}}>{{.Label}}</option>{{end}}
+</select>
+<label for="l-lines">{{.T "logs.lines"}}</label>
+<select class="form-control" id="l-lines" name="lines">
+  {{range $v.Lines}}<option value="{{.Value}}"{{if eq .Value (print $v.Query.Lines)}} selected{{end}}>{{.Label}}</option>{{end}}
+</select>
+<label for="l-q">{{.T "logs.filter"}}</label>
+<input class="form-control" type="search" id="l-q" name="q" value="{{$v.Query.Filter}}" maxlength="200">
+<button type="submit" class="btn btn-primary">{{.T "logs.show"}}</button>
+</form>
+<p class="help-block">{{.T "logs.help"}}</p>
+<p><code>{{$v.Log.File}}</code>{{if $v.Log.Match}} <span class="text-muted">{{.T "logs.host_filter"}}</span>{{end}}</p>
+{{if $v.Problem}}<div class="alert alert-warning" role="alert">{{$v.Problem}}</div>
+{{else}}{{with $v.Result}}
+{{if .Missing}}<p>{{$p.T "logs.missing"}}</p>
+{{else}}
+<p class="text-muted">{{$p.T "logs.size" .Size}} · {{$p.T "logs.modified" (.ModTime.UTC.Format "2006-01-02 15:04:05 UTC")}}{{if .Partial}} · {{$p.T "logs.partial"}}{{end}}</p>
+{{if .Lines}}<pre class="fngx-log" tabindex="0" aria-label="{{$p.T "logs.lines_label"}}">{{range .Lines}}{{.}}
+{{end}}</pre>{{else}}<p>{{$p.T "logs.no_lines"}}</p>{{end}}
+{{end}}{{end}}{{end}}
+{{template "bottom" .}}{{end}}

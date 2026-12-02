@@ -1,4 +1,11 @@
 ---
+customlog:
+  -
+    format: combined
+    target: /etc/apache2/logs/domlogs/example.com-ssl_log
+  -
+    format: "\"%{%s}t %I .\\n%{%s}t %O .\""
+    target: /etc/apache2/logs/domlogs/example.com-bytes_log
 documentroot: /home/user1/public_html
 group: user1
 hascgi: '0'

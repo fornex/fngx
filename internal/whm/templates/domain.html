@@ -1,5 +1,5 @@
 {{define "domain"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}{{$s := $v.State}}
-<p><a href="{{.URL "domains"}}">{{.T "domain.back"}}</a></p>
+<p><a href="{{.URL "domains"}}">{{.T "domain.back"}}</a> · <a href="{{.URL "logs" "domain" (print $s.Domain)}}">{{.T "domain.logs"}}</a></p>
 <dl class="fngx-facts">
   <dt>{{.T "col.user"}}</dt><dd>{{$s.User}}</dd>
   {{with $s.Row}}

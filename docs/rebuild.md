@@ -53,6 +53,46 @@ takes `-json`. `-settings` and `-root` must differ: each holds a `.lock`.
 
 All default paths are proposals awaiting a decision.
 
+## Services and logs (U-6, U-7)
+
+```
+fngx service reload nginx [options]
+fngx service restart nginx [options]
+fngx service restart php-fpm [options] [VERSION...]
+fngx logs [options] [ID]
+fngx logs -domain DOMAIN [options] [ID]
+```
+
+`service` waits for a running operation (it takes the same lock as
+`rebuild`, A-6) and tests first: `nginx -t` on the live configuration for
+nginx, `php-fpm -t` on a version's pools for PHP-FPM. A configuration that
+fails the test is reported with nginx's message and the running service
+is left alone (A-5, N-3). `reload` keeps the open connections (N-5);
+`restart` restarts the systemd unit (`fngx-nginx.service`,
+`fngx-php-fpm@VERSION.service`) and ends them. Without a version,
+`restart php-fpm` restarts every version that has domains; a version
+without domains is stopped and is skipped. Each action is written to the
+journal with `"component":"service"`.
+
+`logs` without an ID lists the logs, with an ID prints the last lines of
+one (`-n`, default 200; `-grep TEXT` keeps the lines that contain the text,
+ignoring case). Only the last 2 MB of a file are read. The server's logs
+are nginx's `error.log` and `access.log` in `/var/log/fngx/nginx/`, the
+journal, Apache's `/etc/apache2/logs/error_log` and the log of each
+PHP-FPM master. With `-domain`: the domain's access logs as cPanel's
+virtual host files name them (the `combined` customlog targets, such as
+`/etc/apache2/logs/domlogs/<domain>` and `<domain>-ssl_log`; only files in
+a domlogs directory are read), the lines of nginx's error log whose
+`host` is one of the domain's names, and the PHP error log of nginx mode
+(`<home>/logs/<domain with _>.php.error.log`, opened inside the home
+directory so that no link leads out of it). A log is opened without
+following a final symbolic link and must be a regular file with a single
+link; control characters in its lines are replaced.
+
+The access logs are written by Apache, so in nginx mode, and for the
+static files nginx serves in hybrid mode, they lack the requests nginx
+answered itself (an open part of N-8).
+
 `fngx domain block|limit on|off DOMAIN` changes a domain state and rebuilds
 the domain the same way; see [domain-state.md](domain-state.md).
 
