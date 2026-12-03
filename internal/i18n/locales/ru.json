@@ -417,6 +417,8 @@
   "job.title.template": "Изменение шаблона",
   "job.back.template": "Назад к шаблону",
   "job.template_removed": "удалён, действует встроенный текст",
+  "job.template_deleted": "удалён",
+  "templates.not_found": "Шаблона %s нет.",
   "job.template_text": "новый текст, %d байт",
   "templates.exists": "У администратора уже есть шаблон с таким именем; в редакторе показан он, а не копия.",
 

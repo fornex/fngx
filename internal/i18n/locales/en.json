@@ -417,6 +417,8 @@
   "job.title.template": "Change of a template",
   "job.back.template": "Back to the template",
   "job.template_removed": "removed, the built-in text applies",
+  "job.template_deleted": "removed",
+  "templates.not_found": "There is no template %s.",
   "job.template_text": "new text, %d bytes",
   "templates.exists": "The admin already has a template of this name; the editor shows it instead of a copy.",
 

@@ -45,4 +45,18 @@
 .fngx-confirm { border: 1px solid #e0b4b4; background: #fff6f6; padding: 1em; margin: 1em 0; }
 .fngx-log { max-height: 70vh; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 0.85em; background: #f7f7f7; border: 1px solid #ddd; padding: 0.5em; }
 .fngx-code { font-family: Menlo, Consolas, monospace; font-size: 0.9em; }
+/* Text areas of nginx text (templates, the admin's rules) use the width
+   of the page, not that of a field. */
+.fngx textarea.fngx-code { max-width: none; }
+/* The audit log: long requests, hosts and buttons wrap inside the page
+   instead of widening it. */
+.fngx-audit { table-layout: fixed; }
+.fngx-audit th:nth-child(1) { width: 11%; }
+.fngx-audit th:nth-child(2) { width: 15%; }
+.fngx-audit th:nth-child(3) { width: 10%; }
+.fngx-audit th:nth-child(4) { width: 25%; }
+.fngx-audit th:nth-child(5) { width: 6%; }
+.fngx-audit td { overflow-wrap: anywhere; vertical-align: top; }
+.fngx-audit .btn { white-space: normal; text-align: left; }
+.fngx-audit .fngx-rule + .fngx-rule { margin-top: 0.5em; }
 .fngx-deny { width: auto; }
