@@ -33,10 +33,11 @@ pass off another one.
 
 ModSecurity 3 with the [OWASP Core Rule Set](https://coreruleset.org/)
 can be switched on per domain; it is off after installation, and the rule
-set is downloaded and verified by `fngx modsecurity crs install`
-([docs/modsecurity.md](docs/modsecurity.md)).
+set is downloaded and verified by `fngx modsecurity crs install` or from
+the WHM ModSecurity page ([docs/modsecurity.md](docs/modsecurity.md)).
 
-In WHM, the admin sets the server defaults and the firewall, decides
+In WHM, the admin sets the server defaults, the firewall and ModSecurity
+(with its rule set and audit log), decides
 which settings accounts and clients may change, blocks addresses, changes
 the mode, PHP version, cache, proxy values, firewall, modules and own
 nginx rules of each domain, rebuilds every domain, reloads or restarts

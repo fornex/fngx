@@ -21,6 +21,7 @@ import (
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/modsec"
+	"github.com/fornex/fngx/internal/ops"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
 	"github.com/fornex/fngx/internal/render"
@@ -295,6 +296,31 @@ func runModSec(args []string, stdout, stderr io.Writer) int {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// newModSecFlags are the options of "modsecurity" with their defaults, for
+// the WHM pages and jobs (U-3, decision 66).
+func newModSecFlags(p *paths, source string) *modsecFlags {
+	return &modsecFlags{p: *p, source: source, logrotate: modsec.DefaultLogrotate, baseURL: modsec.DefaultBaseURL}
+}
+
+// crs runs a rule set action of a WHM job (ops.CRSFunc): the same steps as
+// "crs install", "crs update" and "crs rollback".
+func (f *modsecFlags) crs(ctx context.Context, action string) (*pipeline.ChangeResult, []string, error) {
+	var ch *pipeline.ChangeResult
+	var warnings []string
+	var err error
+	switch action {
+	case ops.CRSInstall, ops.CRSUpdate:
+		_, ch, warnings, err = f.install(ctx, modsec.DefaultVersion, action == ops.CRSUpdate)
+	case ops.CRSRollback:
+		ch, warnings, err = f.rollback(ctx)
+	default:
+		err = fmt.Errorf("unknown rule set action %q", action)
+	}
+	// The rebuild's own warnings are in its report, which the job page
+	// shows.
+	return ch, warnings, err
+}
 
 // parseSwitch checks that pos has n words and that pos[1] is one of values.
 func parseSwitch(pos []string, n int, values ...string) (string, error) {

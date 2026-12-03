@@ -3,6 +3,7 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -47,7 +48,22 @@ const (
 	// JobTemplate saves or removes one of the admin's templates and
 	// rebuilds every domain (U-4, customer decision 60).
 	JobTemplate JobKind = "template"
+	// JobCRS installs, updates or rolls back the OWASP Core Rule Set and
+	// rebuilds every domain (S-1, customer decision 66).
+	JobCRS JobKind = "crs"
 )
+
+// Actions of a JobCRS.
+const (
+	CRSInstall  = "install"
+	CRSUpdate   = "update"
+	CRSRollback = "rollback"
+)
+
+// CRSFunc carries out a JobCRS action; the command line supplies it
+// ("fngx modsecurity crs"), so the page and the command run the same
+// code. warnings are shown with the result.
+type CRSFunc func(ctx context.Context, action string) (res *pipeline.ChangeResult, warnings []string, err error)
 
 // Job is a server-wide operation applied in the background (customer
 // decision W3): rebuilding every domain can take longer than a web
@@ -70,11 +86,14 @@ type Job struct {
 	Edits   []Edit `json:"edits"`
 	// Template is the template a JobTemplate changes; Text its new text,
 	// nil to remove the admin's template.
-	Template string     `json:"template,omitempty"`
-	Text     *string    `json:"text,omitempty"`
-	State    JobState   `json:"state"`
-	PID      int        `json:"pid,omitempty"`
-	Result   *JobResult `json:"result,omitempty"`
+	Template string  `json:"template,omitempty"`
+	Text     *string `json:"text,omitempty"`
+	// Action is what a JobCRS does: CRSInstall, CRSUpdate or
+	// CRSRollback.
+	Action string     `json:"action,omitempty"`
+	State  JobState   `json:"state"`
+	PID    int        `json:"pid,omitempty"`
+	Result *JobResult `json:"result,omitempty"`
 }
 
 // JobResult is the outcome of a job.
@@ -83,6 +102,7 @@ type JobResult struct {
 	Changed  bool     `json:"changed"`
 	Reverted bool     `json:"reverted,omitempty"`
 	Summary  *Summary `json:"summary,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Summary is the part of a rebuild report an interface shows.
@@ -136,6 +156,12 @@ type Jobs struct {
 	Dir string
 	// Templates is the admin's template directory (JobTemplate).
 	Templates tmplstore.Store
+	// CRS runs a JobCRS; nil refuses such jobs.
+	CRS CRSFunc
+	// ModSecAllowed is called after a server change that allows
+	// ModSecurity, to set up its audit log (decision 44); it returns
+	// warnings. nil does nothing.
+	ModSecAllowed func() []string
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -191,6 +217,22 @@ func (j Jobs) CreateTemplate(user, name, version string, text *string) (*Job, er
 		return nil, ErrTemplateUnchanged
 	}
 	return j.create(&Job{Kind: JobTemplate, User: user, Template: name, Version: version, Text: text})
+}
+
+// ErrNoCRS is returned for a rule set job where none can run.
+var ErrNoCRS = errors.New("the rule set cannot be changed from here")
+
+// CreateCRS stores a new queued change of the rule set (S-1, decision 66).
+func (j Jobs) CreateCRS(user, action string) (*Job, error) {
+	switch action {
+	case CRSInstall, CRSUpdate, CRSRollback:
+	default:
+		return nil, fmt.Errorf("unknown rule set action %q", action)
+	}
+	if j.CRS == nil {
+		return nil, ErrNoCRS
+	}
+	return j.create(&Job{Kind: JobCRS, User: user, Action: action})
 }
 
 // KindOf returns the kind of job, JobServer for an empty one.
@@ -396,9 +438,19 @@ func (j Jobs) Run(ctx context.Context, c Core, id string) error {
 		return err
 	}
 	var res *pipeline.ChangeResult
+	var warnings []string
 	switch job.KindOf() {
 	case JobServer:
 		res, err = ChangeServer(ctx, c, job.Version, job.Edits)
+		if err == nil && res.Changed && j.ModSecAllowed != nil && allowsModSec(job.Edits) {
+			warnings = j.ModSecAllowed()
+		}
+	case JobCRS:
+		if j.CRS == nil {
+			err = ErrNoCRS
+			break
+		}
+		res, warnings, err = j.CRS(ctx, job.Action)
 	case JobRebuild:
 		res, err = c.Change(ctx, pipeline.Target{All: true}, func(*store.Store) (func(*store.Store) error, error) { return nil, nil })
 	case JobTemplate:
@@ -408,7 +460,7 @@ func (j Jobs) Run(ctx context.Context, c Core, id string) error {
 	}
 	finished := j.now().UTC()
 	job.Finished = &finished
-	job.Result = &JobResult{}
+	job.Result = &JobResult{Warnings: warnings}
 	if res != nil {
 		job.Result.Changed, job.Result.Reverted = res.Changed, res.Reverted
 		job.Result.Summary = Summarize(res.Rebuild)
@@ -422,4 +474,14 @@ func (j Jobs) Run(ctx context.Context, c Core, id string) error {
 		return errors.Join(err, serr)
 	}
 	return err
+}
+
+// allowsModSec reports whether edits switch ModSecurity on for the server.
+func allowsModSec(edits []Edit) bool {
+	for _, e := range edits {
+		if e.Key == "modsecurity.enabled" && string(bytes.TrimSpace(e.Value)) == "true" {
+			return true
+		}
+	}
+	return false
 }

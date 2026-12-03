@@ -365,8 +365,9 @@ large production server.
 
 ## Not done yet
 
-- The cPanel interface for the client (U-9) and the WHM interface; the
-  settings and `CheckClientChange` are ready for them.
+- The cPanel interface for the client (U-9); the settings and
+  `CheckClientChange` are ready for it. The WHM page is described in
+  [whm.md](whm.md#modsecurity-s-1-to-s-4).
 - Exclusions narrower than a whole domain (per location or per argument,
   `SecRuleUpdateTargetById`), CRS plugins, and a choice of rule set other
   than the OWASP CRS.

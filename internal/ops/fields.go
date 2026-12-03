@@ -154,6 +154,11 @@ var (
 		intField(string(model.FieldFwRate), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.Rate) }),
 		intField(string(model.FieldFwMaxRanges), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.MaxRanges) }),
 	}
+	modsecFields = []Field{
+		boolField(string(model.FieldModSecurity), func(e model.Effective) (any, model.Layer) { return res(e.ModSecurity.On) }),
+		enumField(string(model.FieldModSecEngine), func(e model.Effective) (any, model.Layer) { return res(e.ModSecurity.Engine) }, model.ModSecOn, model.ModSecDetectionOnly),
+		{Key: string(model.FieldModSecRemoveRule), Kind: KindList, eff: func(e model.Effective) (any, model.Layer) { return res(e.ModSecurity.RemovedRules) }},
+	}
 	fwFilterFields = []Field{
 		{Key: string(model.FieldFwMethods), Kind: KindList, eff: func(e model.Effective) (any, model.Layer) { return res(e.Firewall.Methods) }},
 		boolField(string(model.FieldFwBadUA), func(e model.Effective) (any, model.Layer) { return res(e.Firewall.BadUA) }),
@@ -234,6 +239,24 @@ func FirewallPage() []Group {
 			serverField("firewall.file_injection", KindList),
 			serverField("firewall.referer_spam", KindList),
 		)},
+	}
+}
+
+// ModSecPage returns the groups of the server's ModSecurity page (S-2,
+// S-4, customer decisions 41 to 43): the switch that allows it on the
+// server, the defaults of the per-domain settings with their access
+// levels, the rules removed for every domain and the rule set's values.
+// The rule set and the audit log are on the same page, outside the form.
+func ModSecPage() []Group {
+	return []Group{
+		{ID: "modsec", Fields: append([]Field{serverField("modsecurity.enabled", KindBool)}, slices.Clone(modsecFields)...)},
+		{ID: "modsec_rules", Fields: []Field{
+			serverField("modsecurity.disabled_rules", KindList),
+			serverField("modsecurity.paranoia_level", KindInt),
+			serverField("modsecurity.inbound_threshold", KindInt),
+			serverField("modsecurity.outbound_threshold", KindInt),
+			serverField("modsecurity.audit_log", KindBool),
+		}},
 	}
 }
 

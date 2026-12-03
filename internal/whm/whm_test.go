@@ -362,7 +362,13 @@ func TestTranslationKeys(t *testing.T) {
 		}
 		add(string(data))
 	}
-	for _, groups := range [][]ops.Group{ops.ServerPage(), ops.DomainPage()} {
+	all := [][]ops.Group{ops.ServerPage(), ops.DomainPage(), ops.FirewallPage(), ops.ModSecPage()}
+	for _, tab := range ops.DomainTabs {
+		groups, _ := ops.DomainTab(tab)
+		all = append(all, groups)
+		need["tab."+tab] = true
+	}
+	for _, groups := range all {
 		for _, g := range groups {
 			need["group."+g.ID] = true
 			for _, f := range g.Fields {

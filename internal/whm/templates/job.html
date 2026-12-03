@@ -21,6 +21,7 @@
 <h2>{{$p.T "report.title"}}</h2>
 {{if .Error}}<div class="alert alert-danger" role="alert"><pre class="fngx-pre">{{.Error}}</pre>{{if .Reverted}}<p>{{$p.T "job.reverted"}}</p>{{end}}</div>{{end}}
 {{if and (not .Error) (not .Changed) (eq $v.Kind "server")}}<p>{{$p.T "job.nothing_changed"}}</p>{{end}}
+{{if .Warnings}}<p>{{$p.T "job.warnings"}}:</p><ul class="fngx-warnings">{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{with .Summary}}{{template "summary" (sargs $p .)}}{{end}}
 {{end}}
 </div>

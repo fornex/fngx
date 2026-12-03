@@ -1,6 +1,27 @@
 {{define "server"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
 <p class="fngx-intro">{{$v.Intro}}</p>
 {{if $v.Deny}}<p><a href="{{.URL "deny"}}">{{.T "firewall.deny_link"}}</a></p>{{end}}
+{{with $v.ModSec}}
+<section class="fngx-group" aria-labelledby="crs">
+<h2 id="crs">{{$p.T "modsec.crs"}}</h2>
+<dl class="fngx-facts">
+  <dt>{{$p.T "modsec.state"}}</dt><dd>{{if .Available}}{{$p.T "modsec.available"}}{{else}}{{$p.T "modsec.unavailable"}} <span class="text-muted">{{.Problem}}</span>{{end}}</dd>
+  <dt>{{$p.T "modsec.active"}}</dt><dd>{{if .Active}}OWASP CRS {{.Active}}{{else}}{{$p.T "modsec.none"}}{{end}}</dd>
+  {{if .Previous}}<dt>{{$p.T "modsec.previous"}}</dt><dd>OWASP CRS {{.Previous}}</dd>{{end}}
+</dl>
+<p class="help-block">{{$p.T "modsec.crs_help"}}</p>
+<div class="fngx-actions">
+{{range .Actions}}
+<form method="post" action="{{$p.URL "modsecurity"}}" class="fngx-inline">
+<input type="hidden" name="csrf" value="{{$p.CSRF}}">
+<input type="hidden" name="crs" value="{{.Action}}">
+<button type="submit" class="btn btn-default"{{if $.Data.Active}} disabled{{end}}>{{.Label}}</button>
+</form>
+{{end}}
+</div>
+<p><a href="{{$p.URL "audit"}}">{{$p.T "modsec.audit_link"}}</a></p>
+</section>
+{{end}}
 {{if $v.Active}}
 <div class="alert alert-info" role="status">{{.T "server.job_active"}} <a href="{{.URL "job" "id" $v.Active.ID}}">{{.T "server.job_link"}}</a></div>
 {{else if $v.Last}}{{if eq (print $v.Last.State) "failed"}}

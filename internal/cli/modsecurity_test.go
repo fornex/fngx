@@ -3,7 +3,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/modsec"
+	"github.com/fornex/fngx/internal/ops"
 )
 
 // modsecEnv is a cliEnv with a fake ModSecurity module, audit log and
@@ -313,5 +316,48 @@ func TestActivateUndo(t *testing.T) {
 	// "update" does not go back from a newer release to the default.
 	if res := e.modsec(t, ExitError, "crs", "update"); !strings.Contains(res.Error, "newer") {
 		t.Fatalf("update over a newer release: %+v", res)
+	}
+}
+
+// Decision 66: the WHM page's status and its rule set job run the same
+// steps as the command.
+func TestWHMModSec_S1(t *testing.T) {
+	e := modsecEnv(t)
+	var p paths
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	p.register(fs)
+	if err := fs.Parse(e.args); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(e.dir, "source.json")
+	if st := (whmModSec{p: &p}).Status(context.Background()); st.Available || st.Active != "" || st.Problem == "" || st.Default != modsec.DefaultVersion {
+		t.Errorf("before: %+v", st)
+	}
+	fakeRelease(t, e, "4.0.0")
+	fakeRelease(t, e, "4.1.0")
+	cs := modsec.Store{Root: p.crs}
+	for _, v := range []string{"4.0.0", "4.1.0"} {
+		if err := cs.Activate(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(p.modsecLog), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	st := (whmModSec{p: &p}).Status(context.Background())
+	if !st.Available || st.Active != "4.1.0" || st.Previous != "4.0.0" || st.AuditLog != p.modsecLog {
+		t.Errorf("status %+v", st)
+	}
+	f := newModSecFlags(&p, src)
+	f.logrotate = filepath.Join(e.dir, "logrotate")
+	ch, _, err := f.crs(context.Background(), ops.CRSRollback)
+	if err != nil || ch == nil || !ch.Changed {
+		t.Fatalf("rollback: %+v %v", ch, err)
+	}
+	if in, err := cs.Active(); err != nil || in.Version != "4.0.0" {
+		t.Errorf("active %+v %v", in, err)
+	}
+	if _, _, err := f.crs(context.Background(), "remove"); err == nil {
+		t.Error("unknown action ran")
 	}
 }

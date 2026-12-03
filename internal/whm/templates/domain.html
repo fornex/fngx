@@ -20,6 +20,7 @@
 {{range $v.Tabs}}<li><a href="{{.URL}}"{{if .Current}} aria-current="page" class="active"{{end}}>{{.Label}}</a></li>{{end}}
 </ul></nav>
 {{if eq $v.Tab "firewall"}}<p><a href="{{.URL "deny" "domain" (print $s.Domain)}}">{{.T "domain.deny_link"}}</a></p>{{end}}
+{{if eq $v.Tab "modsecurity"}}<p class="help-block">{{.T "modsec.domain_help"}}</p><p><a href="{{.URL "audit" "domain" (print $s.Domain)}}">{{.T "modsec.domain_audit_link"}}</a></p>{{end}}
 {{if $v.Error}}<div class="alert alert-danger" role="alert"><pre class="fngx-pre">{{$v.Error}}</pre>{{if $v.Reverted}}<p>{{.T "domain.reverted"}}</p>{{end}}</div>{{end}}
 {{template "invalid" (iargs $p $v.Invalid)}}
 {{with $v.Result}}<section aria-labelledby="result"><h2 id="result">{{$p.T "report.title"}}</h2>{{template "summary" (sargs $p .)}}</section>{{end}}
