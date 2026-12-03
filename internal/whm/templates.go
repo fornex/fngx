@@ -53,6 +53,7 @@ func (h *Handler) templatesPage(w http.ResponseWriter, r *http.Request, p *page)
 	}
 	q := r.URL.Query()
 	status := http.StatusOK
+	isNew := false
 	if r.Method == http.MethodPost {
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 			if err := r.ParseMultipartForm(maxForm); err != nil {
@@ -69,6 +70,7 @@ func (h *Handler) templatesPage(w http.ResponseWriter, r *http.Request, p *page)
 			return
 		}
 	} else if n := q.Get("new"); n != "" {
+		isNew = true
 		// A new application template from the list's form.
 		if v.Name = newAppTemplate(n); v.Name == "" {
 			v.Error, status = p.T("templates.bad_name", n), http.StatusUnprocessableEntity
@@ -94,6 +96,12 @@ func (h *Handler) templatesPage(w http.ResponseWriter, r *http.Request, p *page)
 	}
 	v.Custom, v.Version = custom, ops.TemplateVersion(own, custom)
 	v.Builtin, _ = tmplstore.Builtin(v.Name)
+	if r.Method != http.MethodPost && !isNew && !custom && v.Builtin == "" {
+		// An application template of the admin's that was removed (the
+		// link back from its job): there is nothing to edit.
+		h.fail(w, http.StatusNotFound, p, errors.New(p.T("templates.not_found", v.Name)))
+		return
+	}
 	if r.Method != http.MethodPost || (v.Text == "" && r.PostForm.Get("action") != "save") {
 		switch from := q.Get("from"); {
 		case from != "" && custom:

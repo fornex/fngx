@@ -137,6 +137,26 @@ func TestTemplatesPage_U4(t *testing.T) {
 	}
 	w = r.get("page=templates&new=shop&from=apps%2Fwordpress.conf")
 	mustContain(t, w.Body.String(), "The admin already has a template of this name", "\n# shop\n</textarea>")
+	// Removing the admin's own application template: the job says it is
+	// removed and leads back to the list; its page is gone.
+	version = attr(r.get("page=templates&name=apps%2Fshop.conf").Body.String(), `name="version" value="`)
+	w = r.post("page=templates", url.Values{"csrf": {r.csrf()}, "name": {"apps/shop.conf"}, "version": {version}, "action": {"remove"}, "confirm": {"yes"}})
+	if w.Code != http.StatusSeeOther || len(r.jobs) != 4 {
+		t.Fatalf("remove own: %d %v\n%s", w.Code, r.jobs, w.Body)
+	}
+	body = r.get("page=job&id=" + r.jobs[3]).Body.String()
+	// Until the job runs the template is still there.
+	mustContain(t, body, "<code>removed</code>", `<a href="`+session+`/cgi/fngx/index.cgi?name=apps%2Fshop.conf&amp;page=templates">Back to the template<`)
+	if strings.Contains(body, "built-in text applies") {
+		t.Error("a built-in text claimed for an own template")
+	}
+	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[3]); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, r.get("page=job&id="+r.jobs[3]).Body.String(), `<a href="`+session+`/cgi/fngx/index.cgi?page=templates">Back to the templates<`)
+	if w = r.get("page=templates&name=apps%2Fshop.conf"); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "There is no template apps/shop.conf.") {
+		t.Errorf("removed template page: %d", w.Code)
+	}
 	if w = r.get("page=templates&new=Bad%20Name"); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("bad name: %d", w.Code)
 	}

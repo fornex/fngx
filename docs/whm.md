@@ -319,6 +319,14 @@ cPanel's access logs are written by Apache: requests nginx answers itself
 (every request in nginx mode, static files in hybrid mode) are not in them
 yet (N-8).
 
+A log is opened without following a symbolic link and must be a regular
+file. The PHP error log, which is in a directory the account owns, must
+also have a single link, so that a hard link the account made to another
+file is not read. The other logs are in directories no account can
+write (root's, or for nginx's and ModSecurity's logs also nginx's user);
+cPanel 134 keeps a second hard link of each access log in
+`domlogs/<user>/`, which is expected.
+
 ## Languages (U-13)
 
 English is built into the program. The program also includes Russian. The

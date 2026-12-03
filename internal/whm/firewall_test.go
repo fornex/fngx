@@ -39,7 +39,9 @@ func TestFirewallPage_U3(t *testing.T) {
 	w = r.get("page=job&id=" + r.jobs[0])
 	mustContain(t, w.Body.String(), "<title>Change of the firewall settings</title>", "Back to the firewall",
 		"Block cross-site scripting", "Access: Block cross-site scripting", "Request rate per visitor",
-		`href="`+session+`/cgi/fngx/index.cgi?page=firewall" aria-current="page"`)
+		`href="`+session+`/cgi/fngx/index.cgi?page=firewall" aria-current="page"`,
+		// The values as the settings pages show them, not as JSON.
+		"<td><code>On</code></td>", "<td><code>Locked: server value</code></td>", "<td><code>5r/s</code></td>")
 	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +78,8 @@ func TestDenyServer_U3(t *testing.T) {
 		t.Fatalf("add: %d %v\n%s", w.Code, r.jobs, w.Body)
 	}
 	w = r.get("page=job&id=" + r.jobs[0])
-	mustContain(t, w.Body.String(), "<title>Change of the blocked addresses</title>", "Back to the blocked addresses", "<td>Blocked addresses</td>")
+	mustContain(t, w.Body.String(), "<title>Change of the blocked addresses</title>", "Back to the blocked addresses", "<td>Blocked addresses</td>",
+		"<code>192.0.2.0/24, 198.51.100.1, 2001:db8::1</code>")
 	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +124,16 @@ func TestDenyServer_U3(t *testing.T) {
 	srv, _ = r.core.st.LoadServer()
 	if !slices.Equal(ops.ServerDeny(srv), []model.IPBlock{"192.0.2.0/24"}) {
 		t.Errorf("deny %v", ops.ServerDeny(srv))
+	}
+	// The last entry removed: the list is empty, not inherited.
+	w = r.post("page=deny", url.Values{"csrf": {r.csrf()}, "version": {ops.Version(srv)}, "action": {"remove"}, "entry": {"192.0.2.0/24"}})
+	if w.Code != http.StatusSeeOther || len(r.jobs) != 3 {
+		t.Fatalf("remove last: %d %v", w.Code, r.jobs)
+	}
+	body = r.get("page=job&id=" + r.jobs[2]).Body.String()
+	mustContain(t, body, "<code>(empty)</code>")
+	if strings.Contains(body, "inherited") {
+		t.Error("an emptied list shown as inherited")
 	}
 }
 

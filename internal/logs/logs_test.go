@@ -88,6 +88,21 @@ func TestTailRefusesSpecial(t *testing.T) {
 	}
 }
 
+// cPanel keeps a second hard link of each access log in domlogs/<user>/;
+// a log outside an account's directory is read whatever its link count.
+func TestTailCPanelDomlogLink(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "example.com")
+	write(t, log, "GET / 200\n")
+	write(t, filepath.Join(dir, "user", "x"), "")
+	if err := os.Link(log, filepath.Join(dir, "user", "example.com")); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Tail(log, Query{Lines: 100}, nil); err != nil || len(res.Lines) != 1 {
+		t.Errorf("domlog with two links: %+v %v", res, err)
+	}
+}
+
 // N-6: the number of lines is one of the choices; the filter is short
 // printable text.
 func TestQueryCheck(t *testing.T) {

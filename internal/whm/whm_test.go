@@ -266,7 +266,7 @@ func TestServerChangeQueuesJob(t *testing.T) {
 	}
 	// The job page shows the changes and polls.
 	w = r.get("page=job&id=" + job.ID)
-	mustContain(t, w.Body.String(), "Waiting to start", `data-poll="`+session, "Access: Mode", "<code>&#34;locked&#34;</code>", "Allow the proxy cache")
+	mustContain(t, w.Body.String(), "Waiting to start", `data-poll="`+session, "Access: Mode", "<code>Locked: server value</code>", "Allow the proxy cache")
 	w = r.get("page=job&format=json&id=" + job.ID)
 	if !strings.Contains(w.Body.String(), `"running":true`) {
 		t.Errorf("json = %s", w.Body)

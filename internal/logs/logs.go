@@ -8,10 +8,11 @@
 //
 // Only the end of a file is read, at most MaxBytes, so a large log costs
 // no more than a small one. Files are opened without following a symbolic
-// link in the last component and must be regular files with one link: a
-// domain's PHP log is in the owner's home directory, which is opened as
-// an os.Root so that no link leads out of it, and a FIFO, a device or a
-// hard link to another file there must not block or feed the reader.
+// link in the last component and must be regular files. A domain's PHP
+// log is in the owner's home directory, which is opened as an os.Root so
+// that no link leads out of it, and must also have one link: a hard link
+// to another file there must not feed the reader. A FIFO or a device must
+// not block or feed it anywhere.
 // Control characters are replaced, since the lines may come from an
 // account's code and the command line prints them to root's terminal.
 package logs
@@ -137,9 +138,12 @@ func (l Log) Tail(q Query) (*Result, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: not a regular file", p)
 	}
-	// A second hard link may be another file of the system that the owner
-	// of the directory linked here.
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+	// In a directory an account owns, a second hard link may be another
+	// file of the system that the account linked there. Outside one, only
+	// root writes the directories, and cPanel itself keeps a second link
+	// of each access log (domlogs/<user>/<domain>, observed with cPanel
+	// 134), so the link count says nothing there.
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && l.Root != "" && st.Nlink > 1 {
 		return nil, fmt.Errorf("%s: has %d hard links", p, st.Nlink)
 	}
 	res := &Result{Size: fi.Size(), ModTime: fi.ModTime()}
