@@ -145,13 +145,15 @@ func TestTemplatesPage_U4(t *testing.T) {
 		t.Fatalf("remove own: %d %v\n%s", w.Code, r.jobs, w.Body)
 	}
 	body = r.get("page=job&id=" + r.jobs[3]).Body.String()
-	mustContain(t, body, "<code>removed</code>", `<a href="`+session+`/cgi/fngx/index.cgi?page=templates">Back to the template`)
+	// Until the job runs the template is still there.
+	mustContain(t, body, "<code>removed</code>", `<a href="`+session+`/cgi/fngx/index.cgi?name=apps%2Fshop.conf&amp;page=templates">Back to the template<`)
 	if strings.Contains(body, "built-in text applies") {
 		t.Error("a built-in text claimed for an own template")
 	}
 	if err := r.h.Jobs.Run(context.Background(), r.core, r.jobs[3]); err != nil {
 		t.Fatal(err)
 	}
+	mustContain(t, r.get("page=job&id="+r.jobs[3]).Body.String(), `<a href="`+session+`/cgi/fngx/index.cgi?page=templates">Back to the templates<`)
 	if w = r.get("page=templates&name=apps%2Fshop.conf"); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "There is no template apps/shop.conf.") {
 		t.Errorf("removed template page: %d", w.Code)
 	}

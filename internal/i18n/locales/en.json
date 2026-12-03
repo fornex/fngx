@@ -416,6 +416,7 @@
   "templates.copy_builtin": "Copy the built-in text into the editor",
   "job.title.template": "Change of a template",
   "job.back.template": "Back to the template",
+  "job.back.templates": "Back to the templates",
   "job.template_removed": "removed, the built-in text applies",
   "job.template_deleted": "removed",
   "templates.not_found": "There is no template %s.",

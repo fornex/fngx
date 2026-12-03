@@ -416,6 +416,7 @@
   "templates.copy_builtin": "Скопировать встроенный текст в редактор",
   "job.title.template": "Изменение шаблона",
   "job.back.template": "Назад к шаблону",
+  "job.back.templates": "Назад к шаблонам",
   "job.template_removed": "удалён, действует встроенный текст",
   "job.template_deleted": "удалён",
   "templates.not_found": "Шаблона %s нет.",

@@ -25,6 +25,8 @@ type jobView struct {
 	// Back is the page the job was started from; Kind the job's kind;
 	// Key names its texts (the kind, or the page of a settings change).
 	Back, Kind, Key string
+	// BackText, when set, replaces the text of the Back link.
+	BackText string
 }
 
 type jobChange struct {
@@ -85,10 +87,15 @@ func (h *Handler) jobPage(w http.ResponseWriter, r *http.Request, p *page) {
 		// The template and what the job does with it (U-4).
 		v.Back = p.URL("templates", "name", job.Template)
 		val := p.T("job.template_removed")
-		if _, builtin := tmplstore.Builtin(job.Template); !builtin && job.Text == nil {
-			// The admin's own application template is gone: back to the
-			// list, since the template has no page any more.
-			val, v.Back = p.T("job.template_deleted"), p.URL("templates")
+		_, builtin := tmplstore.Builtin(job.Template)
+		if !builtin && job.Text == nil {
+			val = p.T("job.template_deleted")
+		}
+		if _, custom, err := h.Jobs.Templates.Custom(job.Template); err == nil && !builtin && !custom {
+			// An application template of the admin's that is not there
+			// (removed, or a new one whose save failed) has no page: back
+			// to the list.
+			v.Back, v.BackText = p.URL("templates"), p.T("job.back.templates")
 		}
 		if job.Text != nil {
 			val = p.T("job.template_text", len(*job.Text))
