@@ -57,6 +57,8 @@
 .fngx-audit th:nth-child(4) { width: 25%; }
 .fngx-audit th:nth-child(5) { width: 6%; }
 .fngx-audit td { overflow-wrap: anywhere; vertical-align: top; }
+/* WHM's theme keeps code on one line. */
+.fngx-audit code { white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
 .fngx-audit .btn { white-space: normal; text-align: left; }
 .fngx-audit .fngx-rule + .fngx-rule { margin-top: 0.5em; }
 .fngx-deny { width: auto; }
