@@ -27,6 +27,15 @@ type domainView struct {
 	Reverted bool
 	// Version identifies the settings the form shows (formVersion).
 	Version string
+	// INI is the php.ini table of the php tab (customer decision 71).
+	INI []iniRow
+}
+
+// iniRow is a row of the php.ini table with its form key.
+type iniRow struct {
+	ops.INIRow
+	Key   string
+	Error string
 }
 
 // formVersion is the version of a domain's settings as the form carries
@@ -46,18 +55,15 @@ func formVersion(secret []byte, u model.User, d model.Domain, version string) st
 }
 
 // postedVersion returns the ops.Version the posted form version stands
-// for: the current one if the form was made from the current settings.
-// Otherwise it returns a value no layer has, so the change reports a
-// conflict; a change between this read and the lock is caught there.
-func (h *Handler) postedVersion(r *http.Request, p *page, d model.Domain, posted string) (string, error) {
-	cur, err := ops.LoadClientDomain(r.Context(), h.Core, p.id.User, d)
-	if err != nil {
-		return "", err
+// for: cur, the version of the settings read for this request, if the
+// form was made from them. Otherwise it returns a value no layer has, so
+// the change reports a conflict; a change between this read and the lock
+// is caught there.
+func (h *Handler) postedVersion(p *page, d model.Domain, cur, posted string) string {
+	if len(h.Secret) > 0 && hmac.Equal([]byte(posted), []byte(formVersion(h.Secret, p.id.User, d, cur))) {
+		return cur
 	}
-	if len(h.Secret) > 0 && hmac.Equal([]byte(posted), []byte(formVersion(h.Secret, p.id.User, d, cur.Version))) {
-		return cur.Version, nil
-	}
-	return "stale", nil
+	return "stale"
 }
 
 // tabLink is a tab of the domain page.
@@ -105,23 +111,46 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
 		submitted = r.PostForm
+		cur, err := ops.LoadClientDomain(r.Context(), h.Core, p.id.User, d)
+		if errors.Is(err, ops.ErrNoDomain) {
+			h.logger().Warn("client change refused", "user", p.User(), "domain", string(d), "error", err.Error())
+			h.fail(w, http.StatusNotFound, p, errors.New(p.T("cp.domain.not_found")))
+			return
+		}
+		if err != nil {
+			h.internal(w, p, "domain", err)
+			return
+		}
 		edits, ferrs := ops.LayerEdits(submitted, groups)
+		switch {
+		case tab == ops.TabPHP:
+			edits, ferrs = nil, nil
+			if len(groups) > 0 {
+				var e ops.Edit
+				e, ferrs = ops.ClientINIEdit(srv, cur.Layer, submitted)
+				edits = []ops.Edit{e}
+			}
+		case len(ferrs) == 0:
+			ferrs = ops.ClientRuleErrors(cur.Layer, edits)
+		}
 		for k, e := range ferrs {
 			errs[k] = e.Error()
 		}
 		if len(errs) > 0 {
 			status = http.StatusUnprocessableEntity
 		} else {
-			version, err := h.postedVersion(r, p, d, submitted.Get("version"))
-			var res *pipeline.ChangeResult
-			if err == nil {
-				res, err = ops.ChangeClientDomain(r.Context(), h.Core, p.id.User, d, version, edits, choices, h.LockWait)
-			}
+			version := h.postedVersion(p, d, cur.Version, submitted.Get("version"))
+			res, err := ops.ChangeClientDomain(r.Context(), h.Core, p.id.User, d, version, edits, choices, h.LockWait)
 			changed := false
 			if res != nil {
 				changed, v.Reverted = res.Changed, res.Reverted
 			}
 			status = h.changeOutcome(p, v, d, err, changed, errs, groupKeys(groups))
+			if errs[string(model.FieldPHPINI)] != "" && tab == ops.TabPHP {
+				// The table has no row for the list as a whole, and the
+				// error may be about the whole layer.
+				v.Error = p.T("cp.domain.invalid")
+			}
 			if err == nil {
 				submitted = nil
 			}
@@ -148,6 +177,22 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 			v.Tabs = append(v.Tabs, tabLink{ID: t, Label: p.T("tab." + t), URL: p.URL("domain", "name", string(d), "tab", t), Current: t == tab})
 		}
 	}
+	if tab == ops.TabPHP {
+		if len(groups) > 0 {
+			for _, row := range ops.ClientINIRows(srv, state.Layer, state.Effective) {
+				key := ops.INIFormKey(row.Name)
+				ir := iniRow{INIRow: row, Key: key, Error: errs[key]}
+				if submitted != nil {
+					ir.Value = submitted.Get(key)
+				}
+				v.INI = append(v.INI, ir)
+				if ir.Error != "" {
+					v.Invalid = append(v.Invalid, errorLink{ID: "f-" + key, Label: string(row.Name)})
+				}
+			}
+		}
+		groups = nil
+	}
 	for _, g := range groups {
 		gv := groupView{ID: g.ID, Title: p.T("group." + g.ID)}
 		for _, f := range g.Fields {
@@ -170,7 +215,7 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 		}
 		v.Groups = append(v.Groups, gv)
 	}
-	v.Invalid = errorLinks(v.Groups)
+	v.Invalid = append(v.Invalid, errorLinks(v.Groups)...)
 	p.Data = v
 	h.render(w, status, "domain", p)
 }

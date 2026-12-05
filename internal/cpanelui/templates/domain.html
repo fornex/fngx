@@ -18,7 +18,37 @@
 </ul></nav>
 {{if $v.Error}}<div class="alert alert-danger" role="alert"><p>{{$v.Error}}</p>{{if $v.Reverted}}<p>{{.T "cp.domain.reverted"}}</p>{{end}}</div>{{end}}
 {{template "invalid" (iargs $p $v.Invalid)}}
-{{if $v.Groups}}
+{{if $v.INI}}
+<form method="post" action="{{.URL "domain" "name" (print $s.Domain) "tab" $v.Tab}}" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="version" value="{{$v.Version}}">
+<section class="fngx-group" aria-labelledby="g-php">
+<h2 id="g-php">{{.T "cp.php.title"}}</h2>
+<p class="help-block">{{.T "cp.php.help"}}</p>
+<table class="table fngx-fields">
+  <thead><tr>
+    <th scope="col">{{.T "cp.php.directive"}}</th>
+    <th scope="col">{{.T "col.effective"}}</th>
+    <th scope="col">{{.T "col.domain_value"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $v.INI}}
+  <tr{{if .Error}} class="has-error"{{end}}>
+    <th scope="row"><label for="f-{{.Key}}"><code>{{.Name}}</code></label></th>
+    <td>{{if .Provider}}<span class="text-muted">{{$p.T "cp.php.provider"}}</span>{{else if .Effective}}{{.Effective}}{{else}}<span class="text-muted">{{$p.T "cp.php.default"}}</span>{{end}}</td>
+    <td><input class="form-control" type="text" id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" placeholder="{{$p.T "value.inherit"}}"{{if .Error}} aria-invalid="true" aria-describedby="e-{{.Key}}"{{end}}>
+    {{if .Error}}<p class="fngx-error" id="e-{{.Key}}">{{.Error}}</p>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+<div class="fngx-actions">
+  <button type="submit" class="btn btn-primary">{{.T "domain.save"}}</button>
+  <span class="help-block">{{.T "cp.domain.save_help"}}</span>
+</div>
+</form>
+{{else if $v.Groups}}
 <form method="post" action="{{.URL "domain" "name" (print $s.Domain) "tab" $v.Tab}}" class="fngx-form">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="version" value="{{$v.Version}}">

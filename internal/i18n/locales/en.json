@@ -514,5 +514,12 @@
   "cp.domain.not_permitted": "Some of these settings can no longer be changed here. Reload the page.",
   "cp.domain.save_help": "The change is applied to this domain at once.",
   "cp.domain.nothing": "There is nothing on this tab you can change.",
-  "cp.error.csrf": "The form is out of date or did not come from this page. Reload the page and try again."
+  "cp.error.csrf": "The form is out of date or did not come from this page. Reload the page and try again.",
+
+  "tab.php": "PHP settings",
+  "cp.php.title": "php.ini directives",
+  "cp.php.help": "The directives your hosting provider lets you set. They apply while the domain is in nginx mode, where PHP runs in the domain's own PHP-FPM pool. Leave a field empty to keep the value set for the account or the server.",
+  "cp.php.directive": "Directive",
+  "cp.php.default": "PHP default",
+  "cp.php.provider": "set by your hosting provider; your value does not apply"
 }

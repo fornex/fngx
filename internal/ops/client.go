@@ -4,6 +4,7 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -37,8 +38,17 @@ var (
 	ErrSuspended = errors.New("the account is suspended; its settings cannot be changed")
 )
 
-// ClientTabs are the tabs of the client's domain page, in order (U-8).
-var ClientTabs = []string{TabGeneral, TabFirewall, TabModules}
+// TabPHP is the client's tab of php.ini directives (U-9, PHP-3).
+const TabPHP = "php"
+
+// ClientTabs are the tabs of the client's domain page, in order (U-8,
+// U-9).
+var ClientTabs = []string{TabGeneral, TabFirewall, TabModules, TabModSec, TabPHP}
+
+// phpINIField is the client's php.ini list. The client's page shows it as
+// a table of the directives the server allows (customer decision 71), not
+// as a list (ClientINIRows, ClientINIEdit).
+var phpINIField = Field{Key: string(model.FieldPHPINI), Kind: KindList}
 
 // clientGroups are the groups of each tab of the client's domain page
 // before the access levels are applied: what the client may see at most.
@@ -59,6 +69,10 @@ func clientGroups(tab string) ([]Group, bool) {
 		}, true
 	case TabModules:
 		return []Group{{ID: "site", Fields: slices.Clone(siteFields)}}, true
+	case TabModSec:
+		return []Group{{ID: "modsec", Fields: slices.Clone(modsecFields)}}, true
+	case TabPHP:
+		return []Group{{ID: "php_ini", Fields: []Field{phpINIField}}}, true
 	}
 	return nil, false
 }
@@ -72,6 +86,16 @@ func ClientTab(srv model.Server, tab string) (groups []Group, ok bool) {
 	all, ok := clientGroups(tab)
 	if !ok {
 		return nil, false
+	}
+	// Without the server's permission ModSecurity cannot be switched on
+	// for a domain (decision 42): the tab would offer nothing that works.
+	if tab == TabModSec && !srv.ModSecurity.Allowed() {
+		return nil, true
+	}
+	// An empty client list of php.ini directives leaves the table without
+	// rows (decision 37).
+	if tab == TabPHP && len(srv.PHP.ClientININames()) == 0 {
+		return nil, true
 	}
 	for _, g := range all {
 		var fields []Field
@@ -335,6 +359,151 @@ func checkChoices(before, after model.Settings, choices ClientChoices) error {
 	}
 	if len(ee.Fields) > 0 {
 		return ee
+	}
+	return nil
+}
+
+// INIRow is one directive of the client's php.ini table (customer
+// decision 71): the domain's own value, empty when it is inherited, and
+// the value in force.
+type INIRow struct {
+	Name model.ININame
+	// Value is the domain's own value; Set says whether it has one.
+	Value string
+	Set   bool
+	// Effective is the value in force for the client's list; empty when
+	// none is set on any layer.
+	Effective string
+	// Provider: the admin's own php.ini list sets the directive, which
+	// wins over the client's value; the admin's value is not shown.
+	Provider bool
+}
+
+// INIFormKey is the form key of a directive of the php.ini table.
+func INIFormKey(n model.ININame) string { return "ini." + string(n) }
+
+// clientININames returns the directives the client may set, sorted.
+func clientININames(srv model.Server) []model.ININame {
+	allowed := srv.PHP.ClientININames()
+	names := make([]model.ININame, 0, len(allowed))
+	for n := range allowed {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// ClientINIRows returns the php.ini table of a domain: one row for each
+// directive the server lets clients set (decision 37). Entries of the
+// layer for other directives are not shown; ClientINIEdit keeps them.
+func ClientINIRows(srv model.Server, layer model.Settings, eff model.Effective) []INIRow {
+	own := map[model.ININame]string{}
+	if layer.INI != nil {
+		for _, e := range *layer.INI {
+			n, v := e.Split()
+			own[n] = v
+		}
+	}
+	inForce := map[model.ININame]string{}
+	for _, e := range eff.PHP.INI {
+		n, v := e.Split()
+		inForce[n] = v
+	}
+	admin := map[model.ININame]bool{}
+	for _, e := range eff.PHP.AdminINI {
+		n, _ := e.Split()
+		admin[n] = true
+	}
+	var rows []INIRow
+	for _, n := range clientININames(srv) {
+		v, set := own[n]
+		row := INIRow{Name: n, Value: v, Set: set, Provider: admin[n]}
+		if !row.Provider {
+			row.Effective = inForce[n]
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// ClientINIEdit turns the php.ini table of a form into the edit of the
+// domain's "php_ini" list, layer being the domain's stored layer: a
+// directive with a value is set, an empty one is inherited. Entries of
+// the layer for directives not on the client's list are kept as they
+// are; the list is unset when nothing is left. Form keys other than the
+// table's are ignored; the change is checked again in ChangeClientDomain,
+// against the layer under the lock. Errors are keyed by form key.
+func ClientINIEdit(srv model.Server, layer model.Settings, form map[string][]string) (Edit, map[string]error) {
+	errs := map[string]error{}
+	allowed := srv.PHP.ClientININames()
+	var list []model.INIEntry
+	if layer.INI != nil {
+		for _, e := range *layer.INI {
+			if n, _ := e.Split(); !allowed[n] {
+				list = append(list, e)
+			}
+		}
+	}
+	for _, n := range clientININames(srv) {
+		vals := form[INIFormKey(n)]
+		if len(vals) > 1 {
+			errs[INIFormKey(n)] = fmt.Errorf("%w: given twice", ErrBadValue)
+			continue
+		}
+		v := ""
+		if len(vals) == 1 {
+			v = strings.TrimSpace(vals[0])
+		}
+		if v == "" {
+			continue
+		}
+		e := model.INIEntry(string(n) + "=" + v)
+		if err := e.Validate(); err != nil {
+			errs[INIFormKey(n)] = err
+			continue
+		}
+		list = append(list, e)
+	}
+	if len(errs) > 0 {
+		return Edit{}, errs
+	}
+	value := json.RawMessage("null")
+	if len(list) > 0 {
+		data, err := json.Marshal(list)
+		if err != nil {
+			return Edit{}, map[string]error{"": err}
+		}
+		value = data
+	}
+	return Edit{Key: string(model.FieldPHPINI), Value: value}, nil
+}
+
+// ClientRuleErrors checks the rules a client's edits add to the domain's
+// list of removed ModSecurity rules (decision 43), layer being the stored
+// layer, so the form can say which rule cannot be removed;
+// ChangeClientDomain refuses them again. Errors are keyed by field.
+func ClientRuleErrors(layer model.Settings, edits []Edit) map[string]error {
+	key := string(model.FieldModSecRemoveRule)
+	for _, e := range edits {
+		if e.Key != key {
+			continue
+		}
+		var ids []model.RuleID
+		if err := json.Unmarshal(e.Value, &ids); err != nil {
+			return nil // the change reports it
+		}
+		var had []model.RuleID
+		if layer.ModSecRemovedRules != nil {
+			had = *layer.ModSecRemovedRules
+		}
+		for _, id := range ids {
+			if slices.Contains(had, id) {
+				continue
+			}
+			if err := model.ClientMayRemove(id); err != nil {
+				return map[string]error{key: err}
+			}
+		}
 	}
 	return nil
 }

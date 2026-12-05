@@ -308,14 +308,17 @@ func (e PHPEffective) Validate() error {
 }
 
 // clientMayChangePHP refuses client entries for directives the server
-// does not let the client set (PHP-3, decision 37).
-func clientMayChangePHP(srv Server, f Field, after Settings) bool {
+// does not let the client set (PHP-3, decision 37). An entry the layer
+// already holds unchanged may stay: the admin wrote it, or took the
+// directive off the client's list later, and the client's change of
+// another directive keeps it.
+func clientMayChangePHP(srv Server, f Field, before, after Settings) bool {
 	if f != FieldPHPINI || after.INI == nil {
 		return true
 	}
 	allowed := srv.PHP.ClientININames()
 	for _, e := range *after.INI {
-		if n, _ := e.Split(); !allowed[n] {
+		if n, _ := e.Split(); !allowed[n] && (before.INI == nil || !slices.Contains(*before.INI, e)) {
 			return false
 		}
 	}

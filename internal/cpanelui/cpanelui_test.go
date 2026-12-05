@@ -552,3 +552,134 @@ func TestDomainPageForgedForm(t *testing.T) {
 		t.Errorf("escaped: %d", resp.Status)
 	}
 }
+
+// postTab sends the form of a tab of alice.example as alice.
+func (r *rig) postTab(tab string, form url.Values) *Response {
+	r.t.Helper()
+	return r.postTabOf("alice.example", tab, form)
+}
+
+// postTabOf sends the form of a tab of the domain as alice, with the
+// version of the domain's settings now.
+func (r *rig) postTabOf(d model.Domain, tab string, form url.Values) *Response {
+	r.t.Helper()
+	layer, _ := r.core.st.LoadDomain(d)
+	form.Set("version", formVersion(r.h.Secret, "alice", d, ops.Version(layer)))
+	form.Set("csrf", csrfToken(r.h.Secret, "alice", session))
+	q := url.Values{"page": {"domain"}, "name": {string(d)}, "tab": {tab}}
+	return r.serve("alice", Request{Method: http.MethodPost, Query: q.Encode(), Body: form.Encode(), Session: session, Lang: "en"})
+}
+
+// U-9, decision 42: the ModSecurity tab is offered only while the server
+// allows ModSecurity.
+func TestDomainPageModSec(t *testing.T) {
+	r := newRig(t)
+	if resp := r.serve("alice", get("page=domain&name=alice.example")); strings.Contains(resp.Body, "tab=modsecurity") {
+		t.Error("modsecurity tab offered without the server's permission")
+	}
+	if resp := r.serve("alice", get("page=domain&name=alice.example&tab=modsecurity")); strings.Contains(resp.Body, `name="modsecurity"`) {
+		t.Error("modsecurity field shown without the server's permission")
+	}
+	r.setServer(ops.Edit{Key: "modsecurity.enabled", Value: json.RawMessage("true")})
+	resp := r.serve("alice", get("page=domain&name=alice.example&tab=modsecurity"))
+	if !strings.Contains(resp.Body, `name="modsecurity"`) || !strings.Contains(resp.Body, `name="modsecurity_disabled_rules"`) || strings.Contains(resp.Body, `name="modsecurity_engine"`) {
+		t.Errorf("modsecurity tab: %s", resp.Body)
+	}
+	resp = r.postTab("modsecurity", url.Values{"modsecurity": {"on"}, "modsecurity_disabled_rules.custom": {"on"}, "modsecurity_disabled_rules": {"942100"}})
+	layer, _ := r.core.st.LoadDomain("alice.example")
+	if resp.Status != http.StatusOK || layer.ModSec == nil || !*layer.ModSec || layer.ModSecRemovedRules == nil {
+		t.Errorf("modsecurity change: %d %+v", resp.Status, layer)
+	}
+	// A protected rule or a range cannot be removed (decision 43); the
+	// form says which field, and nothing changes.
+	for _, id := range []string{"949110", "942100-942199", "1000"} {
+		resp := r.postTab("modsecurity", url.Values{"modsecurity": {"on"}, "modsecurity_disabled_rules.custom": {"on"}, "modsecurity_disabled_rules": {"942100\n" + id}})
+		after, _ := r.core.st.LoadDomain("alice.example")
+		if resp.Status != http.StatusUnprocessableEntity || !strings.Contains(resp.Body, `id="e-modsecurity_disabled_rules"`) || ops.Version(after) != ops.Version(layer) {
+			t.Errorf("protected rule %s: %d %v", id, resp.Status, after.ModSecRemovedRules)
+		}
+	}
+	// Another account's domain gets "not found" on this tab too.
+	resp = r.postTabOf("carol.example", "modsecurity", url.Values{"modsecurity": {"on"}})
+	if carol, _ := r.core.st.LoadDomain("carol.example"); resp.Status != http.StatusNotFound || carol.ModSec != nil {
+		t.Errorf("carol's domain: %d %+v", resp.Status, carol)
+	}
+	// Once the server no longer allows ModSecurity, a forged form changes
+	// nothing.
+	r.setServer()
+	before, _ := r.core.st.LoadDomain("alice.example")
+	r.postTab("modsecurity", url.Values{"modsecurity": {"off"}, "modsecurity_disabled_rules.custom": {"on"}, "modsecurity_disabled_rules": {"942101"}})
+	if after, _ := r.core.st.LoadDomain("alice.example"); ops.Version(after) != ops.Version(before) {
+		t.Errorf("forged modsecurity form changed the layer: %+v", after)
+	}
+}
+
+// U-9, decision 71: the php.ini table shows the directives the server
+// allows; values are set, inherited when empty, and refused when invalid.
+func TestDomainPagePHP(t *testing.T) {
+	r := newRig(t)
+	r.setServer(ops.Edit{Key: "php.client_ini", Value: json.RawMessage(`["memory_limit","upload_max_filesize"]`)})
+	resp := r.serve("alice", get("page=domain&name=alice.example&tab=php"))
+	if resp.Status != http.StatusOK || !strings.Contains(resp.Body, `name="ini.memory_limit"`) || strings.Contains(resp.Body, `name="ini.max_execution_time"`) || !strings.Contains(resp.Body, "tab=php") {
+		t.Fatalf("php tab: %d %s", resp.Status, resp.Body)
+	}
+	resp = r.postTab("php", url.Values{"ini.memory_limit": {"256M"}, "ini.disable_functions": {"exec"}})
+	layer, _ := r.core.st.LoadDomain("alice.example")
+	if resp.Status != http.StatusOK || layer.INI == nil || len(*layer.INI) != 1 || (*layer.INI)[0] != "memory_limit=256M" {
+		t.Fatalf("php change: %d %+v", resp.Status, layer.INI)
+	}
+	if !strings.Contains(resp.Body, `value="256M"`) {
+		t.Error("saved value not shown")
+	}
+	resp = r.postTab("php", url.Values{"ini.memory_limit": {`1"; x`}})
+	if resp.Status != http.StatusUnprocessableEntity || !strings.Contains(resp.Body, `id="e-ini.memory_limit"`) {
+		t.Errorf("invalid value: %d", resp.Status)
+	}
+	if resp := r.postTab("php", url.Values{}); resp.Status != http.StatusOK {
+		t.Errorf("clear: %d", resp.Status)
+	}
+	if layer, _ := r.core.st.LoadDomain("alice.example"); layer.INI != nil {
+		t.Errorf("list not unset: %v", *layer.INI)
+	}
+	// Forged keys: the raw lists and a directive off the table change
+	// nothing; odd and oversized values are refused.
+	r.postTab("php", url.Values{"php_ini": {"disable_functions=x"}, "php_admin_ini": {"memory_limit=9G"}, "ini.disable_functions": {"x"}})
+	if layer, _ := r.core.st.LoadDomain("alice.example"); layer.INI != nil || layer.AdminINI != nil {
+		t.Errorf("forged keys: %v %v", layer.INI, layer.AdminINI)
+	}
+	for _, v := range []string{strings.Repeat("9", 1025), "1\r2", "1\t2", "1\x002", "1Г"} {
+		if resp := r.postTab("php", url.Values{"ini.memory_limit": {v}}); resp.Status != http.StatusUnprocessableEntity {
+			t.Errorf("value %q: %d", v, resp.Status)
+		}
+	}
+	if layer, _ := r.core.st.LoadDomain("alice.example"); layer.INI != nil {
+		t.Errorf("odd value stored: %v", *layer.INI)
+	}
+	// Another account's domain gets "not found".
+	resp = r.postTabOf("carol.example", "php", url.Values{"ini.memory_limit": {"1G"}})
+	if carol, _ := r.core.st.LoadDomain("carol.example"); resp.Status != http.StatusNotFound || carol.INI != nil {
+		t.Errorf("carol's domain: %d %v", resp.Status, carol.INI)
+	}
+	// An entry off the client's list stays when the client saves.
+	layer, _ = r.core.st.LoadDomain("alice.example")
+	layer.INI = &[]model.INIEntry{"memory_limit=1G", "opcache.enable=0"}
+	if err := r.core.st.SaveDomain("alice.example", layer); err != nil {
+		t.Fatal(err)
+	}
+	if resp := r.postTab("php", url.Values{}); resp.Status != http.StatusOK {
+		t.Errorf("save: %d %s", resp.Status, resp.Body)
+	}
+	if layer, _ := r.core.st.LoadDomain("alice.example"); layer.INI == nil || len(*layer.INI) != 1 || (*layer.INI)[0] != "opcache.enable=0" {
+		t.Errorf("hidden entry: %v", layer.INI)
+	}
+	// With php_ini locked the tab is not offered and its form changes
+	// nothing.
+	r.setServer(ops.Edit{Key: "access.php_ini", Value: json.RawMessage(`"locked"`)})
+	if resp := r.serve("alice", get("page=domain&name=alice.example")); strings.Contains(resp.Body, "tab=php") {
+		t.Error("php tab offered while locked")
+	}
+	r.postTab("php", url.Values{"ini.memory_limit": {"1G"}})
+	if layer, _ := r.core.st.LoadDomain("alice.example"); layer.INI == nil || len(*layer.INI) != 1 || (*layer.INI)[0] != "opcache.enable=0" {
+		t.Error("locked php_ini changed")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -385,5 +386,161 @@ func TestChangeClientDomainSuspendedMeanwhile(t *testing.T) {
 	}
 	if layer, _ := c.st.LoadDomain("alice.example"); *layer.Mode != model.ModeProxy {
 		t.Error("mode changed")
+	}
+}
+
+// U-9, decision 42: the ModSecurity tab exists only while the server
+// allows ModSecurity; the engine mode is the admin's by default.
+func TestClientTabModSec(t *testing.T) {
+	c := newFakeCore(t)
+	srv, _ := c.st.LoadServer()
+	if g, ok := ClientTab(srv, TabModSec); !ok || len(g) != 0 {
+		t.Errorf("modsec tab without the server's permission: %v", g)
+	}
+	setServer(t, c, Edit{Key: "modsecurity.enabled", Value: raw("true")})
+	srv, _ = c.st.LoadServer()
+	g, _ := ClientTab(srv, TabModSec)
+	var keys []string
+	for _, f := range g[0].Fields {
+		keys = append(keys, f.Key)
+	}
+	if strings.Join(keys, " ") != "modsecurity modsecurity_disabled_rules" {
+		t.Errorf("modsec fields: %v", keys)
+	}
+	if _, err := clientEdit(t, c, "alice", "alice.example", Edit{Key: "modsecurity", Value: raw("true")}); err != nil {
+		t.Errorf("modsec on: %v", err)
+	}
+	// Rules of the server and of the CRS's evaluation cannot be removed
+	// by the client (decision 43).
+	for _, id := range []string{"1000", "949110", "900000"} {
+		if _, err := clientEdit(t, c, "alice", "alice.example", Edit{Key: "modsecurity_disabled_rules", Value: raw(`["` + id + `"]`)}); !errors.Is(err, model.ErrNotPermitted) {
+			t.Errorf("remove rule %s: %v", id, err)
+		}
+	}
+	if _, err := clientEdit(t, c, "alice", "alice.example", Edit{Key: "modsecurity_disabled_rules", Value: raw(`["942100"]`)}); err != nil {
+		t.Errorf("remove rule 942100: %v", err)
+	}
+}
+
+// U-9, decision 71: the php.ini table has a row for each directive the
+// server allows; only those reach the domain's list.
+func TestClientINI(t *testing.T) {
+	c := newFakeCore(t)
+	setServer(t, c, Edit{Key: "php.client_ini", Value: raw(`["memory_limit","upload_max_filesize"]`)})
+	srv, _ := c.st.LoadServer()
+	e, errs := ClientINIEdit(srv, model.Settings{}, url.Values{"ini.memory_limit": {" 256M "}, "ini.upload_max_filesize": {""}, "ini.disable_functions": {"x"}, "ini.auto_prepend_file": {"/tmp/x"}})
+	if len(errs) > 0 || e.Key != "php_ini" || string(e.Value) != `["memory_limit=256M"]` {
+		t.Fatalf("edit: %+v %v", e, errs)
+	}
+	if _, err := clientEdit(t, c, "alice", "alice.example", e); err != nil {
+		t.Fatalf("change: %v", err)
+	}
+	layer, _ := c.st.LoadDomain("alice.example")
+	ds, _ := LoadClientDomain(ctx, c, "alice", "alice.example")
+	rows := ClientINIRows(srv, layer, ds.Effective)
+	if len(rows) != 2 || rows[0].Name != "memory_limit" || !rows[0].Set || rows[0].Value != "256M" || rows[0].Effective != "256M" || rows[1].Set {
+		t.Errorf("rows: %+v", rows)
+	}
+	// Values the model refuses, and a directive twice.
+	for _, v := range []string{`1"; system("id")`, "a\nb", strings.Repeat("9", 2000), "${HOME}"} {
+		if _, errs := ClientINIEdit(srv, model.Settings{}, url.Values{"ini.memory_limit": {v}}); errs["ini.memory_limit"] == nil {
+			t.Errorf("value %q accepted", v)
+		}
+	}
+	if _, errs := ClientINIEdit(srv, model.Settings{}, url.Values{"ini.memory_limit": {"1M", "2M"}}); errs["ini.memory_limit"] == nil {
+		t.Error("directive twice accepted")
+	}
+	// All empty unsets the list.
+	if e, _ := ClientINIEdit(srv, model.Settings{}, url.Values{}); string(e.Value) != "null" {
+		t.Errorf("empty: %s", e.Value)
+	}
+	// A forged list with a directive the server does not allow is refused.
+	if _, err := clientEdit(t, c, "alice", "alice.example", Edit{Key: "php_ini", Value: raw(`["disable_functions=x"]`)}); !errors.Is(err, model.ErrNotPermitted) {
+		t.Errorf("forged directive: %v", err)
+	}
+	// The admin's list stays the admin's.
+	if _, err := clientEdit(t, c, "alice", "alice.example", Edit{Key: "php_admin_ini", Value: raw(`["memory_limit=1G"]`)}); !errors.Is(err, model.ErrNotPermitted) {
+		t.Errorf("admin list: %v", err)
+	}
+}
+
+// Entries of the domain's php.ini list for directives the client may not
+// set (written by the admin, or taken off the client's list later) survive
+// the client's saves, and the client cannot change them.
+func TestClientINIKeepsOthers(t *testing.T) {
+	c := newFakeCore(t)
+	setServer(t, c, Edit{Key: "php.client_ini", Value: raw(`["memory_limit"]`)})
+	srv, _ := c.st.LoadServer()
+	layer, _ := c.st.LoadDomain("alice.example")
+	layer.INI = &[]model.INIEntry{"memory_limit=1G", "opcache.enable=0"}
+	if err := c.st.SaveDomain("alice.example", layer); err != nil {
+		t.Fatal(err)
+	}
+	for _, form := range []url.Values{{"ini.memory_limit": {"256M"}}, {}} {
+		e, errs := ClientINIEdit(srv, layer, form)
+		if len(errs) > 0 {
+			t.Fatalf("edit: %v", errs)
+		}
+		if _, err := clientEdit(t, c, "alice", "alice.example", e); err != nil {
+			t.Fatalf("change %v: %v", form, err)
+		}
+		layer, _ = c.st.LoadDomain("alice.example")
+		if layer.INI == nil || !slices.Contains(*layer.INI, "opcache.enable=0") {
+			t.Fatalf("hidden entry lost after %v: %v", form, layer.INI)
+		}
+	}
+	if len(*layer.INI) != 1 {
+		t.Errorf("client entry not dropped: %v", *layer.INI)
+	}
+	// The kept entry cannot be changed or a new one added beside it.
+	for _, list := range []string{`["opcache.enable=1"]`, `["opcache.enable=0","display_errors=1"]`} {
+		if _, err := clientEdit(t, c, "alice", "alice.example", Edit{Key: "php_ini", Value: raw(list)}); !errors.Is(err, model.ErrNotPermitted) {
+			t.Errorf("forged %s: %v", list, err)
+		}
+	}
+	if _, err := clientEdit(t, c, "alice", "alice.example", Edit{Key: "php_ini", Value: raw(`null`)}); err != nil {
+		t.Errorf("unset: %v", err)
+	}
+}
+
+// A directive the admin's own list sets is marked, without its value; an
+// empty client list hides the tab.
+func TestClientINIProvider(t *testing.T) {
+	c := newFakeCore(t)
+	setServer(t, c, Edit{Key: "php.client_ini", Value: raw(`["memory_limit"]`)})
+	srv, _ := c.st.LoadServer()
+	layer := model.Settings{}
+	layer.INI = &[]model.INIEntry{"memory_limit=1G"}
+	var eff model.Effective
+	eff.PHP.INI = []model.INIEntry{"memory_limit=1G"}
+	eff.PHP.AdminINI = []model.INIEntry{"memory_limit=512M"}
+	rows := ClientINIRows(srv, layer, eff)
+	if len(rows) != 1 || !rows[0].Provider || rows[0].Effective != "" {
+		t.Errorf("rows: %+v", rows)
+	}
+	setServer(t, c, Edit{Key: "php.client_ini", Value: raw(`[]`)})
+	srv, _ = c.st.LoadServer()
+	if g, ok := ClientTab(srv, TabPHP); !ok || len(g) != 0 {
+		t.Errorf("php tab with an empty list: %v", g)
+	}
+}
+
+// ClientRuleErrors names a protected rule or a range the client adds; a
+// rule already on the list is not checked again.
+func TestClientRuleErrors(t *testing.T) {
+	had := model.Settings{}
+	had.ModSecRemovedRules = &[]model.RuleID{"949110"}
+	key := "modsecurity_disabled_rules"
+	for list, bad := range map[string]bool{
+		`["942100"]`: false, `["949110"]`: false, `["942100","949110"]`: false,
+		`["980130"]`: true, `["942100-942199"]`: true, `["1000"]`: true,
+	} {
+		errs := ClientRuleErrors(had, []Edit{{Key: key, Value: raw(list)}})
+		if (errs[key] != nil) != bad {
+			t.Errorf("%s: %v", list, errs)
+		}
+	}
+	if errs := ClientRuleErrors(had, []Edit{{Key: key, Value: raw(`null`)}}); errs != nil {
+		t.Errorf("null: %v", errs)
 	}
 }
