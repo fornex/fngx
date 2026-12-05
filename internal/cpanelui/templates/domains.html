@@ -1,0 +1,30 @@
+{{define "domains"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
+<p>{{.T "cp.domains.intro"}}</p>
+<table class="table table-striped fngx-domains">
+  <caption class="sr-only">{{.T "cp.domains.title"}}</caption>
+  <thead><tr>
+    <th scope="col">{{.T "col.domain"}}</th>
+    <th scope="col">{{.T "col.kind"}}</th>
+    <th scope="col">{{.T "col.parked"}}</th>
+    <th scope="col">{{.T "col.mode"}}</th>
+    <th scope="col">{{.T "col.state"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $v.Rows}}
+  <tr>
+    <th scope="row">{{.Name}}</th>
+    <td>{{if .Kind}}{{$p.T (printf "kind.%s" .Kind)}}{{end}}</td>
+    <td>{{range $i, $d := .Parked}}{{if $i}}, {{end}}{{$d}}{{end}}</td>
+    <td>{{if .Registered}}{{$p.T (printf "option.mode.%s" .Mode)}}{{end}}</td>
+    <td>
+      {{if .Suspended}}<span class="label label-default">{{$p.T "state.suspended"}}</span> {{end}}
+      {{if .Problem}}<span class="label label-warning">{{$p.T "cp.state.unavailable"}}</span>
+      {{else if not .Registered}}<span class="label label-default">{{$p.T "cp.state.unregistered"}}</span> {{end}}
+    </td>
+  </tr>
+  {{else}}
+  <tr><td colspan="5">{{.T "domains.none"}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{template "bottom" .}}{{end}}

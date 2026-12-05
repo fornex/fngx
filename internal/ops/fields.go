@@ -54,6 +54,9 @@ type Field struct {
 	// PHPVersions: the options are the PHP versions set up for nginx
 	// mode, which only the caller knows (PHP-2).
 	PHPVersions bool
+	// AppTemplates: the options are the application templates the
+	// renderer has, which only the caller knows (T-4).
+	AppTemplates bool
 	// eff returns the effective value of a per-domain setting.
 	eff func(model.Effective) (any, model.Layer)
 }
@@ -295,7 +298,7 @@ func (f Field) Encode(values []string) (json.RawMessage, error) {
 		if one == "" {
 			return nil, nil
 		}
-		if f.Kind == KindEnum && !f.PHPVersions && !slices.Contains(f.Options, one) {
+		if f.Kind == KindEnum && !f.PHPVersions && !f.AppTemplates && !slices.Contains(f.Options, one) {
 			return nil, fmt.Errorf("%w: not one of %s", ErrBadValue, strings.Join(f.Options, ", "))
 		}
 		return json.Marshal(one)

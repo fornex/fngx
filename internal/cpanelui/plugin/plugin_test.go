@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package plugin
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestConfig(t *testing.T) {
+	for _, p := range []string{"", "fngx", "/usr/sbin/fngx'; system('id')", "/a\\b", "/a\nb", "/a\x00"} {
+		if _, err := Files(Config{Program: p}); err == nil {
+			t.Errorf("program %q accepted", p)
+		}
+	}
+	files, err := Files(Config{Program: "/usr/local/sbin/fngx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[0].Path != "/var/cpanel/perl/Cpanel/Admin/Modules/Fngx/Client.pm" || files[0].Mode != 0o600 ||
+		files[1].Path != "/usr/local/cpanel/Cpanel/API/Fngx.pm" || files[1].Mode != 0o644 {
+		t.Errorf("files: %+v", files)
+	}
+}
+
+// Stand-ins for the cPanel modules the plugin's modules use, so that Perl
+// can load and run them outside cPanel.
+var stubs = map[string]string{
+	"Cpanel/Admin/Base.pm": `package Cpanel::Admin::Base;
+use strict;
+sub new { my ($class, %a) = @_; return bless {%a}, $class }
+sub get_caller_username { $_[0]{user} }
+sub get_caller_team_user { $_[0]{team} }
+sub cpuser_has_feature { my ($self, $f) = @_; return $self->{features}{$f} }
+1;
+`,
+	"Cpanel/Exception.pm": `package Cpanel::Exception;
+use strict;
+sub create { my ($type, $args) = @_; my %a = @$args; return "$type: $a{message}\n" }
+1;
+`,
+	"Cpanel/AdminBin/Call.pm": `package Cpanel::AdminBin::Call;
+use strict;
+our @calls;
+sub call { push @calls, [@_]; return 'cmVzcG9uc2U=' }
+1;
+`,
+	"Result.pm": `package Result;
+use strict;
+sub new { bless {}, shift }
+sub raw_error { $_[0]{error} = $_[1] }
+sub data { $_[0]{data} = $_[1] }
+package Args;
+sub new { my ($c, %a) = @_; bless {%a}, $c }
+sub get { $_[0]{$_[1]} }
+1;
+`,
+}
+
+// perlRig writes the stubs, the plugin's modules and a stand-in program,
+// and returns a function that runs a Perl snippet with them.
+func perlRig(t *testing.T, program string) (run func(code string) (string, error), dir string) {
+	t.Helper()
+	perl, err := exec.LookPath("perl")
+	if err != nil {
+		t.Skip("no perl")
+	}
+	dir = t.TempDir()
+	lib := filepath.Join(dir, "lib")
+	prog := filepath.Join(dir, "prog")
+	if err := os.WriteFile(prog, []byte(program), 0o700); err != nil { //nolint:gosec // test script must be executable
+		t.Fatal(err)
+	}
+	files, err := Files(Config{Program: prog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel string, data []byte) {
+		p := filepath.Join(lib, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, s := range stubs {
+		write(rel, []byte(s))
+	}
+	// A short wait, so that the test of a program that does not answer
+	// is quick.
+	admin := strings.Replace(string(files[0].Data), "my $TIMEOUT      = 300;", "my $TIMEOUT      = 2;", 1)
+	if admin == string(files[0].Data) {
+		t.Fatal("wait not found in the admin module")
+	}
+	write("Cpanel/Admin/Modules/Fngx/Client.pm", []byte(admin))
+	write("Cpanel/API/Fngx.pm", files[1].Data)
+	return func(code string) (string, error) {
+		cmd := exec.Command(perl, "-I"+lib, "-e", code) //nolint:gosec // test snippets
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "SECRET=x"}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}, dir
+}
+
+// echoProgram records its arguments and environment and answers with the
+// request it read.
+const echoProgram = `#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$@" > "$dir/argv"
+env > "$dir/env"
+cat
+echo
+`
+
+func TestAdminModule(t *testing.T) {
+	run, dir := perlRig(t, echoProgram)
+	call := func(obj, req string) (string, error) {
+		return run(`use Cpanel::Admin::Modules::Fngx::Client; my $m = Cpanel::Admin::Modules::Fngx::Client->new(` + obj + `);
+my $r = eval { $m->REQUEST(` + req + `) }; print defined $r ? "OK:$r" : "ERR:$@";`)
+	}
+	owner := `user => 'alice', features => { fngx => 1 }`
+
+	out, err := call(owner, `'eyJhIjoxfQ=='`)
+	if err != nil || out != "OK:eyJhIjoxfQ==" {
+		t.Fatalf("good request: %q, %v", out, err)
+	}
+	argv, _ := os.ReadFile(filepath.Join(dir, "argv")) //nolint:gosec // test file
+	if string(argv) != "cpanel\nserve\n--user\nalice\n" {
+		t.Errorf("argv = %q", argv)
+	}
+	env, _ := os.ReadFile(filepath.Join(dir, "env")) //nolint:gosec // test file
+	if strings.Contains(string(env), "SECRET") || !strings.Contains(string(env), "PATH=/usr/local/sbin") {
+		t.Errorf("environment passed on: %q", env)
+	}
+
+	for name, c := range map[string][2]string{
+		"team user":   {`user => 'alice', team => 'alice_bob', features => { fngx => 1 }`, `'e30='`},
+		"no feature":  {`user => 'alice', features => {}`, `'e30='`},
+		"bad user":    {`user => '../root', features => { fngx => 1 }`, `'e30='`},
+		"option user": {`user => '-x', features => { fngx => 1 }`, `'e30='`},
+		"upper user":  {`user => 'Alice', features => { fngx => 1 }`, `'e30='`},
+		"dot user":    {`user => 'a.b', features => { fngx => 1 }`, `'e30='`},
+		"digit user":  {`user => '1abc', features => { fngx => 1 }`, `'e30='`},
+		"long user":   {`user => 'a' x 33, features => { fngx => 1 }`, `'e30='`},
+		"line user":   {`user => "alice\n", features => { fngx => 1 }`, `'e30='`},
+		"no user":     {`features => { fngx => 1 }`, `'e30='`},
+		"undef":       {owner, `undef`},
+		"reference":   {owner, `['e30=']`},
+		"not base64":  {owner, `"e30=\n; id"`},
+		"shell":       {owner, `'$(id)'`},
+		"too large":   {owner, `'A' x (` + "4194304" + ` + 1)`},
+	} {
+		out, err := call(c[0], c[1])
+		if err != nil || !strings.HasPrefix(out, "ERR:AdminError:") {
+			t.Errorf("%s: %q, %v", name, out, err)
+		}
+	}
+}
+
+func TestAdminModuleProgramFails(t *testing.T) {
+	for name, prog := range map[string]string{
+		"exit":       "#!/bin/sh\ncat >/dev/null\necho e30=\nexit 1\n",
+		"not base64": "#!/bin/sh\ncat >/dev/null\necho '<html>'\n",
+		"too large":  "#!/bin/sh\ncat >/dev/null\nhead -c 17000000 /dev/zero | tr '\\0' 'A'\n",
+		"no answer":  "#!/bin/sh\ncat >/dev/null\nsleep 4\necho e30=\n",
+	} {
+		run, _ := perlRig(t, prog)
+		out, err := run(`use Cpanel::Admin::Modules::Fngx::Client; my $m = Cpanel::Admin::Modules::Fngx::Client->new(user => 'alice', features => { fngx => 1 });
+my $r = eval { $m->REQUEST('e30=') }; print defined $r ? "OK:$r" : "ERR:$@";`)
+		want := "ERR:fngx cpanel serve failed"
+		if name == "no answer" {
+			want = "ERR:fngx cpanel serve did not answer in time"
+		}
+		if err != nil || !strings.HasPrefix(out, want) {
+			t.Errorf("%s: %q, %v", name, out, err)
+		}
+	}
+}
+
+func TestUAPIModule(t *testing.T) {
+	run, _ := perlRig(t, echoProgram)
+	call := func(features, demo, req string) (string, error) {
+		return run(`package main; my %f = (` + features + `); sub hasfeature { $f{$_[0]} }
+package main; use Result; use Cpanel::API::Fngx; $Cpanel::CPDATA{'DEMO'} = ` + demo + `;
+my $res = Result->new; my $ok = Cpanel::API::Fngx::request(Args->new(request => ` + req + `), $res);
+print $ok ? "OK:$res->{data}{response}:" . join(',', @{$Cpanel::AdminBin::Call::calls[0]}) : "ERR:$res->{error}:" . scalar(@Cpanel::AdminBin::Call::calls);`)
+	}
+	out, err := call(`fngx => 1`, `0`, `'e30='`)
+	if err != nil || out != "OK:cmVzcG9uc2U=:Fngx,Client,REQUEST,e30=" {
+		t.Fatalf("good request: %q, %v", out, err)
+	}
+	for name, c := range map[string][3]string{
+		"no feature": {``, `0`, `'e30='`},
+		"demo":       {`fngx => 1`, `1`, `'e30='`},
+		"undef":      {`fngx => 1`, `0`, `undef`},
+		"not base64": {`fngx => 1`, `0`, `'e30=;'`},
+		"too large":  {`fngx => 1`, `0`, `'A' x 4194305`},
+	} {
+		out, err := call(c[0], c[1], c[2])
+		if err != nil || !strings.HasPrefix(out, "ERR:") || !strings.HasSuffix(out, ":0") {
+			t.Errorf("%s: %q, %v", name, out, err)
+		}
+	}
+}
