@@ -3,6 +3,7 @@
 package plugin
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,8 +62,10 @@ sub get { $_[0]{$_[1]} }
 }
 
 // perlRig writes the stubs, the plugin's modules and a stand-in program,
-// and returns a function that runs a Perl snippet with them.
-func perlRig(t *testing.T, program string) (run func(code string) (string, error), dir string) {
+// and returns a function that runs a Perl snippet with them. wait, when
+// not zero, replaces the admin module's wait for the program (Wait);
+// zero keeps the production value.
+func perlRig(t *testing.T, program string, wait int) (run func(code string) (string, error), dir string) {
 	t.Helper()
 	perl, err := exec.LookPath("perl")
 	if err != nil {
@@ -90,11 +93,13 @@ func perlRig(t *testing.T, program string) (run func(code string) (string, error
 	for rel, s := range stubs {
 		write(rel, []byte(s))
 	}
-	// A short wait, so that the test of a program that does not answer
-	// is quick.
-	admin := strings.Replace(string(files[0].Data), "my $TIMEOUT      = 300;", "my $TIMEOUT      = 2;", 1)
-	if admin == string(files[0].Data) {
-		t.Fatal("wait not found in the admin module")
+	admin := string(files[0].Data)
+	if wait != 0 {
+		prod := fmt.Sprintf("my $TIMEOUT      = %d;", int(Wait.Seconds()))
+		if !strings.Contains(admin, prod) {
+			t.Fatal("wait not found in the admin module")
+		}
+		admin = strings.Replace(admin, prod, fmt.Sprintf("my $TIMEOUT      = %d;", wait), 1)
 	}
 	write("Cpanel/Admin/Modules/Fngx/Client.pm", []byte(admin))
 	write("Cpanel/API/Fngx.pm", files[1].Data)
@@ -117,7 +122,7 @@ echo
 `
 
 func TestAdminModule(t *testing.T) {
-	run, dir := perlRig(t, echoProgram)
+	run, dir := perlRig(t, echoProgram, 0)
 	call := func(obj, req string) (string, error) {
 		return run(`use Cpanel::Admin::Modules::Fngx::Client; my $m = Cpanel::Admin::Modules::Fngx::Client->new(` + obj + `);
 my $r = eval { $m->REQUEST(` + req + `) }; print defined $r ? "OK:$r" : "ERR:$@";`)
@@ -166,23 +171,18 @@ func TestAdminModuleProgramFails(t *testing.T) {
 		"exit":       "#!/bin/sh\ncat >/dev/null\necho e30=\nexit 1\n",
 		"not base64": "#!/bin/sh\ncat >/dev/null\necho '<html>'\n",
 		"too large":  "#!/bin/sh\ncat >/dev/null\nhead -c 17000000 /dev/zero | tr '\\0' 'A'\n",
-		"no answer":  "#!/bin/sh\ncat >/dev/null\nsleep 4\necho e30=\n",
 	} {
-		run, _ := perlRig(t, prog)
+		run, _ := perlRig(t, prog, 0)
 		out, err := run(`use Cpanel::Admin::Modules::Fngx::Client; my $m = Cpanel::Admin::Modules::Fngx::Client->new(user => 'alice', features => { fngx => 1 });
 my $r = eval { $m->REQUEST('e30=') }; print defined $r ? "OK:$r" : "ERR:$@";`)
-		want := "ERR:fngx cpanel serve failed"
-		if name == "no answer" {
-			want = "ERR:fngx cpanel serve did not answer in time"
-		}
-		if err != nil || !strings.HasPrefix(out, want) {
+		if err != nil || !strings.HasPrefix(out, "ERR:fngx cpanel serve failed") {
 			t.Errorf("%s: %q, %v", name, out, err)
 		}
 	}
 }
 
 func TestUAPIModule(t *testing.T) {
-	run, _ := perlRig(t, echoProgram)
+	run, _ := perlRig(t, echoProgram, 0)
 	call := func(features, demo, req string) (string, error) {
 		return run(`package main; my %f = (` + features + `); sub hasfeature { $f{$_[0]} }
 package main; use Result; use Cpanel::API::Fngx; $Cpanel::CPDATA{'DEMO'} = ` + demo + `;
@@ -204,5 +204,18 @@ print $ok ? "OK:$res->{data}{response}:" . join(',', @{$Cpanel::AdminBin::Call::
 		if err != nil || !strings.HasPrefix(out, "ERR:") || !strings.HasSuffix(out, ":0") {
 			t.Errorf("%s: %q, %v", name, out, err)
 		}
+	}
+}
+
+// A program that does not answer within the wait gets a refusal, not a
+// hang. The program never answers, so the short wait of the test decides
+// the outcome however loaded the machine is; the other tests keep the
+// production wait.
+func TestAdminModuleNoAnswer(t *testing.T) {
+	run, _ := perlRig(t, "#!/bin/sh\ncat >/dev/null\nexec sleep 30\n", 1)
+	out, err := run(`use Cpanel::Admin::Modules::Fngx::Client; my $m = Cpanel::Admin::Modules::Fngx::Client->new(user => 'alice', features => { fngx => 1 });
+my $r = eval { $m->REQUEST('e30=') }; print defined $r ? "OK:$r" : "ERR:$@";`)
+	if err != nil || !strings.HasPrefix(out, "ERR:fngx cpanel serve did not answer in time") {
+		t.Errorf("%q, %v", out, err)
 	}
 }
