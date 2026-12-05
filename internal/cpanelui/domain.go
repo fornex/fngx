@@ -29,6 +29,8 @@ type domainView struct {
 	Version string
 	// INI is the php.ini table of the php tab (customer decision 71).
 	INI []iniRow
+	// Audit links the ModSecurity log of the domain on its tab.
+	Audit bool
 }
 
 // iniRow is a row of the php.ini table with its form key.
@@ -131,7 +133,7 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 				edits = []ops.Edit{e}
 			}
 		case len(ferrs) == 0:
-			ferrs = ops.ClientRuleErrors(cur.Layer, edits)
+			ferrs = ops.ClientRuleErrors(cur, edits)
 		}
 		for k, e := range ferrs {
 			errs[k] = e.Error()
@@ -177,6 +179,7 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 			v.Tabs = append(v.Tabs, tabLink{ID: t, Label: p.T("tab." + t), URL: p.URL("domain", "name", string(d), "tab", t), Current: t == tab})
 		}
 	}
+	v.Audit = tab == ops.TabModSec && len(groups) > 0 && h.AuditLog != ""
 	if tab == ops.TabPHP {
 		if len(groups) > 0 {
 			for _, row := range ops.ClientINIRows(srv, state.Layer, state.Effective) {

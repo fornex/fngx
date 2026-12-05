@@ -57,7 +57,10 @@ type Handler struct {
 	// Acquire, when set, takes a place for a request of the account and
 	// returns its release; false means too many requests run already.
 	Acquire func(model.User) (release func(), ok bool)
-	Log     *slog.Logger
+	// AuditLog is the ModSecurity audit log (decision 44); empty shows
+	// none.
+	AuditLog string
+	Log      *slog.Logger
 }
 
 func (h *Handler) logger() *slog.Logger {
@@ -124,6 +127,8 @@ func (h *Handler) ServeRequest(w http.ResponseWriter, r *http.Request, id Identi
 		h.domainsPage(w, r, p)
 	case "domain":
 		h.domainPage(w, r, p)
+	case "audit":
+		h.auditPage(w, r, p)
 	default:
 		p.Title = p.T("error.title")
 		h.fail(w, http.StatusNotFound, p, errors.New(p.T("cp.not_found")))

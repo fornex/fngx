@@ -72,3 +72,16 @@ func TestParseAudit_S4(t *testing.T) {
 		t.Errorf("truncate %d", len(r))
 	}
 }
+
+// Only ASCII letters are lowercased, as nginx does: a Kelvin sign does not
+// become the "k" of a domain the request was not served as.
+func TestAuditHostASCII(t *testing.T) {
+	for in, want := range map[string]string{
+		"Shop.Example:443": "shop.example", "Kitchen.example": "Kitchen.example",
+		"[2001:DB8::1]:443": "2001:db8::1", "shop.example.": "shop.example",
+	} {
+		if got := hostOnly(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

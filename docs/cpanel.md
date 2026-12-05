@@ -14,8 +14,8 @@ a hosting account manages the nginx settings of their own domains:
 - **Feature Manager** (U-10): the section is the feature `fngx`; a package
   without it hides the section and refuses its requests.
 
-The domain list, the domain pages, ModSecurity and php.ini are done; the
-client's ModSecurity log and own rules come next.
+The domain list, the domain pages, ModSecurity, php.ini and the client's
+ModSecurity log are done; the client's own rules come next.
 
 ## The section in Jupiter
 
@@ -72,6 +72,29 @@ Two more tabs (U-9):
   and entries of the domain's list for directives off the client's list
   (written by the admin, or taken off the list later) stay as they are when
   the client saves.
+
+### ModSecurity log (U-9)
+
+While ModSecurity is enabled on the server, the domain list and the
+ModSecurity tab link to the log of the account's domains (customer
+decision 74): the table of the WHM page (decision 67), newest first, at
+most 200 entries, for one domain or all, with a search. An entry is shown
+only when its host is a name of one of the account's own domains: the
+domain and its `www.`/`mail.` names, and its parked domains (with theirs)
+and service name when cPanel's index of names (`/etc/userdomains`) gives
+this account for them. A name whose account cannot be told is left out;
+entries of other accounts and of unknown hosts are never shown. Host
+names are compared with only ASCII letters lowercased, as nginx does. The
+log is the end of the server's audit log (at most 2 MiB), so on a busy
+server older entries of a quiet domain may not be in it.
+
+Each rule of an entry has a "Remove for DOMAIN" button while the admin
+leaves the removed rules to clients (access level "client"); protected
+rules (decision 43) and rule IDs that may come from the request itself
+have none. The removal goes through the same checks as the ModSecurity
+tab and rebuilds the domain at once. A domain without its own list starts
+from the list it inherits (the account's or the defaults'), as on the WHM
+page; from then on the domain keeps its own list.
 
 The form carries a keyed hash of the domain's settings, not the plain one,
 which covers the admin's fields too; a form made from older settings is

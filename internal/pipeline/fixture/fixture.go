@@ -283,6 +283,28 @@ func (s *Source) Owner(_ context.Context, d model.Domain) (model.User, error) {
 	return u, nil
 }
 
+// NameOwner implements pipeline.NameResolver: the account that lists the
+// name as a domain, an alias or a service name; a name listed by more
+// than one account is an error.
+func (s *Source) NameOwner(_ context.Context, name model.Domain) (model.User, error) {
+	var found []model.User
+	for _, u := range s.order {
+		for _, d := range s.accounts[u].Domains {
+			if d.Name == name || d.ServiceName == name || slices.Contains(d.Aliases, name) {
+				found = append(found, u)
+				break
+			}
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("name %q: %w", name, pipeline.ErrNotFound)
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("name %q is listed by more than one account", name)
+}
+
 // AppTemplates implements pipeline.Extras.
 func (s *Source) AppTemplates(context.Context) (map[model.TemplateName]string, error) {
 	out := make(map[model.TemplateName]string, len(s.apps))

@@ -27,3 +27,10 @@
 .fngx-facts dt { font-weight: bold; }
 .fngx-facts dd { margin: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* The audit log (decision 74). */
+.fngx-inline { display: inline-flex; flex-wrap: wrap; gap: .5em; align-items: center; margin: .5em 0; }
+.fngx-inline .form-control { width: auto; }
+.fngx-audit td { vertical-align: top; }
+.fngx-audit code { white-space: pre-wrap; word-break: break-all; }
+.fngx-rule + .fngx-rule { margin-top: .5em; }

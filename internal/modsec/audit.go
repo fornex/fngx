@@ -143,13 +143,26 @@ func addRule(e *AuditEntry, l string) {
 func hostOnly(h string) string {
 	if strings.HasPrefix(h, "[") {
 		if i := strings.IndexByte(h, ']'); i > 0 {
-			return strings.ToLower(h[1:i])
+			return asciiLower(h[1:i])
 		}
 	}
 	if i := strings.LastIndexByte(h, ':'); i >= 0 && strings.Count(h, ":") == 1 {
 		h = h[:i]
 	}
-	return strings.ToLower(strings.TrimSuffix(h, "."))
+	return asciiLower(strings.TrimSuffix(h, "."))
+}
+
+// asciiLower lowercases the ASCII letters of s only, as nginx matches
+// server names: strings.ToLower would fold a sign such as U+212A (Kelvin)
+// to "k" and so give a host nginx did not serve the name of a domain.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 func truncate(s string, n int) string {
