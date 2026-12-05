@@ -14,8 +14,8 @@ a hosting account manages the nginx settings of their own domains:
 - **Feature Manager** (U-10): the section is the feature `fngx`; a package
   without it hides the section and refuses its requests.
 
-The domain list and the domain pages are done; ModSecurity, php.ini and
-the client's rules come next.
+The domain list, the domain pages, ModSecurity and php.ini are done; the
+client's ModSecurity log and own rules come next.
 
 ## The section in Jupiter
 
@@ -52,6 +52,26 @@ without any is left out. Each row shows the value in force, where it
 comes from, and the domain's own value. The PHP versions are the ones set
 up on the server; the app templates are the built-in ones and the
 admin's.
+
+Two more tabs (U-9):
+
+- **ModSecurity**: on or off for the domain and the rules removed for it,
+  when the admin left those fields to clients. The tab is shown only while
+  ModSecurity is enabled on the server (decision 42). The client removes
+  single rules by number, not ranges, and not the protected ones (decision
+  43): the server's own rules (below 100000), the rule set's setup
+  (900000–901999) and its anomaly evaluation and blocking (949xxx, 959xxx,
+  980xxx); the form names the field that was refused.
+- **PHP** (customer decision 71): a table of the php.ini directives the
+  admin lists for clients (`php.client_ini`, else a built-in list), each
+  with the value in force and the domain's own value; the tab is left out
+  when the list is empty. An empty value drops the directive; a value that
+  php.ini cannot hold is refused with the row marked. A directive the
+  admin's own php.ini list sets is marked "set by your hosting provider",
+  without its value. The admin's directives are neither shown nor changed,
+  and entries of the domain's list for directives off the client's list
+  (written by the admin, or taken off the list later) stay as they are when
+  the client saves.
 
 The form carries a keyed hash of the domain's settings, not the plain one,
 which covers the admin's fields too; a form made from older settings is

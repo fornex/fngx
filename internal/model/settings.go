@@ -394,7 +394,7 @@ func CheckClientChange(srv Server, before, after Settings) error {
 	}
 	var denied []string
 	for _, f := range before.Diff(after) {
-		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) || !clientMayChangePHP(srv, f, after) || !clientMayChangeModSec(srv, f, before, after) {
+		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) || !clientMayChangePHP(srv, f, before, after) || !clientMayChangeModSec(srv, f, before, after) {
 			denied = append(denied, string(f))
 		}
 	}
