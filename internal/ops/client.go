@@ -303,7 +303,11 @@ func ChangeClientDomain(ctx context.Context, c Core, u model.User, d model.Domai
 		if err := checkChoices(before, after, choices); err != nil {
 			return nil, err
 		}
-		if err := model.CheckClientChange(srv, before, after); err != nil {
+		user, err := st.LoadUser(u)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if err := model.CheckClientChange(srv, before, after, inheritedRules(before, model.Resolve(srv, user, before))...); err != nil {
 			return nil, err
 		}
 		if err := st.SaveDomain(d, after); err != nil {
@@ -478,11 +482,25 @@ func ClientINIEdit(srv model.Server, layer model.Settings, form map[string][]str
 	return Edit{Key: string(model.FieldPHPINI), Value: value}, nil
 }
 
-// ClientRuleErrors checks the rules a client's edits add to the domain's
-// list of removed ModSecurity rules (decision 43), layer being the stored
-// layer, so the form can say which rule cannot be removed;
+// inheritedRules returns the removed ModSecurity rules a domain without
+// its own list inherits (the account's or the server defaults'), which
+// the client's first list starts from (model.CheckClientChange).
+func inheritedRules(layer model.Settings, eff model.Effective) []model.RuleID {
+	if layer.ModSecRemovedRules != nil {
+		return nil
+	}
+	return eff.ModSecurity.RemovedRules.Value
+}
+
+// ClientRuleErrors checks the rules a client's edits add to the list of
+// removed ModSecurity rules of the domain whose settings are state
+// (decision 43), so the form can say which rule cannot be removed;
 // ChangeClientDomain refuses them again. Errors are keyed by field.
-func ClientRuleErrors(layer model.Settings, edits []Edit) map[string]error {
+func ClientRuleErrors(state *DomainState, edits []Edit) map[string]error {
+	had := inheritedRules(state.Layer, state.Effective)
+	if state.Layer.ModSecRemovedRules != nil {
+		had = *state.Layer.ModSecRemovedRules
+	}
 	key := string(model.FieldModSecRemoveRule)
 	for _, e := range edits {
 		if e.Key != key {
@@ -491,10 +509,6 @@ func ClientRuleErrors(layer model.Settings, edits []Edit) map[string]error {
 		var ids []model.RuleID
 		if err := json.Unmarshal(e.Value, &ids); err != nil {
 			return nil // the change reports it
-		}
-		var had []model.RuleID
-		if layer.ModSecRemovedRules != nil {
-			had = *layer.ModSecRemovedRules
 		}
 		for _, id := range ids {
 			if slices.Contains(had, id) {

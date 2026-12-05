@@ -535,12 +535,12 @@ func TestClientRuleErrors(t *testing.T) {
 		`["942100"]`: false, `["949110"]`: false, `["942100","949110"]`: false,
 		`["980130"]`: true, `["942100-942199"]`: true, `["1000"]`: true,
 	} {
-		errs := ClientRuleErrors(had, []Edit{{Key: key, Value: raw(list)}})
+		errs := ClientRuleErrors(&DomainState{Layer: had}, []Edit{{Key: key, Value: raw(list)}})
 		if (errs[key] != nil) != bad {
 			t.Errorf("%s: %v", list, errs)
 		}
 	}
-	if errs := ClientRuleErrors(had, []Edit{{Key: key, Value: raw(`null`)}}); errs != nil {
+	if errs := ClientRuleErrors(&DomainState{Layer: had}, []Edit{{Key: key, Value: raw(`null`)}}); errs != nil {
 		t.Errorf("null: %v", errs)
 	}
 }

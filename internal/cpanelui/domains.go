@@ -11,6 +11,8 @@ import (
 // domainsView is the data of the client's domain list (U-8).
 type domainsView struct {
 	Rows []ops.DomainRow
+	// Audit: the ModSecurity log of the account's domains is offered.
+	Audit bool
 }
 
 // domainsPage lists the account's domains with their modes (U-8,
@@ -23,7 +25,7 @@ func (h *Handler) domainsPage(w http.ResponseWriter, r *http.Request, p *page) {
 		h.fail(w, http.StatusInternalServerError, p, errInternal(p))
 		return
 	}
-	p.Data = &domainsView{Rows: rows}
+	p.Data = &domainsView{Rows: rows, Audit: h.auditOffered()}
 	h.render(w, http.StatusOK, "domains", p)
 }
 
@@ -34,3 +36,17 @@ func errInternal(p *page) error { return internalError(p.T("cp.error.internal"))
 type internalError string
 
 func (e internalError) Error() string { return string(e) }
+
+// auditOffered reports whether the client's ModSecurity log is offered:
+// there is a log and the server enables ModSecurity (decision 74).
+func (h *Handler) auditOffered() bool {
+	if h.AuditLog == "" {
+		return false
+	}
+	st, err := h.Core.Store()
+	if err != nil {
+		return false
+	}
+	srv, err := ops.LoadServer(st)
+	return err == nil && srv.ModSecurity.Allowed()
+}

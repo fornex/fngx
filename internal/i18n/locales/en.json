@@ -521,5 +521,16 @@
   "cp.php.help": "The directives your hosting provider lets you set. They apply while the domain is in nginx mode, where PHP runs in the domain's own PHP-FPM pool. Leave a field empty to keep the value set for the account or the server.",
   "cp.php.directive": "Directive",
   "cp.php.default": "PHP default",
-  "cp.php.provider": "set by your hosting provider; your value does not apply"
+  "cp.php.provider": "set by your hosting provider; your value does not apply",
+
+  "cp.domain.invalid": "These settings could not be saved. Check the values and try again; if it keeps happening, contact your hosting provider.",
+  "cp.audit.title": "ModSecurity log of your domains",
+  "cp.audit.domain_title": "ModSecurity log of %s",
+  "cp.audit.link": "ModSecurity log",
+  "cp.audit.intro": "The newest requests to your domains that ModSecurity logged, newest first: those that triggered a rule, and those that got an error status other than 404. Up to 200 are shown.",
+  "cp.audit.remove_help": "If a rule refuses legitimate requests of a domain, you can remove it for that domain; the domain is rebuilt at once.",
+  "cp.audit.no_remove": "Your hosting provider does not let you remove rules; contact them if a rule refuses legitimate requests.",
+  "cp.audit.protected": "Rule %s cannot be removed here.",
+  "cp.audit.protected_rule": "This rule cannot be removed here: it belongs to the server or decides the blocking. Remove the rule that raised the score instead.",
+  "cp.audit.not_permitted": "Rules can no longer be removed here. Reload the page."
 }

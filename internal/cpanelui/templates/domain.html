@@ -18,6 +18,7 @@
 </ul></nav>
 {{if $v.Error}}<div class="alert alert-danger" role="alert"><p>{{$v.Error}}</p>{{if $v.Reverted}}<p>{{.T "cp.domain.reverted"}}</p>{{end}}</div>{{end}}
 {{template "invalid" (iargs $p $v.Invalid)}}
+{{if $v.Audit}}<p><a href="{{.URL "audit" "name" (print $s.Domain)}}">{{.T "cp.audit.link"}}</a></p>{{end}}
 {{if $v.INI}}
 <form method="post" action="{{.URL "domain" "name" (print $s.Domain) "tab" $v.Tab}}" class="fngx-form">
 <input type="hidden" name="csrf" value="{{.CSRF}}">

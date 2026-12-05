@@ -385,7 +385,11 @@ var ErrNotPermitted = errors.New("not permitted")
 // remove it, which would make the domain follow later changes of the
 // default mode (M-4). Changes made by the admin do not go through this
 // check. before must be the stored layer, not a value from the client.
-func CheckClientChange(srv Server, before, after Settings) error {
+// inherited is the list of removed ModSecurity rules the domain inherits
+// when before has none (the account's or the defaults'): the admin put
+// those there, so a first list of the domain that starts from them does
+// not count them as the client's additions (decision 43).
+func CheckClientChange(srv Server, before, after Settings, inherited ...RuleID) error {
 	if err := after.Validate(); err != nil {
 		return err
 	}
@@ -394,7 +398,7 @@ func CheckClientChange(srv Server, before, after Settings) error {
 	}
 	var denied []string
 	for _, f := range before.Diff(after) {
-		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) || !clientMayChangePHP(srv, f, before, after) || !clientMayChangeModSec(srv, f, before, after) {
+		if srv.AccessFor(f) != AccessClient || !clientMayChange(srv, f, after) || !clientMayChangePHP(srv, f, before, after) || !clientMayChangeModSec(srv, f, before, after, inherited) {
 			denied = append(denied, string(f))
 		}
 	}

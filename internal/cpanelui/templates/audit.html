@@ -1,0 +1,49 @@
+{{define "audit"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
+<p>{{if $v.Domain}}<a href="{{.URL "domain" "name" (print $v.Domain) "tab" "modsecurity"}}">{{.T "domain.back_to"}}</a> · <a href="{{.URL "audit"}}">{{.T "cp.audit.title"}}</a>
+{{else}}<a href="{{.URL "domains"}}">{{.T "cp.back"}}</a>{{end}}</p>
+<p>{{.T "cp.audit.intro"}} {{if $v.CanRemove}}{{.T "cp.audit.remove_help"}}{{else}}{{.T "cp.audit.no_remove"}}{{end}}</p>
+{{if $v.Error}}<div class="alert alert-danger" role="alert">{{$v.Error}}</div>{{end}}
+<form method="get" action="{{.URL ""}}" class="fngx-inline" role="search">
+<input type="hidden" name="page" value="audit">
+{{if $v.Domain}}<input type="hidden" name="name" value="{{$v.Domain}}">{{end}}
+<label for="audit-q">{{.T "audit.search"}}</label>
+<input class="form-control" type="search" id="audit-q" name="q" value="{{$v.Search}}" maxlength="200">
+<button type="submit" class="btn btn-default">{{.T "deny.search_button"}}</button>
+</form>
+{{if $v.Missing}}<p>{{.T "audit.missing"}}</p>
+{{else if not $v.Entries}}<p>{{.T "audit.empty"}}</p>
+{{else}}
+{{if $v.Partial}}<p class="help-block">{{.T "audit.partial"}}</p>{{end}}
+<table class="table table-condensed fngx-audit">
+  <caption class="sr-only">{{.Title}}</caption>
+  <thead><tr>
+    <th scope="col">{{.T "audit.time"}}</th>
+    <th scope="col">{{.T "audit.host"}}</th>
+    <th scope="col">{{.T "audit.client"}}</th>
+    <th scope="col">{{.T "audit.request"}}</th>
+    <th scope="col">{{.T "audit.status"}}</th>
+    <th scope="col">{{.T "audit.rules"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $v.Entries}}{{$e := .}}<tr>
+    <td>{{.Time}}</td>
+    <td>{{.Host}}</td>
+    <td>{{.Client}}</td>
+    <td><code>{{.Request}}</code></td>
+    <td>{{if .Status}}{{.Status}}{{end}}</td>
+    <td>{{range .Rules}}<div class="fngx-rule"><code>{{.ID}}</code> {{.Msg}}
+      {{if .Unsure}}<p class="help-block">{{$p.T "audit.unsure"}}</p>
+      {{else if .Protected}}<p class="help-block">{{$p.T "cp.audit.protected_rule"}}</p>{{end}}
+      {{if .Removable}}<form method="post" action="{{$p.URL "audit" "name" (print $v.Domain) "q" $v.Search}}" class="fngx-inline">
+      <input type="hidden" name="csrf" value="{{$p.CSRF}}">
+      <input type="hidden" name="for" value="{{$e.Domain}}">
+      <input type="hidden" name="rule" value="{{.ID}}">
+      <button type="submit" class="btn btn-xs btn-default">{{$p.T "audit.disable" (print $e.Domain)}}</button>
+      </form>{{end}}</div>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{if $v.More}}<p>{{.T "audit.more" $v.More}}</p>{{end}}
+{{end}}
+{{template "bottom" .}}{{end}}

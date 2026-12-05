@@ -207,7 +207,7 @@ func (e ModSecEffective) Validate() error {
 // switching it off or removing the value is always allowed. A rule the
 // client removes must pass ClientMayRemove (decision 43); entries already
 // in the stored layer, which the admin may have written, are kept.
-func clientMayChangeModSec(srv Server, f Field, before, after Settings) bool {
+func clientMayChangeModSec(srv Server, f Field, before, after Settings, inherited []RuleID) bool {
 	switch f {
 	case FieldModSecurity:
 		return after.ModSec == nil || !*after.ModSec || srv.ModSecurity.Allowed()
@@ -215,7 +215,7 @@ func clientMayChangeModSec(srv Server, f Field, before, after Settings) bool {
 		if after.ModSecRemovedRules == nil {
 			return true
 		}
-		var had []RuleID
+		had := inherited
 		if before.ModSecRemovedRules != nil {
 			had = *before.ModSecRemovedRules
 		}

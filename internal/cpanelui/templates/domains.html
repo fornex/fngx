@@ -1,5 +1,6 @@
 {{define "domains"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}
 <p>{{.T "cp.domains.intro"}}</p>
+{{if $v.Audit}}<p><a href="{{.URL "audit"}}">{{.T "cp.audit.link"}}</a></p>{{end}}
 <table class="table table-striped fngx-domains">
   <caption class="sr-only">{{.T "cp.domains.title"}}</caption>
   <thead><tr>
