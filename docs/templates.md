@@ -422,11 +422,13 @@ Things to know when writing rules:
   domain outside nginx mode and refuses to render the domain, naming the
   domain and its mode, so rules accepted in nginx mode cannot reach a domain
   that was later switched to proxy or hybrid.
-- **Requirement for the mode switch (U-9, not implemented yet):** switching a
-  domain to proxy or hybrid mode must be refused, with the same message,
-  while its client rules contain a `location` block; the client removes the
-  blocks first. Accepting or editing client rules for a proxy or hybrid
-  domain must run the same check.
+- **The mode switch (U-9, customer decision 26):** the client's change of
+  the mode in cPanel to proxy or hybrid is refused, next to the mode field,
+  while the domain's client rules contain a `location` block; the client
+  removes the blocks first. Saving rules for a proxy or hybrid domain runs
+  the same check ([cpanel.md](cpanel.md#own-rules-t-7)). A mode change by the
+  admin is not refused beforehand: the domain is built without the client's
+  rules, with a warning in the operation's report.
 - **Admin locations (T-6) in proxy and hybrid mode are not restricted.** An
   admin include with a location that does not pass the request to Apache
   (`proxy_pass` with `snippets/proxy.conf`, see above) has the same effect:

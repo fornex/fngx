@@ -21,11 +21,15 @@ const (
 	DefaultMaxBytes      = 64 << 10
 	DefaultMaxDirectives = 500
 	DefaultMaxDepth      = 3
+	// DefaultMaxRegexes limits regular expressions per rule set; each one
+	// may run on every request to the domain.
+	DefaultMaxRegexes = 50
 
 	// Upper bounds an administrator cannot exceed.
-	ceilingMaxBytes      = 1 << 20
-	ceilingMaxDirectives = 10000
-	ceilingMaxDepth      = 8
+	CeilingMaxBytes      = 1 << 20
+	CeilingMaxDirectives = 10000
+	CeilingMaxDepth      = 8
+	CeilingMaxRegexes    = 1000
 
 	// maxArgs limits the arguments of one directive.
 	maxArgs = 16
@@ -46,6 +50,15 @@ type Config struct {
 	// MaxDepth limits how deeply location blocks nest; 1 allows a location
 	// but no location inside it. Zero means DefaultMaxDepth.
 	MaxDepth int
+	// MaxRegexes limits the regular expressions (rewrite and regex
+	// locations). Zero means DefaultMaxRegexes.
+	MaxRegexes int
+}
+
+// Ceilings returns a Config with the largest limits and the given extra
+// directives: text accepted under any limits passes it.
+func Ceilings(extra []string) Config {
+	return Config{ExtraDirectives: extra, MaxBytes: CeilingMaxBytes, MaxDirectives: CeilingMaxDirectives, MaxDepth: CeilingMaxDepth, MaxRegexes: CeilingMaxRegexes}
 }
 
 // Validator checks client rules. It is safe for concurrent use.
@@ -54,6 +67,7 @@ type Validator struct {
 	maxBytes      int
 	maxDirectives int
 	maxDepth      int
+	maxRegexes    int
 }
 
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -62,13 +76,16 @@ var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 func New(cfg Config) (*Validator, error) {
 	v := &Validator{allowed: map[string]bool{}}
 	var err error
-	if v.maxBytes, err = limit("MaxBytes", cfg.MaxBytes, DefaultMaxBytes, ceilingMaxBytes); err != nil {
+	if v.maxBytes, err = limit("MaxBytes", cfg.MaxBytes, DefaultMaxBytes, CeilingMaxBytes); err != nil {
 		return nil, err
 	}
-	if v.maxDirectives, err = limit("MaxDirectives", cfg.MaxDirectives, DefaultMaxDirectives, ceilingMaxDirectives); err != nil {
+	if v.maxDirectives, err = limit("MaxDirectives", cfg.MaxDirectives, DefaultMaxDirectives, CeilingMaxDirectives); err != nil {
 		return nil, err
 	}
-	if v.maxDepth, err = limit("MaxDepth", cfg.MaxDepth, DefaultMaxDepth, ceilingMaxDepth); err != nil {
+	if v.maxDepth, err = limit("MaxDepth", cfg.MaxDepth, DefaultMaxDepth, CeilingMaxDepth); err != nil {
+		return nil, err
+	}
+	if v.maxRegexes, err = limit("MaxRegexes", cfg.MaxRegexes, DefaultMaxRegexes, CeilingMaxRegexes); err != nil {
 		return nil, err
 	}
 	for _, n := range builtin {

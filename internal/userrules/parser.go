@@ -48,15 +48,11 @@ type parser struct {
 	regexes int
 }
 
-// maxRegexes limits regular expressions per rule set; each one may run on
-// every request to the domain.
-const maxRegexes = 50
-
 func (p *parser) countRegex(d *Directive) error {
 	if d.Name == "rewrite" || (d.Name == "location" && len(d.Args) == 2 && strings.HasPrefix(d.Args[0], "~")) {
 		p.regexes++
-		if p.regexes > maxRegexes {
-			return errAt(d.at(-1), "too many regular expressions (limit %d)", maxRegexes)
+		if p.regexes > p.v.maxRegexes {
+			return errAt(d.at(-1), "too many regular expressions (limit %d)", p.v.maxRegexes)
 		}
 	}
 	return nil

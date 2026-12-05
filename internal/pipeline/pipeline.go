@@ -874,6 +874,9 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 			return
 		}
 		in.PHPSocket, in.Admin, in.Client = ex.PHPSocket, ex.Admin, ex.Client
+		for _, w := range ex.Warnings {
+			o.warn(w)
+		}
 	}
 	o.inputs[d] = in
 }

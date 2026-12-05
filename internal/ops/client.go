@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
@@ -41,9 +42,13 @@ var (
 // TabPHP is the client's tab of php.ini directives (U-9, PHP-3).
 const TabPHP = "php"
 
+// TabRules is the client's tab of own nginx rules (T-7); it has no
+// fields, the page shows the rules text (LoadClientRules).
+const TabRules = "rules"
+
 // ClientTabs are the tabs of the client's domain page, in order (U-8,
-// U-9).
-var ClientTabs = []string{TabGeneral, TabFirewall, TabModules, TabModSec, TabPHP}
+// U-9, T-7).
+var ClientTabs = []string{TabGeneral, TabFirewall, TabModules, TabModSec, TabPHP, TabRules}
 
 // phpINIField is the client's php.ini list. The client's page shows it as
 // a table of the directives the server allows (customer decision 71), not
@@ -73,6 +78,8 @@ func clientGroups(tab string) ([]Group, bool) {
 		return []Group{{ID: "modsec", Fields: slices.Clone(modsecFields)}}, true
 	case TabPHP:
 		return []Group{{ID: "php_ini", Fields: []Field{phpINIField}}}, true
+	case TabRules:
+		return nil, true
 	}
 	return nil, false
 }
@@ -96,6 +103,14 @@ func ClientTab(srv model.Server, tab string) (groups []Group, ok bool) {
 	// rows (decision 37).
 	if tab == TabPHP && len(srv.PHP.ClientININames()) == 0 {
 		return nil, true
+	}
+	// The rules tab has no fields; it is a group of its own while the
+	// server lets clients write rules.
+	if tab == TabRules {
+		if !srv.ClientRules.Allowed() {
+			return nil, true
+		}
+		return []Group{{ID: "rules"}}, true
 	}
 	for _, g := range all {
 		var fields []Field
@@ -145,7 +160,15 @@ type ClientChoices struct {
 	// every built-in and custom template is offered unless the admin
 	// locks app_template.
 	Templates []model.TemplateName
+	// ClientRules, when set, is checked before the mode changes: a domain
+	// whose rules have a location block stays in nginx mode (T-8,
+	// customer decision 26).
+	ClientRules *clientrules.Store
 }
+
+// ErrRulesHaveLocation is the error of the mode field while the domain's
+// own rules have a location block (customer decision 26).
+var ErrRulesHaveLocation = errors.New("the domain's own nginx rules have a location block, which works only in nginx mode; remove it from the rules first")
 
 // ClientDomains returns the domains of account u with their effective
 // settings, sorted by name (U-8).
@@ -249,21 +272,7 @@ func ChangeClientDomain(ctx context.Context, c Core, u model.User, d model.Domai
 	if err := d.Validate(); err != nil {
 		return &pipeline.ChangeResult{}, ErrNoDomain
 	}
-	owned := func() error {
-		src, done, err := c.Source()
-		if err != nil {
-			return err
-		}
-		defer done()
-		acct, err := checkOwner(ctx, src, u, d)
-		if err != nil {
-			return err
-		}
-		if acct.Suspended {
-			return ErrSuspended
-		}
-		return nil
-	}
+	owned := func() error { return clientOwned(ctx, c, u, d) }
 	if err := owned(); err != nil {
 		return &pipeline.ChangeResult{}, err
 	}
@@ -307,6 +316,12 @@ func ChangeClientDomain(ctx context.Context, c Core, u model.User, d model.Domai
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
+		if choices.ClientRules != nil {
+			was, now := model.Resolve(srv, user, before).Mode.Value, model.Resolve(srv, user, after).Mode.Value
+			if was != now && now != model.ModeNginx && ClientRulesLocation(srv, choices.ClientRules, u, d) {
+				return nil, &EditError{Fields: map[string]error{string(model.FieldMode): ErrRulesHaveLocation}}
+			}
+		}
 		if err := model.CheckClientChange(srv, before, after, inheritedRules(before, model.Resolve(srv, user, before))...); err != nil {
 			return nil, err
 		}
@@ -315,6 +330,24 @@ func ChangeClientDomain(ctx context.Context, c Core, u model.User, d model.Domai
 		}
 		return func(st *store.Store) error { return st.SaveDomain(d, before) }, nil
 	})
+}
+
+// clientOwned fails with ErrNoDomain unless d is a primary domain of u,
+// and with ErrSuspended while u is suspended.
+func clientOwned(ctx context.Context, c Core, u model.User, d model.Domain) error {
+	src, done, err := c.Source()
+	if err != nil {
+		return err
+	}
+	defer done()
+	acct, err := checkOwner(ctx, src, u, d)
+	if err != nil {
+		return err
+	}
+	if acct.Suspended {
+		return ErrSuspended
+	}
+	return nil
 }
 
 // checkClientKeys refuses edits of fields the client may not change.

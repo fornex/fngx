@@ -34,3 +34,7 @@
 .fngx-audit td { vertical-align: top; }
 .fngx-audit code { white-space: pre-wrap; word-break: break-all; }
 .fngx-rule + .fngx-rule { margin-top: .5em; }
+
+/* The rules tab (T-7). */
+.fngx-code { font-family: monospace; white-space: pre; overflow-wrap: normal; }
+.fngx-details { margin: 1em 0; }

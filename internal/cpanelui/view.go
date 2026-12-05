@@ -138,6 +138,7 @@ func (h *Handler) choices(ctx context.Context) ops.ClientChoices {
 		h.logger().Warn("php versions", "error", err.Error())
 	}
 	c.PHPVersions = php
+	c.ClientRules = h.ClientRules
 	if h.Templates != nil {
 		t, err := h.Templates()
 		if err != nil {

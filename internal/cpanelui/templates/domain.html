@@ -19,7 +19,32 @@
 {{if $v.Error}}<div class="alert alert-danger" role="alert"><p>{{$v.Error}}</p>{{if $v.Reverted}}<p>{{.T "cp.domain.reverted"}}</p>{{end}}</div>{{end}}
 {{template "invalid" (iargs $p $v.Invalid)}}
 {{if $v.Audit}}<p><a href="{{.URL "audit" "name" (print $s.Domain)}}">{{.T "cp.audit.link"}}</a></p>{{end}}
-{{if $v.INI}}
+{{if $v.Rules}}{{$r := $v.Rules}}
+<form method="post" action="{{.URL "domain" "name" (print $s.Domain) "tab" $v.Tab}}" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="version" value="{{$r.Version}}">
+<section class="fngx-group" aria-labelledby="g-rules">
+<h2 id="g-rules">{{.T "cp.rules.title"}}</h2>
+<p class="help-block">{{.T "cp.rules.help"}}</p>
+<p class="help-block">{{if $r.Nginx}}{{.T "cp.rules.locations"}}{{else}}{{.T "cp.rules.no_locations"}}{{end}}</p>
+<div{{if $r.Problem}} class="has-error"{{end}}>
+<label for="f-rules">{{.T "cp.rules.label"}}</label>
+<textarea class="form-control fngx-code" id="f-rules" name="rules" rows="16" spellcheck="false"{{if $r.Problem}} aria-invalid="true" aria-describedby="e-rules"{{end}}>
+{{$r.Text}}</textarea>
+{{if $r.Problem}}<p class="fngx-error" id="e-rules" role="alert">{{$r.Problem}}</p>{{end}}
+</div>
+<details class="fngx-details">
+<summary>{{.T "cp.rules.allowed"}}</summary>
+<p>{{range $i, $d := $r.Directives}}{{if $i}}, {{end}}<code>{{$d}}</code>{{end}}</p>
+<p>{{.T "cp.rules.limits" $r.Limits.MaxBytes $r.Limits.MaxDirectives $r.Limits.MaxDepth $r.Limits.MaxRegexes}}</p>
+</details>
+</section>
+<div class="fngx-actions">
+  <button type="submit" class="btn btn-primary">{{.T "domain.save"}}</button>
+  <span class="help-block">{{.T "cp.rules.save_help"}}</span>
+</div>
+</form>
+{{else if $v.INI}}
 <form method="post" action="{{.URL "domain" "name" (print $s.Domain) "tab" $v.Tab}}" class="fngx-form">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="version" value="{{$v.Version}}">

@@ -532,5 +532,33 @@
   "cp.audit.no_remove": "Your hosting provider does not let you remove rules; contact them if a rule refuses legitimate requests.",
   "cp.audit.protected": "Rule %s cannot be removed here.",
   "cp.audit.protected_rule": "This rule cannot be removed here: it belongs to the server or decides the blocking. Remove the rule that raised the score instead.",
-  "cp.audit.not_permitted": "Rules can no longer be removed here. Reload the page."
+  "cp.audit.not_permitted": "Rules can no longer be removed here. Reload the page.",
+
+  "tab.rules": "Rules",
+  "cp.rules.title": "Your nginx rules",
+  "cp.rules.help": "Directives nginx adds to this domain's server block, such as redirects, headers and access rules. Only the directives listed below are accepted; every save is checked and applied at once.",
+  "cp.rules.locations": "The domain is in nginx mode, so location blocks may be used.",
+  "cp.rules.no_locations": "The domain is not in nginx mode, so location blocks cannot be used here: in proxy and hybrid mode Apache serves the site.",
+  "cp.rules.label": "Rules",
+  "cp.rules.allowed": "Allowed directives and limits",
+  "cp.rules.limits": "At most %d bytes, %d directives, location blocks %d deep and %d regular expressions.",
+  "cp.rules.save_help": "Leave the field empty to remove your rules. If nginx refuses the rules, the previous ones stay in force.",
+  "cp.rules.off": "Your hosting provider does not let you write nginx rules.",
+  "cp.rules.not_applied": "nginx refused these rules, so the previous ones stay in force. Check the rules or contact your hosting provider.",
+
+  "group.client_rules": "Clients' own nginx rules",
+  "field.client_rules.enabled": "Clients may write rules",
+  "field.client_rules.enabled.help": "Off hides the Rules tab in cPanel and leaves the rules clients saved out of the configuration. Not set: on.",
+  "field.client_rules.max_bytes": "Largest rules of a domain (bytes)",
+  "field.client_rules.max_bytes.help": "Checked when a client saves; rules saved before stay in force. Not set: 16384.",
+  "field.client_rules.max_directives": "Most directives of a domain",
+  "field.client_rules.max_directives.help": "Nested directives included. Not set: 100.",
+  "field.client_rules.max_depth": "Deepest nesting of location blocks",
+  "field.client_rules.max_depth.help": "1 allows a location but none inside it. Not set: 3.",
+  "field.client_rules.max_regexes": "Most regular expressions of a domain",
+  "field.client_rules.max_regexes.help": "rewrite rules and regular expression locations; each may run on every request. Not set: 50.",
+  "field.client_rules.extra_directives": "Directives added to the clients' list",
+  "field.client_rules.extra_directives.help": "One simple directive per line, in addition to add_header, allow, deny, expires, location, return and rewrite. Directives that read files, reach other servers or change server-wide behaviour cannot be added. Rules that use a directive taken off the list are left out of the configuration (with a warning in the report) until the client changes them.",
+
+  "cp.rules.mode_location": "Your nginx rules of this domain have a location block, which works only in nginx mode. Remove it on the Rules tab first."
 }

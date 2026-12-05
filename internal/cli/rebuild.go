@@ -21,11 +21,13 @@ import (
 
 	"github.com/fornex/fngx/internal/adminrules"
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/cpanel"
 	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/modsec"
+	"github.com/fornex/fngx/internal/ops"
 	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/pipeline/fixture"
@@ -240,17 +242,16 @@ func rebuild(ctx context.Context, p *paths, source, templates string, t pipeline
 var openCPanel = func() (*cpanel.Source, error) { return cpanel.New(cpanel.Config{}) }
 
 // openSource opens the cPanel data (A-1), or the fixture file when one is
-// given. With the cPanel data the extras are the admin rules (T-6) and
-// the PHP-FPM pools of the server (section 6); client rules and
-// application templates come from their own parts of the plugin, which do
-// not exist yet.
+// given. With the cPanel data the extras are the admin rules (T-6), the
+// client rules (T-7) and the PHP-FPM pools of the server (section 6);
+// application templates come from the renderer.
 func openSource(p *paths, fixtureFile string) (pipeline.Source, pipeline.Extras, func(), error) {
 	if fixtureFile != "" {
 		src, err := fixture.Load(fixtureFile)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		return src, fixtureExtras{Extras: src, rules: adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}}, func() {}, nil
+		return src, fixtureExtras{Extras: src, rules: adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}, client: clientRulesExtras(p)}, func() {}, nil
 	}
 	src, err := openCPanel()
 	if err != nil {
@@ -261,8 +262,27 @@ func openSource(p *paths, fixtureFile string) (pipeline.Source, pipeline.Extras,
 		_ = src.Close()
 		return nil, nil, nil, fmt.Errorf("php-fpm: %w", err)
 	}
-	ex := serverExtras{rules: adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}, php: php}
+	ex := serverExtras{rules: adminrules.Extras{Store: adminrules.Open(adminRulesRoot(p))}, client: clientRulesExtras(p), php: php}
 	return src, ex, func() { _ = src.Close() }, nil
+}
+
+// clientRulesRoot is the directory of the client rules (T-7), inside the
+// settings directory like the admin rules: /etc/fngx/settings/client-rules
+// by default.
+func clientRulesRoot(p *paths) string {
+	return filepath.Join(p.settings, "client-rules")
+}
+
+// clientRulesExtras gives the pipeline the client rules, checked under
+// the server layer of the settings directory.
+func clientRulesExtras(p *paths) clientrules.Extras {
+	return clientrules.Extras{Store: clientrules.Open(clientRulesRoot(p)), Server: func() (model.Server, error) {
+		st, err := store.Open(p.settings)
+		if err != nil {
+			return model.Server{}, err
+		}
+		return ops.LoadServer(st)
+	}}
 }
 
 // adminRulesRoot is the directory of the admin rules (T-6), inside the
@@ -595,29 +615,44 @@ func resolveTemplates(flag string) string {
 	return flag
 }
 
-// fixtureExtras are the extras of a fixture, with the admin rules of the
-// settings directory for a domain the fixture gives none, so that "rules
-// set" works on a fixture as on a server.
+// fixtureExtras are the extras of a fixture, with the admin and client
+// rules of the settings directory for a domain the fixture gives none, so
+// that "rules set" and the cPanel page work on a fixture as on a server.
 type fixtureExtras struct {
 	pipeline.Extras
-	rules adminrules.Extras
+	rules  adminrules.Extras
+	client clientrules.Extras
 }
 
 func (e fixtureExtras) Domain(ctx context.Context, u model.User, d pipeline.Domain, eff model.Effective) (pipeline.DomainExtras, error) {
 	ex, err := e.Extras.Domain(ctx, u, d, eff)
-	if err != nil || ex.Admin != (render.AdminRules{}) {
+	if err != nil {
 		return ex, err
+	}
+	if ex.Client == nil {
+		var warn string
+		if ex.Client, warn, err = e.client.Domain(ctx, u, d, eff); err != nil {
+			return ex, err
+		}
+		if warn != "" {
+			ex.Warnings = append(ex.Warnings, warn)
+		}
+	}
+	if ex.Admin != (render.AdminRules{}) {
+		return ex, nil
 	}
 	r, err := e.rules.Domain(ctx, u, d, eff)
 	ex.Admin = r.Admin
 	return ex, err
 }
 
-// serverExtras are the extras of a real server: the admin rules (T-6) and
-// the PHP-FPM pools (section 6), which also run as pipeline.Services.
+// serverExtras are the extras of a real server: the admin rules (T-6),
+// the client rules (T-7) and the PHP-FPM pools (section 6), which also run
+// as pipeline.Services.
 type serverExtras struct {
-	rules adminrules.Extras
-	php   *phpfpm.Manager
+	rules  adminrules.Extras
+	client clientrules.Extras
+	php    *phpfpm.Manager
 }
 
 var _ pipeline.Services = serverExtras{}
@@ -633,6 +668,13 @@ func (e serverExtras) Domain(ctx context.Context, u model.User, d pipeline.Domai
 	ex, err := e.rules.Domain(ctx, u, d, eff)
 	if err != nil {
 		return pipeline.DomainExtras{}, err
+	}
+	var warn string
+	if ex.Client, warn, err = e.client.Domain(ctx, u, d, eff); err != nil {
+		return pipeline.DomainExtras{}, err
+	}
+	if warn != "" {
+		ex.Warnings = append(ex.Warnings, warn)
 	}
 	php, err := e.php.Domain(ctx, u, d, eff)
 	if err != nil {

@@ -297,9 +297,16 @@ func TestLimits(t *testing.T) {
 		{"directives", "deny all; deny all; deny all; deny all;", "too many directives"},
 		{"depth", "location /a { location /a/b { location /a/b/c { } } }", "nested too deeply"},
 	}
-	if _, err := mustNew(t, Config{}).Validate([]byte(strings.Repeat("rewrite ^/a /b;\n", maxRegexes+1))); err == nil ||
+	if _, err := mustNew(t, Config{}).Validate([]byte(strings.Repeat("rewrite ^/a /b;\n", DefaultMaxRegexes+1))); err == nil ||
 		!strings.Contains(err.Error(), "too many regular expressions") {
 		t.Errorf("regex limit: error = %v", err)
+	}
+	if _, err := mustNew(t, Config{MaxRegexes: 2}).Validate([]byte(strings.Repeat("rewrite ^/a /b;\n", 3))); err == nil ||
+		!strings.Contains(err.Error(), "limit 2") {
+		t.Errorf("configured regex limit: error = %v", err)
+	}
+	if _, err := New(Config{MaxRegexes: CeilingMaxRegexes + 1}); err == nil {
+		t.Error("regex limit above the ceiling accepted")
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -353,7 +360,7 @@ func TestConfig(t *testing.T) {
 			t.Errorf("New accepted invalid name %q", n)
 		}
 	}
-	for _, c := range []Config{{MaxBytes: -1}, {MaxDepth: 100}, {MaxDirectives: ceilingMaxDirectives + 1}} {
+	for _, c := range []Config{{MaxBytes: -1}, {MaxDepth: 100}, {MaxDirectives: CeilingMaxDirectives + 1}} {
 		if _, err := New(c); err == nil {
 			t.Errorf("New accepted limits %+v", c)
 		}
