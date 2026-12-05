@@ -213,6 +213,15 @@ func ServerPage() []Group {
 		{ID: "tuning", Fields: append(slices.Clone(tuningFields),
 			serverField("tls.protocols", KindSet, string(model.TLSv1), string(model.TLSv11), string(model.TLSv12), string(model.TLSv13)),
 		)},
+		// The clients' own rules (T-7, customer decision 72).
+		{ID: "client_rules", Fields: []Field{
+			serverField("client_rules.enabled", KindBool),
+			serverField("client_rules.max_bytes", KindInt),
+			serverField("client_rules.max_directives", KindInt),
+			serverField("client_rules.max_depth", KindInt),
+			serverField("client_rules.max_regexes", KindInt),
+			serverField("client_rules.extra_directives", KindList),
+		}},
 	}
 }
 

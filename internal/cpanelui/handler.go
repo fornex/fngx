@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/i18n"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/ops"
@@ -60,7 +61,10 @@ type Handler struct {
 	// AuditLog is the ModSecurity audit log (decision 44); empty shows
 	// none.
 	AuditLog string
-	Log      *slog.Logger
+	// ClientRules is the store of the clients' own rules (T-7); nil
+	// offers no rules tab.
+	ClientRules *clientrules.Store
+	Log         *slog.Logger
 }
 
 func (h *Handler) logger() *slog.Logger {

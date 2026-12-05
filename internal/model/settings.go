@@ -265,11 +265,13 @@ type Server struct {
 	// ModSecurity holds the ModSecurity settings that exist only on the
 	// server (S-1 to S-4).
 	ModSecurity ServerModSecurity `json:"modsecurity,omitzero"`
+	// ClientRules holds the limits of the clients' own rules (T-7).
+	ClientRules ServerClientRules `json:"client_rules,omitzero"`
 }
 
 // Validate checks the defaults and the access table.
 func (s Server) Validate() error {
-	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), s.PHP.Validate(), s.Site.Validate(), s.TLS.Validate(), s.ModSecurity.Validate(), checkPHPAccess(s), checkServerState(s)}
+	errs := []error{s.Defaults.Validate(), s.Firewall.Validate(), s.Cache.Validate(), s.DomainState.Validate(), s.PHP.Validate(), s.Site.Validate(), s.TLS.Validate(), s.ModSecurity.Validate(), s.ClientRules.Validate(), checkPHPAccess(s), checkServerState(s)}
 	for f, a := range s.Access {
 		errs = append(errs, f.Validate(), a.Validate())
 	}

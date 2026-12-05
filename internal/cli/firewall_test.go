@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
 )
 
 // U-3, row 26: the server's and a domain's blocked addresses are listed,
@@ -170,5 +173,96 @@ func TestTemplatesCommand_U4(t *testing.T) {
 		if code, _, _ := e.run("templates", args...); code != ExitUsage {
 			t.Errorf("%v: %d", args, code)
 		}
+	}
+}
+
+// T-7: rules a client saved in cPanel go into the domain's configuration
+// on a rebuild; the server's switch leaves them out.
+func TestClientRulesRebuild(t *testing.T) {
+	e := newCLIEnv(t, strings.Replace(cliFixture, "%s", "", 1))
+	dir := filepath.Join(e.dir, "settings", "client-rules", "alice")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.test.conf"), []byte("# mine\nadd_header X-Client 1;\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := e.run("rebuild", "all"); code != ExitOK {
+		t.Fatalf("rebuild: %d %s%s", code, out, errOut)
+	}
+	// found reports whether the newest generation has the client rules.
+	found := func() bool {
+		gens, _ := filepath.Glob(filepath.Join(e.dir, "root", "generations", "gen-*"))
+		if len(gens) == 0 {
+			return false
+		}
+		data, err := os.ReadFile(filepath.Join(gens[len(gens)-1], "domains", "a.test", "client.conf"))
+		return err == nil && strings.Contains(string(data), "add_header X-Client 1;")
+	}
+	if !found() {
+		t.Fatal("client rules not in the configuration")
+	}
+	st, err := store.Open(filepath.Join(e.dir, "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	srv := model.Server{}
+	srv.ClientRules.Enabled = &off
+	if err := st.SaveServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := e.run("rebuild", "all"); code != ExitOK {
+		t.Fatalf("rebuild off: %d %s%s", code, out, errOut)
+	}
+	if found() {
+		t.Error("client rules applied while switched off")
+	}
+	// The admin sees and removes them.
+	src := filepath.Join(e.dir, "source.json")
+	if code, out, _ := e.run("client-rules", "-source", src, "show", "a.test"); code != ExitOK || out != "# mine\nadd_header X-Client 1;\n" {
+		t.Errorf("show: %d %q", code, out)
+	}
+	if code, out, errOut := e.run("client-rules", "-source", src, "clear", "a.test"); code != ExitOK || out != "applied\n" {
+		t.Errorf("clear: %d %q %s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a.test.conf")); !os.IsNotExist(err) {
+		t.Errorf("not removed: %v", err)
+	}
+	if code, out, _ := e.run("client-rules", "-source", src, "clear", "a.test"); code != ExitOK || out != "nothing to change\n" {
+		t.Errorf("clear again: %d %q", code, out)
+	}
+	for _, args := range [][]string{{"show"}, {"show", "../x"}, {"edit", "a.test"}, {"clear", "a.test", "b.test"}} {
+		if code, _, _ := e.run("client-rules", args...); code != ExitUsage {
+			t.Errorf("%v: %d", args, code)
+		}
+	}
+	if code, _, _ := e.run("client-rules", "-source", src, "show", "missing.test"); code != ExitUnknownDomain {
+		t.Errorf("missing: %d", code)
+	}
+}
+
+// Decision 26: rules with a location of a domain that is not in nginx
+// mode (the admin changed the mode) are left out with a warning; the
+// domain is still built.
+func TestClientRulesLocationProxy(t *testing.T) {
+	e := newCLIEnv(t, strings.Replace(cliFixture, "%s", "", 1))
+	dir := filepath.Join(e.dir, "settings", "client-rules", "alice")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.test.conf"), []byte("location /x { return 404; }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := e.run("rebuild", "all")
+	if code != ExitOK || !strings.Contains(out+errOut, "client's rules are left out in proxy mode") {
+		t.Fatalf("rebuild: %d %s%s", code, out, errOut)
+	}
+	gens, _ := filepath.Glob(filepath.Join(e.dir, "root", "generations", "gen-*"))
+	if len(gens) == 0 {
+		t.Fatal("nothing built")
+	}
+	if _, err := os.Stat(filepath.Join(gens[len(gens)-1], "domains", "a.test", "client.conf")); !os.IsNotExist(err) {
+		t.Errorf("client rules rendered: %v", err)
 	}
 }

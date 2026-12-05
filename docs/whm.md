@@ -117,6 +117,20 @@ Values that exist only on the server (the cache kinds the server allows,
 cache sizes, the session cookies, the static extensions of hybrid mode,
 the hotlink extensions, the SSL protocols) have no access level.
 
+The group **Clients' own nginx rules** (T-7, customer decision 72) switches
+the cPanel **Rules** tab on or off and sets its limits: at most 16 KiB,
+100 directives, location blocks 3 deep and 50 regular expressions per
+domain unless set, and the directives added to the built-in list
+(`add_header`, `allow`, `deny`, `expires`, `location`, `return`,
+`rewrite`). Directives that read files, reach other servers or change
+server-wide behaviour cannot be added (T-8). The limits apply when a
+client saves; rules saved before stay in force. Switching client rules
+off leaves the saved rules out of the configuration; rules that use a
+directive taken off the list are left out too, with a warning in the
+operation's report, until the client changes them. `fngx client-rules
+show DOMAIN` prints a domain's rules and `fngx client-rules clear DOMAIN`
+removes them.
+
 A new domain gets the default mode when it is created and keeps it:
 changing the default mode does not switch existing sites (M-4).
 

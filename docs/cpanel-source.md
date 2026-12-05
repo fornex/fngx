@@ -191,8 +191,6 @@ in that search, the domain fails instead of being removed.
   IPv4 section of the API reference
   ([listips](https://api.docs.cpanel.net/specifications/whm.openapi/ipv4-address-settings/ips-listips)),
   and on the test server it listed only the IPv4 address.
-- **Admin and client rules** (T-6, T-7) have no store yet outside the
-  fixture file, so a rebuild from cPanel renders none.
 - **Serving the service name.** Apache serves an addon domain under its
   service name (`addon.example.com`) too; nginx serves it only to block
   it. Serving it normally needs the pipeline to check it the way it checks

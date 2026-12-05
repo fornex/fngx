@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/cpanelui"
 	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/model"
@@ -95,7 +96,8 @@ func runCPanel(args []string, stdout, stderr io.Writer) int {
 	defer closeLog()
 	h := &cpanelui.Handler{
 		Core: &whmCore{p: &p, source: *source}, Secret: key, LocaleDir: *locale,
-		LockWait: cpanelLockWait, Log: logger, AuditLog: p.modsecLog, Acquire: cpanelSlots{dir: *slots}.acquire,
+		LockWait: cpanelLockWait, Log: logger, AuditLog: p.modsecLog,
+		ClientRules: clientrules.Open(clientRulesRoot(&p)), Acquire: cpanelSlots{dir: *slots}.acquire,
 		Templates: func() ([]model.TemplateName, error) { return appTemplates(resolveTemplates("")) },
 	}
 	if err := cpanelui.Serve(h, u, cpanelStdin, stdout); err != nil {

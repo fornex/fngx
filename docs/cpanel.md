@@ -14,8 +14,8 @@ a hosting account manages the nginx settings of their own domains:
 - **Feature Manager** (U-10): the section is the feature `fngx`; a package
   without it hides the section and refuses its requests.
 
-The domain list, the domain pages, ModSecurity, php.ini and the client's
-ModSecurity log are done; the client's own rules come next.
+The domain list, the domain pages, ModSecurity, php.ini, the client's
+ModSecurity log and own rules are done; Feature Manager comes next.
 
 ## The section in Jupiter
 
@@ -103,6 +103,36 @@ refused, and the page shows the current ones.
 Saving applies the change to the domain at once. When nginx refuses the
 new configuration, the change is undone and the page says so; the
 details (the nginx error) go to the operation journal only.
+
+### Own rules (T-7)
+
+The **Rules** tab of a domain page holds the client's own nginx rules:
+directives nginx adds to the domain's server block, such as redirects,
+headers and access rules. The tab is shown while the admin lets clients
+write rules (WHM server settings, [whm.md](whm.md#server-settings-u-1)).
+
+- Only the directives of the list are accepted: `add_header`, `allow`,
+  `deny`, `expires`, `location`, `return`, `rewrite` and those the admin
+  adds; the page lists them with the limits (customer decision 72: 16 KiB,
+  100 directives, location blocks 3 deep, 50 regular expressions unless
+  the admin sets others). Every value is checked by `internal/userrules`
+  ([templates.md](templates.md)); a problem is shown with its line and
+  column and nothing is saved.
+- `location` blocks only in nginx mode (customer decision 26). For a
+  domain in proxy or hybrid mode they are refused; while the rules have
+  one, the client cannot switch the domain to proxy or hybrid.
+- The rules are stored as written in
+  `/etc/fngx/settings/client-rules/ACCOUNT/DOMAIN.conf` (mode 0600): they
+  belong to the account that wrote them, and a domain added again by
+  another account starts without them. The configuration gets only the
+  text `userrules` prints from them, checked again on every rebuild; rules
+  that no longer pass (a directive the admin took off the list, a location
+  after the admin switched the mode) are left out with a warning in the
+  operation's report, and the domain is built without them. Saving
+  applies them at once; when nginx refuses them the previous rules are put
+  back. An empty field removes them.
+- The admin reads and removes them with `fngx client-rules show|clear
+  DOMAIN`.
 
 ## How a request reaches the program (A-7)
 

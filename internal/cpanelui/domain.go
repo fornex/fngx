@@ -31,6 +31,8 @@ type domainView struct {
 	INI []iniRow
 	// Audit links the ModSecurity log of the domain on its tab.
 	Audit bool
+	// Rules is the rules tab (T-7).
+	Rules *rulesView
 }
 
 // iniRow is a row of the php.ini table with its form key.
@@ -101,7 +103,7 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 		h.internal(w, p, "server settings", err)
 		return
 	}
-	groups, ok := ops.ClientTab(srv, tab)
+	groups, ok := h.clientTab(srv, tab)
 	if !ok {
 		h.fail(w, http.StatusNotFound, p, errors.New(p.T("cp.not_found")))
 		return
@@ -111,7 +113,13 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 	var submitted url.Values
 	errs := map[string]string{}
 	status := http.StatusOK
-	if r.Method == http.MethodPost {
+	if r.Method == http.MethodPost && tab == ops.TabRules {
+		status = h.postRules(r, p, v, d, len(groups) > 0)
+		if status == http.StatusNotFound {
+			h.fail(w, status, p, errors.New(p.T("cp.domain.not_found")))
+			return
+		}
+	} else if r.Method == http.MethodPost {
 		submitted = r.PostForm
 		cur, err := ops.LoadClientDomain(r.Context(), h.Core, p.id.User, d)
 		if errors.Is(err, ops.ErrNoDomain) {
@@ -175,11 +183,20 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 	v.State = state
 	v.Version = formVersion(h.Secret, p.id.User, d, state.Version)
 	for _, t := range ops.ClientTabs {
-		if g, _ := ops.ClientTab(srv, t); len(g) > 0 {
+		if g, _ := h.clientTab(srv, t); len(g) > 0 {
 			v.Tabs = append(v.Tabs, tabLink{ID: t, Label: p.T("tab." + t), URL: p.URL("domain", "name", string(d), "tab", t), Current: t == tab})
 		}
 	}
 	v.Audit = tab == ops.TabModSec && len(groups) > 0 && h.AuditLog != ""
+	if tab == ops.TabRules {
+		if len(groups) > 0 {
+			if err := h.rulesView(r, p, v, d); err != nil {
+				h.internal(w, p, "client rules", err)
+				return
+			}
+		}
+		groups = nil
+	}
 	if tab == ops.TabPHP {
 		if len(groups) > 0 {
 			for _, row := range ops.ClientINIRows(srv, state.Layer, state.Effective) {
@@ -261,7 +278,9 @@ func (h *Handler) changeOutcome(p *page, v *domainView, d model.Domain, err erro
 		// fields included: the client reads a generic text.
 		other := ee.Err != nil
 		for k, e := range ee.Fields {
-			if formKeys[k] {
+			if formKeys[k] && errors.Is(e, ops.ErrRulesHaveLocation) {
+				errs[k] = p.T("cp.rules.mode_location")
+			} else if formKeys[k] {
 				errs[k] = e.Error()
 			} else {
 				other = true

@@ -156,6 +156,9 @@ type DomainExtras struct {
 	Admin     render.AdminRules
 	// Client must come from userrules.Validator.Validate.
 	Client *userrules.Rules
+	// Warnings are problems that leave part of the input out without
+	// failing the domain; they go into the operation's report.
+	Warnings []string
 }
 
 // Services is implemented by an Extras that runs processes for the
