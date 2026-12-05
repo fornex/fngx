@@ -490,5 +490,15 @@
   "job.back.modsecurity": "Back to ModSecurity",
   "job.warnings": "Warnings",
   "audit.unsure": "The message names other rule IDs too, which may come from the request itself; check the log before removing a rule.",
-  "audit.protected": "This rule decides the blocking: removing it would stop ModSecurity blocking anything on the domain. Remove the rule that raised the score instead."
+  "audit.protected": "This rule decides the blocking: removing it would stop ModSecurity blocking anything on the domain. Remove the rule that raised the score instead.",
+
+  "cp.domains.title": "nginx: your domains",
+  "cp.domains.intro": "How nginx serves each domain of your account. The settings you may change depend on what your hosting provider allows.",
+  "cp.state.unregistered": "not set up yet",
+  "cp.not_found": "No such page.",
+  "cp.back": "Back to your domains",
+
+  "cp.busy": "Too many requests are running for this account or on the server. Try again in a minute.",
+  "cp.error.internal": "Something went wrong on the server. Try again later; if it keeps happening, contact your hosting provider.",
+  "cp.state.unavailable": "settings unavailable"
 }

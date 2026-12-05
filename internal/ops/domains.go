@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/render"
 )
@@ -66,44 +67,56 @@ func ListDomains(ctx context.Context, c Core) ([]DomainRow, error) {
 			rows = append(rows, DomainRow{User: u, Problem: err.Error()})
 			continue
 		}
-		user, err := st.LoadUser(u)
-		userProblem := ""
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			userProblem = err.Error()
-		}
-		for _, d := range acct.Domains {
-			row := DomainRow{
-				Name: d.Name, User: u, Kind: d.Kind, Suspended: acct.Suspended,
-				Parked: parked(d),
-			}
-			if d.Err != nil {
-				row.Problem = d.Err.Error()
-			}
-			if userProblem != "" {
-				// The effective values would be wrong without the
-				// account's layer; the domain page refuses it too.
-				rows = append(rows, row)
-				rows[len(rows)-1].Problem = userProblem
-				continue
-			}
-			layer, err := st.LoadDomain(d.Name)
-			switch {
-			case err == nil:
-				eff := model.Resolve(srv, user, layer)
-				row.Registered = true
-				row.Mode, row.PHPVersion, row.Cache = eff.Mode.Value, eff.PHPVersion.Value, eff.Cache.Value
-				row.Blocked, row.Limited = eff.State.Blocked, eff.State.RequestLimited
-			case errors.Is(err, fs.ErrNotExist):
-			default:
-				if row.Problem == "" {
-					row.Problem = err.Error()
-				}
-			}
-			rows = append(rows, row)
-		}
+		rows = append(rows, accountRows(st, srv, acct)...)
 	}
-	slices.SortFunc(rows, func(a, b DomainRow) int { return strings.Compare(string(a.Name), string(b.Name)) })
+	sortRows(rows)
 	return rows, nil
+}
+
+func sortRows(rows []DomainRow) {
+	slices.SortFunc(rows, func(a, b DomainRow) int { return strings.Compare(string(a.Name), string(b.Name)) })
+}
+
+// accountRows returns the lines of the domain list of one account.
+func accountRows(st *store.Store, srv model.Server, acct pipeline.Account) []DomainRow {
+	u := acct.User
+	user, err := st.LoadUser(u)
+	userProblem := ""
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		userProblem = err.Error()
+	}
+	var rows []DomainRow
+	for _, d := range acct.Domains {
+		row := DomainRow{
+			Name: d.Name, User: u, Kind: d.Kind, Suspended: acct.Suspended,
+			Parked: parked(d),
+		}
+		if d.Err != nil {
+			row.Problem = d.Err.Error()
+		}
+		if userProblem != "" {
+			// The effective values would be wrong without the
+			// account's layer; the domain page refuses it too.
+			row.Problem = userProblem
+			rows = append(rows, row)
+			continue
+		}
+		layer, err := st.LoadDomain(d.Name)
+		switch {
+		case err == nil:
+			eff := model.Resolve(srv, user, layer)
+			row.Registered = true
+			row.Mode, row.PHPVersion, row.Cache = eff.Mode.Value, eff.PHPVersion.Value, eff.Cache.Value
+			row.Blocked, row.Limited = eff.State.Blocked, eff.State.RequestLimited
+		case errors.Is(err, fs.ErrNotExist):
+		default:
+			if row.Problem == "" {
+				row.Problem = err.Error()
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // parked returns the aliases of d that are not the www. or mail. name of

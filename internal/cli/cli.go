@@ -45,6 +45,7 @@ func commands() []command {
 		{name: "service", summary: "Reload or restart nginx, restart PHP-FPM (U-6)", run: runService},
 		{name: "logs", summary: "Show the last lines of the logs (U-7)", run: runLogs},
 		{name: "whm", summary: "Serve the WHM pages (U-1 to U-7)", run: runWHM},
+		{name: "cpanel", summary: "Serve the client's pages in cPanel (U-8, U-9, A-7)", run: runCPanel},
 		{name: "guard", summary: "Apply or remove the firewall rule for Apache's internal ports (M-6)", run: runGuard},
 		{name: "uninstall", summary: "Remove the plugin, keeping a backup of its settings (I-7)", run: runUninstall},
 	}
