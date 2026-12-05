@@ -24,9 +24,11 @@ The plugin adds a section to WHM for the server admin, with these pages:
 - **Logs** (U-7): the last lines of the server's logs and of each
   domain's.
 
-The cPanel pages for clients (U-8, U-9) and Feature Manager (U-10) come
-later; see
-[Next parts](#next-parts).
+The clients' pages in cPanel (U-8, U-9, A-7) and Feature Manager (U-10)
+are described in [cpanel.md](cpanel.md): which accounts see the section is
+set in Feature Manager (feature `fngx`), and what they
+may change inside it is the access level of each setting on the pages
+here.
 
 The interface is in English; other languages are files
 ([Languages](#languages-u-13)). A Russian translation is included.
@@ -442,19 +444,6 @@ What the next parts of the interfaces need, and where it goes:
   `internal/ops` (`ops.Group`); a server page reuses `serverSettings`, a
   domain tab is a case of `ops.DomainTab`. A server-wide operation is a
   kind of `ops.Job`.
-- **cPanel pages (U-8, U-9, A-7).** The client's interface runs as the
-  client. Root work goes through an AdminBin module
-  ([discovery](discovery/cpanel.md#running-privileged-code-adminbin)) that
-  takes the user from cPanel, checks the domain belongs to them, and calls
-  the program with fixed arguments. The program should then use
-  `ops.LayerEdits`, `model.CheckClientChange` (through
-  `store.UpdateDomainAsClient`) and the pipeline, as `ops.ChangeDomain`
-  does for the admin. The translations and the field lists are shared. A
-  client on the Meridian theme may not see the plugin
-  ([discovery](discovery/cpanel.md#meridian-theme)).
-- **Feature Manager (U-10).** Each `install.json` link item becomes a
-  feature; the client side checks it with `Features::has_feature`. Finer
-  rights stay the access levels of this page.
 - **Accounts.** The model has an account layer; a page for it would use
   `ops.EditSettings` on `store.LoadUser`/`SaveUser` and rebuild the
   account's domains.
