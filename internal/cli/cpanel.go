@@ -12,6 +12,7 @@ import (
 	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/render"
 	"github.com/fornex/fngx/internal/whm"
 )
 
@@ -95,6 +96,7 @@ func runCPanel(args []string, stdout, stderr io.Writer) int {
 	h := &cpanelui.Handler{
 		Core: &whmCore{p: &p, source: *source}, Secret: key, LocaleDir: *locale,
 		LockWait: cpanelLockWait, Log: logger, Acquire: cpanelSlots{dir: *slots}.acquire,
+		Templates: func() ([]model.TemplateName, error) { return appTemplates(resolveTemplates("")) },
 	}
 	if err := cpanelui.Serve(h, u, cpanelStdin, stdout); err != nil {
 		logger.Error("serve", "user", string(u), "error", err.Error())
@@ -102,4 +104,18 @@ func runCPanel(args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	return ExitOK
+}
+
+// appTemplates lists the application templates of the renderer: the
+// built-in ones and the admin's in dir (T-2, T-4).
+func appTemplates(dir string) ([]model.TemplateName, error) {
+	cfg := render.Config{}
+	if dir != "" {
+		cfg.Custom = os.DirFS(dir)
+	}
+	r, err := render.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return r.AppTemplates(), nil
 }

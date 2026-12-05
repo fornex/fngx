@@ -6,6 +6,7 @@ import (
 	"path"
 
 	"github.com/fornex/fngx/internal/apply"
+	cpplugin "github.com/fornex/fngx/internal/cpanelui/plugin"
 	"github.com/fornex/fngx/internal/hooks"
 	"github.com/fornex/fngx/internal/modsec"
 	"github.com/fornex/fngx/internal/phpfpm"
@@ -87,6 +88,11 @@ type Paths struct {
 	// whm/plugin).
 	WHMAppConfig  string
 	WHMRegistered string
+	// CPanelPlugin is the directory with install.json and the icon of the
+	// client's section, given to install_plugin (docs/cpanel.md). The
+	// section's other files are at cPanel's fixed places (package
+	// cpanelui/plugin).
+	CPanelPlugin string
 
 	// Files read for the checks.
 	OSRelease     string
@@ -113,6 +119,9 @@ type Paths struct {
 	// AppConfig registration of the WHM plugin.
 	RegisterAppConfig   string
 	UnregisterAppConfig string
+	// Registration of the cPanel section.
+	InstallPlugin   string
+	UninstallPlugin string
 	// HTTPD is Apache's binary; "httpd -t" checks its configuration.
 	HTTPD string
 }
@@ -157,6 +166,7 @@ func DefaultPaths() Paths {
 		// The AppConfig file is kept with the installer's state.
 		WHMAppConfig:  "/var/lib/" + n + "/whm/" + plugin.Name + ".conf",
 		WHMRegistered: plugin.RegisteredPath(),
+		CPanelPlugin:  "/var/lib/" + n + "/cpanel-plugin",
 
 		OSRelease:     "/etc/os-release",
 		CPanelVersion: "/usr/local/cpanel/version",
@@ -177,6 +187,8 @@ func DefaultPaths() Paths {
 		RestartChkservd:  "/usr/local/cpanel/scripts/restartsrv_chkservd",
 		ManageHooks:      hooks.DefaultManageHooks,
 		// cPanel's AppConfig commands (docs/discovery/cpanel.md, section 3).
+		InstallPlugin:       cpplugin.InstallPlugin,
+		UninstallPlugin:     cpplugin.UninstallPlugin,
 		RegisterAppConfig:   plugin.RegisterAppConfig,
 		UnregisterAppConfig: plugin.UnregisterAppConfig,
 		// Observed on the test server: "httpd -V" names

@@ -195,7 +195,12 @@ In this order; each step is skipped when it is already done:
    `/var/lib/fngx/whm/fngx.conf`, and `register_appconfig`, which copies it
    to `/var/cpanel/apps/` and reloads cpsrvd. It registers again only when
    a file changed or the registration is missing.
-8. Enable, described next. `-no-enable` stops before it.
+8. The client's section in cPanel ([cpanel.md](cpanel.md)): the admin
+   module and the UAPI module of the root path, the page and its styles
+   in `/usr/local/cpanel/base/frontend/jupiter/fngx/`, `install.json` and
+   the icon in `/var/lib/fngx/cpanel-plugin/`, and `install_plugin` on
+   that directory. It registers again only when a file changed.
+9. Enable, described next. `-no-enable` stops before it.
 
 Running `install` again is safe. It is also how to upgrade: it rewrites the
 unit if it changed and restarts nginx if its program changed.
@@ -480,7 +485,8 @@ its master process is missing and notifies the administrator.
 2. removes the cPanel hook registrations, the hook units and script
    ([hooks.md](hooks.md)), so nothing changes the files while they are
    saved, then unregisters the WHM plugin (`unregister_appconfig`) and
-   removes its files ([whm.md](whm.md));
+   removes its files ([whm.md](whm.md)), then the cPanel section
+   (`uninstall_plugin`, [cpanel.md](cpanel.md));
 3. saves `/etc/fngx` (settings and generated configuration) and
    `/var/lib/fngx` (installer state and moved Cpnginx leftovers) in
    `/root/fngx-backup-TIME.tar.gz`, readable by root only;
@@ -562,6 +568,9 @@ next to the records of `rebuild`.
 | `/var/lib/fngx/queue/` | queued hook events |
 | `/usr/local/cpanel/whostmgr/docroot/cgi/fngx/`, `templates/fngx/`, `addon_plugins/fngx.png` | the WHM plugin ([whm.md](whm.md)) |
 | `/var/lib/fngx/whm/` | its AppConfig file, the key of its form tokens and its background jobs |
+| `/var/cpanel/perl/Cpanel/Admin/Modules/Fngx/Client.pm`, `/usr/local/cpanel/Cpanel/API/Fngx.pm`, `/usr/local/cpanel/base/frontend/jupiter/fngx/` | the client's section in cPanel ([cpanel.md](cpanel.md)) |
+| `/var/lib/fngx/cpanel-plugin/` | its `install.json` and icon, given to `install_plugin` |
+| `/var/lib/fngx/cpanel/` | the key of its form tokens and the locks of concurrent requests |
 | `/var/log/fngx/` | operation journal and nginx logs |
 | `/var/cache/fngx/` | nginx cache, owned by `fngx-nginx` |
 | `/usr/local/csf/bin/csfpost.sh` or `/etc/csf/csfpost.sh` | with CSF: the block that puts back the rule for Apache's internal ports (while enabled) |

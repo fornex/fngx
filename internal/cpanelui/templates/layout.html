@@ -17,3 +17,42 @@
 {{define "error"}}{{template "top" .}}
 <p><a href="{{.URL "domains"}}">{{.T "cp.back"}}</a></p>
 {{template "bottom" .}}{{end}}
+
+{{/* invalid is the summary of the fields with an error. Dot: invalidArgs. */}}
+{{define "invalid"}}{{if .L}}<div class="alert alert-danger" role="alert" id="fngx-invalid">
+<p>{{.P.T "form.invalid"}}</p>
+<ul>{{range .L}}<li><a href="#{{.ID}}">{{.Label}}</a></li>{{end}}</ul>
+</div>{{end}}{{end}}
+
+{{/* field renders the input of one form field. Dot: fieldArgs. */}}
+{{define "field"}}{{$r := .R}}{{$id := printf "f-%s" $r.Key}}
+{{if eq (print $r.Kind) "bool"}}
+<select class="form-control" id="{{$id}}" name="{{$r.Key}}"{{template "aria" .}}>
+  <option value=""{{if eq (first $r.Values) ""}} selected{{end}}>{{$r.Inherit}}</option>
+  <option value="on"{{if eq (first $r.Values) "on"}} selected{{end}}>{{.P.T "value.on"}}</option>
+  <option value="off"{{if eq (first $r.Values) "off"}} selected{{end}}>{{.P.T "value.off"}}</option>
+</select>
+{{else if eq (print $r.Kind) "enum"}}
+<select class="form-control" id="{{$id}}" name="{{$r.Key}}"{{template "aria" .}}>
+  {{if not $r.NoInherit}}<option value=""{{if eq (first $r.Values) ""}} selected{{end}}>{{$r.Inherit}}</option>{{end}}
+  {{range $r.Options}}<option value="{{.Value}}"{{if eq (first $r.Values) .Value}} selected{{end}}>{{.Label}}</option>
+  {{end}}
+</select>
+{{else if eq (print $r.Kind) "list"}}
+<label class="checkbox-inline fngx-custom"><input type="checkbox" name="{{$r.Key}}.custom" value="on"{{if $r.Custom}} checked{{end}}> {{.P.T "value.custom"}}</label>
+<textarea class="form-control" id="{{$id}}" name="{{$r.Key}}" rows="3" placeholder="{{$r.Inherit}}"{{template "aria" .}}>{{lines $r.Values}}</textarea>
+{{else if eq (print $r.Kind) "set"}}
+<fieldset class="fngx-set" id="{{$id}}"{{template "aria" .}}>
+  <legend class="sr-only">{{$r.Label}}</legend>
+  <input type="hidden" name="{{$r.Key}}" value="">
+  {{range $r.Options}}<label class="checkbox-inline"><input type="checkbox" name="{{$r.Key}}" value="{{.Value}}"{{if contains $r.Values .Value}} checked{{end}}> {{.Label}}</label>
+  {{end}}
+  <span class="help-block">{{.P.T "value.set_empty" $r.Inherit}}</span>
+</fieldset>
+{{else}}
+<input class="form-control" type="text" id="{{$id}}" name="{{$r.Key}}" value="{{first $r.Values}}" placeholder="{{$r.Inherit}}"{{if eq (print $r.Kind) "int"}} inputmode="numeric"{{end}}{{template "aria" .}}>
+{{end}}
+{{if $r.Error}}<p class="fngx-error" id="e-{{$r.Key}}">{{$r.Error}}</p>{{end}}
+{{end}}
+
+{{define "aria"}}{{$r := .R}}{{if or $r.Help $r.Error}} aria-describedby="{{if $r.Help}}h-{{$r.Key}}{{end}}{{if $r.Error}} e-{{$r.Key}}{{end}}"{{end}}{{if $r.Error}} aria-invalid="true"{{end}}{{end}}

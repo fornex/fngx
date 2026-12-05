@@ -67,9 +67,13 @@ const (
 // Limits of the request and the response, as base64 text. The program
 // checks them too; the Perl side checks them before it starts anything.
 const (
-	// MaxRequest fits the largest form: the client's rules (at most
-	// userrules' ceiling of 1 MiB) percent-encoded, in base64.
-	MaxRequest = 4 << 20
+	// MaxBody bounds the form of a POST: the largest form is the
+	// client's rules (at most userrules' ceiling of 1 MiB),
+	// percent-encoded.
+	MaxBody = 3 << 20
+	// MaxRequest fits the largest form with the rest of the request, as
+	// base64 of JSON.
+	MaxRequest = 6 << 20
 	// MaxResponse bounds the page the program returns.
 	MaxResponse = 16 << 20
 )
@@ -239,10 +243,10 @@ sub {{.Action}} {
     _refuse('Invalid account.') if !defined $user || $user !~ m{\A[a-z][a-z0-9_-]{0,31}\z};
 
     local $SIG{'PIPE'} = 'IGNORE';
-    pipe( my $in_r,  my $in_w )  or die "pipe: $!";
-    pipe( my $out_r, my $out_w ) or die "pipe: $!";
+    pipe( my $in_r,  my $in_w )  or die "pipe: $!\n";
+    pipe( my $out_r, my $out_w ) or die "pipe: $!\n";
     my $pid = fork();
-    die "fork: $!" if !defined $pid;
+    die "fork: $!\n" if !defined $pid;
     if ( !$pid ) {
         close $in_w;
         close $out_r;
@@ -266,8 +270,13 @@ sub {{.Action}} {
     my $ok       = eval {
         local $SIG{'ALRM'} = sub { die "timeout\n" };
         alarm($TIMEOUT);
-        print {$in_w} $request;
-        close $in_w;
+        {
+            # A program that ends before it reads the request makes these
+            # fail; its exit status tells.
+            no warnings;
+            print {$in_w} $request;
+            close $in_w;
+        }
         while (1) {
             my $n = sysread( $out_r, my $chunk, 65536 );
             die "read: $!\n" if !defined $n;
