@@ -52,9 +52,8 @@ type Response struct {
 // Limits of the parts of a request.
 const (
 	maxQuery = 8 << 10
-	// MaxBody bounds the form of a POST. The largest form is the client's
-	// rules, which userrules bounds below 1 MiB, percent-encoded.
-	MaxBody = 3 << 20
+	// MaxBody bounds the form of a POST (plugin.MaxBody).
+	MaxBody = plugin.MaxBody
 )
 
 var (
@@ -211,6 +210,7 @@ var (
 	okStatus = map[int]bool{
 		http.StatusOK: true, http.StatusSeeOther: true, http.StatusBadRequest: true,
 		http.StatusForbidden: true, http.StatusNotFound: true, http.StatusConflict: true,
+		http.StatusUnprocessableEntity:   true,
 		http.StatusRequestEntityTooLarge: true, http.StatusInternalServerError: true,
 		http.StatusServiceUnavailable: true,
 	}

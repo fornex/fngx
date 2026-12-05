@@ -126,3 +126,12 @@ func TestCPanelSlots(t *testing.T) {
 		release()
 	}
 }
+
+// T-4: the client chooses among the built-in application templates and
+// the admin's.
+func TestCPanelAppTemplates(t *testing.T) {
+	list, err := appTemplates("")
+	if err != nil || len(list) == 0 {
+		t.Fatalf("built-in: %v, %v", list, err)
+	}
+}

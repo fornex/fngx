@@ -19,7 +19,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/fornex/fngx/internal/i18n"
@@ -52,6 +51,9 @@ type Handler struct {
 	LocaleDir string
 	// LockWait is how long a change waits for another operation (A-6).
 	LockWait time.Duration
+	// Templates lists the application templates the server offers (T-4);
+	// nil offers none but "none".
+	Templates func() ([]model.TemplateName, error)
 	// Acquire, when set, takes a place for a request of the account and
 	// returns its release; false means too many requests run already.
 	Acquire func(model.User) (release func(), ok bool)
@@ -120,6 +122,8 @@ func (h *Handler) ServeRequest(w http.ResponseWriter, r *http.Request, id Identi
 	switch r.URL.Query().Get("page") {
 	case "", "domains":
 		h.domainsPage(w, r, p)
+	case "domain":
+		h.domainPage(w, r, p)
 	default:
 		p.Title = p.T("error.title")
 		h.fail(w, http.StatusNotFound, p, errors.New(p.T("cp.not_found")))
@@ -172,9 +176,6 @@ func csrfToken(secret []byte, user, session string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// errCSRF is the reason a changing request is refused.
-var errCSRF = errors.New("the form is out of date or did not come from this page; reload the page and try again")
-
 // checkPost checks the form token of a request that changes something.
 // The token protects the client from other sites; it is not what limits
 // the client: whatever the client sends, the operations check the account
@@ -182,14 +183,12 @@ var errCSRF = errors.New("the form is out of date or did not come from this page
 func (p *page) checkPost(r *http.Request) error {
 	got := r.PostForm.Get("csrf")
 	if len(p.h.Secret) == 0 || !hmac.Equal([]byte(got), []byte(p.CSRF)) {
-		return errCSRF
+		return errors.New(p.T("cp.error.csrf"))
 	}
 	return nil
 }
 
-var templates = template.Must(template.New("").Funcs(template.FuncMap{
-	"join": strings.Join,
-}).ParseFS(templateFS, "templates/*.html"))
+var templates = template.Must(template.New("").Funcs(funcs).ParseFS(templateFS, "templates/*.html"))
 
 // render writes the page made by the template name: a fragment that
 // live.cgi puts between cPanel's header and footer.
@@ -199,7 +198,7 @@ func (h *Handler) render(w http.ResponseWriter, status int, name string, p *page
 		h.logger().Error("template", "name", name, "error", err.Error())
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(p.T("error.internal")))
+		_, _ = w.Write([]byte(p.T("cp.error.internal")))
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

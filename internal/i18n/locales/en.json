@@ -500,5 +500,19 @@
 
   "cp.busy": "Too many requests are running for this account or on the server. Try again in a minute.",
   "cp.error.internal": "Something went wrong on the server. Try again later; if it keeps happening, contact your hosting provider.",
-  "cp.state.unavailable": "settings unavailable"
+  "cp.state.unavailable": "settings unavailable",
+
+  "cp.domain.title": "nginx: %s",
+  "cp.domain.title_unknown": "nginx: domain",
+  "cp.domain.not_found": "This account has no such domain set up in nginx.",
+  "cp.domain.applied": "Saved and applied.",
+  "cp.domain.unchanged": "Nothing changed.",
+  "cp.domain.conflict": "The settings of this domain were changed in the meantime. The page now shows them; make your change again.",
+  "cp.domain.suspended": "The account is suspended; its settings cannot be changed.",
+  "cp.domain.not_applied": "The change could not be applied on the server, so the previous settings stay in force. Try another value or contact your hosting provider.",
+  "cp.domain.reverted": "Your change was undone.",
+  "cp.domain.not_permitted": "Some of these settings can no longer be changed here. Reload the page.",
+  "cp.domain.save_help": "The change is applied to this domain at once.",
+  "cp.domain.nothing": "There is nothing on this tab you can change.",
+  "cp.error.csrf": "The form is out of date or did not come from this page. Reload the page and try again."
 }

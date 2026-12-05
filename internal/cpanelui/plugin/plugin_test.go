@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -157,7 +158,7 @@ my $r = eval { $m->REQUEST(` + req + `) }; print defined $r ? "OK:$r" : "ERR:$@"
 		"reference":   {owner, `['e30=']`},
 		"not base64":  {owner, `"e30=\n; id"`},
 		"shell":       {owner, `'$(id)'`},
-		"too large":   {owner, `'A' x (` + "4194304" + ` + 1)`},
+		"too large":   {owner, `'A' x ` + strconv.Itoa(MaxRequest+1)},
 	} {
 		out, err := call(c[0], c[1])
 		if err != nil || !strings.HasPrefix(out, "ERR:AdminError:") {
@@ -198,7 +199,7 @@ print $ok ? "OK:$res->{data}{response}:" . join(',', @{$Cpanel::AdminBin::Call::
 		"demo":       {`fngx => 1`, `1`, `'e30='`},
 		"undef":      {`fngx => 1`, `0`, `undef`},
 		"not base64": {`fngx => 1`, `0`, `'e30=;'`},
-		"too large":  {`fngx => 1`, `0`, `'A' x 4194305`},
+		"too large":  {`fngx => 1`, `0`, `'A' x ` + strconv.Itoa(MaxRequest+1)},
 	} {
 		out, err := call(c[0], c[1], c[2])
 		if err != nil || !strings.HasPrefix(out, "ERR:") || !strings.HasSuffix(out, ":0") {

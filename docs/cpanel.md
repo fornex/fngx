@@ -14,10 +14,52 @@ a hosting account manages the nginx settings of their own domains:
 - **Feature Manager** (U-10): the section is the feature `fngx`; a package
   without it hides the section and refuses its requests.
 
-This part of the work adds the path from the page to the program and the
-rules of what a client may see and change (A-7) with the domain list. The
-domain pages, the installer's registration of the section, ModSecurity,
-php.ini and the client's rules come next.
+The domain list and the domain pages are done; ModSecurity, php.ini and
+the client's rules come next.
+
+## The section in Jupiter
+
+`fngx install` registers the section with cPanel's `install_plugin`
+([The install_plugin Script](https://docs.cpanel.net/whm/scripts/the-install_plugin-script/),
+[Add plugins](https://api.docs.cpanel.net/guides/guide-to-cpanel-plugins/guide-to-cpanel-plugins-add-plugins)):
+
+- `/var/lib/fngx/cpanel-plugin/install.json` has one item, `nginx` in the
+  existing **Domains** group, id and feature `fngx`, which links to
+  `fngx/index.live.cgi`; the icon `fngx.png` is next to it;
+- the page and its styles are in
+  `/usr/local/cpanel/base/frontend/jupiter/fngx/` (`index.live.cgi`, mode
+  0755, and `app.css`); `install_plugin` does not place them, the
+  installer does.
+
+`fngx uninstall` runs `uninstall_plugin` on the same directory and
+removes the files. Only Jupiter is supported: cPanel says third-party
+plugins are not yet shown in the Meridian theme
+([discovery](discovery/cpanel.md)).
+
+The page asks cPanel for the user's language (UAPI
+`Locale::get_attributes`) and shows the pages in it (English or Russian,
+U-13); it puts the program's page between cPanel's own header and footer
+(LiveAPI `header` and `footer`).
+
+### Domain page (U-8)
+
+A page per domain in tabs, as in WHM (customer decision 64): **General**
+(mode, PHP version, app template; cache), **Firewall** (limits and
+filters) and **Modules** (directory listing, hotlink protection, forced
+HTTPS, www redirect and the other site features). A tab shows only the
+fields whose access level is "client" (customer decision 73); a tab
+without any is left out. Each row shows the value in force, where it
+comes from, and the domain's own value. The PHP versions are the ones set
+up on the server; the app templates are the built-in ones and the
+admin's.
+
+The form carries a keyed hash of the domain's settings, not the plain one,
+which covers the admin's fields too; a form made from older settings is
+refused, and the page shows the current ones.
+
+Saving applies the change to the domain at once. When nginx refuses the
+new configuration, the change is undone and the page says so; the
+details (the nginx error) go to the operation journal only.
 
 ## How a request reaches the program (A-7)
 
@@ -85,6 +127,22 @@ The program checks every request again, whatever the page offered:
 - Changes go through the same rebuild as every other change: `nginx -t`,
   an atomic switch and a rollback on failure. A change waits at most 20
   seconds for another operation and then reports that the server is busy.
+
+## Not yet checked on a server
+
+These are assumptions until the browser check on the test server:
+
+- the LiveAPI result of a UAPI call is under `cpanelresult.result`;
+- cPanel sets `cp_security_token` in the page's environment (the page
+  falls back to the session in the URL);
+- `Locale::get_attributes` gives the user's locale;
+- text in Russian passes LiveAPI's header unchanged;
+- cpsrvd honours the `Status:` and `Location:` headers a `live.cgi` prints;
+- `get_caller_team_user` is defined for Team Manager sessions only, and a
+  webmail session or an API token limited to other features cannot reach
+  `Fngx::request`;
+- `upcp` keeps `/usr/local/cpanel/Cpanel/API/Fngx.pm` (running
+  `fngx install` again writes it back).
 
 ## Command
 

@@ -1,0 +1,54 @@
+{{define "domain"}}{{template "top" .}}{{$p := .}}{{$v := .Data}}{{$s := $v.State}}
+<p><a href="{{.URL "domains"}}">{{.T "cp.back"}}</a></p>
+<dl class="fngx-facts">
+  {{with $s.Row}}
+  {{if .Kind}}<dt>{{$p.T "col.kind"}}</dt><dd>{{$p.T (printf "kind.%s" .Kind)}}</dd>{{end}}
+  {{if .Parked}}<dt>{{$p.T "col.parked"}}</dt><dd>{{range $i, $d := .Parked}}{{if $i}}, {{end}}{{$d}}{{end}}</dd>{{end}}
+  {{if .Suspended}}<dt>{{$p.T "col.state"}}</dt><dd><span class="label label-default">{{$p.T "state.suspended"}}</span></dd>{{end}}
+  {{end}}
+  {{if or $s.Effective.State.Blocked $s.Effective.State.RequestLimited}}
+  <dt>{{.T "col.state"}}</dt><dd>
+    {{if $s.Effective.State.Blocked}}<span class="label label-danger">{{.T "state.blocked"}}</span> {{end}}
+    {{if $s.Effective.State.RequestLimited}}<span class="label label-warning">{{.T "state.limited"}}</span> {{end}}
+  </dd>
+  {{end}}
+</dl>
+<nav class="fngx-tabs" aria-label="{{.T "tab.label"}}"><ul>
+{{range $v.Tabs}}<li><a href="{{.URL}}"{{if .Current}} aria-current="page" class="active"{{end}}>{{.Label}}</a></li>{{end}}
+</ul></nav>
+{{if $v.Error}}<div class="alert alert-danger" role="alert"><p>{{$v.Error}}</p>{{if $v.Reverted}}<p>{{.T "cp.domain.reverted"}}</p>{{end}}</div>{{end}}
+{{template "invalid" (iargs $p $v.Invalid)}}
+{{if $v.Groups}}
+<form method="post" action="{{.URL "domain" "name" (print $s.Domain) "tab" $v.Tab}}" class="fngx-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="version" value="{{$v.Version}}">
+{{range $v.Groups}}
+<section class="fngx-group" aria-labelledby="g-{{.ID}}">
+<h2 id="g-{{.ID}}">{{.Title}}</h2>
+<table class="table fngx-fields">
+  <thead><tr>
+    <th scope="col">{{$p.T "col.setting"}}</th>
+    <th scope="col">{{$p.T "col.effective"}}</th>
+    <th scope="col">{{$p.T "col.domain_value"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Rows}}
+  <tr{{if .Error}} class="has-error"{{end}}>
+    <th scope="row"><label for="f-{{.Key}}">{{.Label}}</label>{{if .Help}}<p class="help-block" id="h-{{.Key}}">{{.Help}}</p>{{end}}</th>
+    <td>{{.Effective}} <span class="text-muted">({{.From}})</span></td>
+    <td>{{template "field" (args $p .)}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+{{end}}
+<div class="fngx-actions">
+  <button type="submit" class="btn btn-primary">{{.T "domain.save"}}</button>
+  <span class="help-block">{{.T "cp.domain.save_help"}}</span>
+</div>
+</form>
+{{else}}
+<p>{{.T "cp.domain.nothing"}}</p>
+{{end}}
+{{template "bottom" .}}{{end}}

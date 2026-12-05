@@ -12,7 +12,7 @@
   <tbody>
   {{range $v.Rows}}
   <tr>
-    <th scope="row">{{.Name}}</th>
+    <th scope="row">{{if and .Registered (not .Problem)}}<a href="{{$p.URL "domain" "name" (print .Name)}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th>
     <td>{{if .Kind}}{{$p.T (printf "kind.%s" .Kind)}}{{end}}</td>
     <td>{{range $i, $d := .Parked}}{{if $i}}, {{end}}{{$d}}{{end}}</td>
     <td>{{if .Registered}}{{$p.T (printf "option.mode.%s" .Mode)}}{{end}}</td>

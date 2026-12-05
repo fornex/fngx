@@ -242,6 +242,11 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		}
 		s.write(p.WHMRegistered, string(data))
 		return nil, nil
+	case filepath.Base(p.InstallPlugin), filepath.Base(p.UninstallPlugin):
+		if _, err := os.Stat(filepath.Join(s.Root, args[0], "install.json")); err != nil {
+			return nil, err
+		}
+		return nil, nil
 	case filepath.Base(p.UnregisterAppConfig):
 		return nil, os.Remove(filepath.Join(s.Root, p.WHMRegistered))
 	}

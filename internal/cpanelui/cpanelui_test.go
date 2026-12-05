@@ -23,6 +23,7 @@ import (
 	"github.com/fornex/fngx/internal/cpanelui/plugin"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/ops"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/pipeline/fixture"
 )
@@ -376,5 +377,178 @@ func TestBusy(t *testing.T) {
 	free = true
 	if resp := r.serve("alice", get("")); resp.Status != http.StatusOK || released != 1 {
 		t.Errorf("free: %d, released %d", resp.Status, released)
+	}
+}
+
+// setServer saves a server layer made of edits.
+func (r *rig) setServer(edits ...ops.Edit) {
+	r.t.Helper()
+	srv, err := ops.EditServer(model.Server{}, edits)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.core.st.SaveServer(srv); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// postDomain sends the form of the general tab of the domain page as alice, with
+// the version of the domain's settings now.
+func (r *rig) postDomain(d model.Domain, form url.Values) *Response {
+	r.t.Helper()
+	if layer, err := r.core.st.LoadDomain(d); err == nil && form.Get("version") == "" {
+		form.Set("version", formVersion(r.h.Secret, "alice", d, ops.Version(layer)))
+	}
+	if form.Get("csrf") == "" {
+		form.Set("csrf", csrfToken(r.h.Secret, "alice", session))
+	}
+	q := url.Values{"page": {"domain"}, "name": {string(d)}, "tab": {"general"}}
+	return r.serve("alice", Request{Method: http.MethodPost, Query: q.Encode(), Body: form.Encode(), Session: session, Lang: "en"})
+}
+
+func modeOf(t *testing.T, st *store.Store, d model.Domain) model.Mode {
+	t.Helper()
+	layer, err := st.LoadDomain(d)
+	if err != nil || layer.Mode == nil {
+		t.Fatalf("%s: %v", d, err)
+	}
+	return *layer.Mode
+}
+
+// U-8: the domain page shows the account's own domain with the fields
+// the client may change and the choices the server offers.
+func TestDomainPageShow(t *testing.T) {
+	r := newRig(t)
+	r.h.Templates = func() ([]model.TemplateName, error) { return []model.TemplateName{"wordpress"}, nil }
+	resp := r.serve("alice", get("page=domain&name=alice.example"))
+	if resp.Status != http.StatusOK || resp.Title != "nginx: alice.example" {
+		t.Fatalf("status %d, title %q: %s", resp.Status, resp.Title, resp.Body)
+	}
+	for _, s := range []string{`name="mode"`, `value="ea-php83"`, `value="wordpress"`, `name="version"`, `name="csrf"`, "parked.example", "tab=firewall", "tab=modules"} {
+		if !strings.Contains(resp.Body, s) {
+			t.Errorf("page lacks %s", s)
+		}
+	}
+	// Fields of the admin by default (U-2) are not shown.
+	for _, s := range []string{`name="proxy_read_timeout"`, `name="cache_valid"`, `name="state_blocked"`, `name="access.`} {
+		if strings.Contains(resp.Body, s) {
+			t.Errorf("page shows %s", s)
+		}
+	}
+	if resp := r.serve("alice", get("page=domain&name=alice.example&tab=modules")); resp.Status != http.StatusOK || !strings.Contains(resp.Body, `name="hotlink"`) || strings.Contains(resp.Body, `name="mode"`) {
+		t.Errorf("modules tab: %d", resp.Status)
+	}
+}
+
+// A-7: another account's domain, a missing one, an alias and names that
+// are not domains all get the same "not found", with nothing of the
+// domain on the page.
+func TestDomainPageOtherAccount(t *testing.T) {
+	r := newRig(t)
+	for _, name := range []string{"carol.example", "bob.example", "missing.example", "parked.example", "www.alice.example", "new.alice.example", "CAROL.EXAMPLE", "../carol.example", "", "a%00b"} {
+		resp := r.serve("alice", get("page=domain&name="+url.QueryEscape(name)))
+		if resp.Status != http.StatusNotFound || strings.Contains(resp.Body, `name="mode"`) || !strings.Contains(resp.Body, "no such domain") {
+			t.Errorf("%q: %d %s", name, resp.Status, resp.Body)
+		}
+	}
+	if resp := r.serve("alice", get("page=domain&name=alice.example&tab=server")); resp.Status != http.StatusNotFound {
+		t.Errorf("unknown tab: %d", resp.Status)
+	}
+	// A change of another account's domain is refused before anything
+	// runs.
+	resp := r.postDomain("carol.example", url.Values{"mode": {"proxy"}})
+	if resp.Status != http.StatusNotFound || modeOf(t, r.core.st, "carol.example") != model.ModeNginx || r.core.changes != 0 {
+		t.Errorf("carol's domain: %d, changes %d", resp.Status, r.core.changes)
+	}
+}
+
+// U-8: a change of an own domain is applied; a stale form, a forged
+// token and a failed rebuild change nothing, and the client does not see
+// the server's error.
+func TestDomainPageChange(t *testing.T) {
+	r := newRig(t)
+	resp := r.postDomain("alice.example", url.Values{"mode": {"nginx"}, "php_version": {"ea-php83"}})
+	if resp.Status != http.StatusOK || !strings.Contains(resp.Body, "Saved and applied.") || modeOf(t, r.core.st, "alice.example") != model.ModeNginx {
+		t.Fatalf("change: %d %s", resp.Status, resp.Body)
+	}
+	resp = r.postDomain("alice.example", url.Values{"mode": {"proxy"}, "version": {"stale"}})
+	if resp.Status != http.StatusConflict || modeOf(t, r.core.st, "alice.example") != model.ModeNginx {
+		t.Errorf("stale form: %d", resp.Status)
+	}
+	// A PHP version the server does not offer.
+	resp = r.postDomain("alice.example", url.Values{"mode": {"nginx"}, "php_version": {"ea-php99"}})
+	if resp.Status != http.StatusUnprocessableEntity {
+		t.Errorf("php not offered: %d", resp.Status)
+	}
+	r.core.fail = errors.New("nginx: [emerg] in /etc/nginx/secret/path.conf:1")
+	resp = r.postDomain("alice.example", url.Values{"mode": {"proxy"}})
+	if resp.Status != http.StatusUnprocessableEntity || strings.Contains(resp.Body, "/etc/nginx") || !strings.Contains(resp.Body, "could not be applied") || modeOf(t, r.core.st, "alice.example") != model.ModeNginx {
+		t.Errorf("failed rebuild: %d %s", resp.Status, resp.Body)
+	}
+}
+
+// U-1, decision 73: a field the admin locks is not shown, and a form that
+// sends it anyway does not change it.
+func TestDomainPageLocked(t *testing.T) {
+	r := newRig(t)
+	r.setServer(ops.Edit{Key: "access.mode", Value: json.RawMessage(`"locked"`)})
+	resp := r.serve("alice", get("page=domain&name=alice.example"))
+	if resp.Status != http.StatusOK || strings.Contains(resp.Body, `name="mode"`) {
+		t.Errorf("locked mode shown: %d", resp.Status)
+	}
+	r.postDomain("alice.example", url.Values{"mode": {"nginx"}})
+	if modeOf(t, r.core.st, "alice.example") != model.ModeProxy {
+		t.Error("locked mode changed")
+	}
+}
+
+// The form's version does not reveal the hash of the whole layer, which
+// covers the admin's fields; a version of another domain or account is
+// stale.
+func TestDomainPageVersion(t *testing.T) {
+	r := newRig(t)
+	layer, _ := r.core.st.LoadDomain("alice.example")
+	resp := r.serve("alice", get("page=domain&name=alice.example"))
+	if strings.Contains(resp.Body, ops.Version(layer)) || !strings.Contains(resp.Body, formVersion(r.h.Secret, "alice", "alice.example", ops.Version(layer))) {
+		t.Error("form version is the plain layer hash")
+	}
+	for _, v := range []string{ops.Version(layer), formVersion(r.h.Secret, "alice", "blog.alice.example", ops.Version(layer)), formVersion(r.h.Secret, "bob", "alice.example", ops.Version(layer))} {
+		resp := r.postDomain("alice.example", url.Values{"mode": {"nginx"}, "version": {v}})
+		if resp.Status != http.StatusConflict || modeOf(t, r.core.st, "alice.example") != model.ModeProxy {
+			t.Errorf("version %s: %d", v, resp.Status)
+		}
+	}
+}
+
+// A form of the domain page without the session's token changes nothing.
+func TestDomainPageToken(t *testing.T) {
+	r := newRig(t)
+	for _, tok := range []string{"-", csrfToken(r.h.Secret, "bob", session), whmToken(r.h.Secret, "alice", session)} {
+		resp := r.postDomain("alice.example", url.Values{"mode": {"nginx"}, "csrf": {tok}})
+		if resp.Status != http.StatusForbidden || modeOf(t, r.core.st, "alice.example") != model.ModeProxy || r.core.changes != 0 {
+			t.Errorf("token %s: %d", tok, resp.Status)
+		}
+	}
+}
+
+// Fields of another tab and fields of the admin sent with a form are
+// ignored; values come back escaped when the form is shown again.
+func TestDomainPageForgedForm(t *testing.T) {
+	r := newRig(t)
+	resp := r.postDomain("alice.example", url.Values{"mode": {"nginx"}, "hotlink": {"on"}, "proxy_read_timeout": {"5"}, "access.mode": {"locked"}})
+	if resp.Status != http.StatusOK {
+		t.Fatalf("change: %d %s", resp.Status, resp.Body)
+	}
+	layer, _ := r.core.st.LoadDomain("alice.example")
+	if layer.Hotlink != nil || layer.ProxyReadTimeout != nil || *layer.Mode != model.ModeNginx {
+		t.Errorf("layer: %+v", layer)
+	}
+	srv, _ := r.core.st.LoadServer()
+	if srv.AccessFor(model.FieldMode) != model.AccessClient {
+		t.Error("server layer changed")
+	}
+	resp = r.postDomain("alice.example", url.Values{"mode": {"<script>x</script>"}})
+	if resp.Status != http.StatusUnprocessableEntity || strings.Contains(resp.Body, "<script>x") {
+		t.Errorf("escaped: %d", resp.Status)
 	}
 }
