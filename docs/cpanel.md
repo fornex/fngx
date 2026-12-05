@@ -14,9 +14,6 @@ a hosting account manages the nginx settings of their own domains:
 - **Feature Manager** (U-10): the section is the feature `fngx`; a package
   without it hides the section and refuses its requests.
 
-The domain list, the domain pages, ModSecurity, php.ini, the client's
-ModSecurity log and own rules are done; Feature Manager comes next.
-
 ## The section in Jupiter
 
 `fngx install` registers the section with cPanel's `install_plugin`
@@ -134,6 +131,31 @@ write rules (WHM server settings, [whm.md](whm.md#server-settings-u-1)).
 - The admin reads and removes them with `fngx client-rules show|clear
   DOMAIN`.
 
+## Feature Manager (U-10)
+
+The whole section is one feature (customer decision 70): `fngx`, the id of
+the `install.json` item, which `install_plugin` registers in **WHM »
+Packages » Feature Manager** (`featuremanager` is 1; [Add plugins](https://api.docs.cpanel.net/guides/guide-to-cpanel-plugins/guide-to-cpanel-plugins-add-plugins)).
+The admin turns it off for some packages with a feature list without it,
+or for every account at once by turning it off in the `disabled` list,
+which overrides the other lists ([Feature Manager](https://docs.cpanel.net/whm/packages/feature-manager/)).
+
+- Without the feature, cPanel is expected to hide the **nginx** item (not
+  yet checked), and the section's requests are refused twice: by the UAPI function (`hasfeature`) and by
+  the admin module (`cpuser_has_feature`), before the program runs. A
+  client who keeps an old link gets "The fngx feature is not enabled for
+  this account."
+- What a client may change inside the section is not a feature: it is
+  the access level of each setting on the WHM pages ("client too",
+  [whm.md](whm.md#server-settings-u-1)), the switch of the client rules and
+  the php.ini directives the admin lists for clients (`php.client_ini`).
+- Turning the feature off closes the section (it is hidden and its
+  requests are refused); it does not change the configuration. The
+  settings and rules the client saved stay in force: the admin changes the
+  domain's settings in WHM, removes a domain's own rules with `fngx
+  client-rules clear DOMAIN` (or turns client rules off for the whole
+  server), and changes the domain's php.ini list in its settings file.
+
 ## How a request reaches the program (A-7)
 
 cPanel runs a plugin page as the account's own system user. Settings
@@ -215,7 +237,16 @@ These are assumptions until the browser check on the test server:
   webmail session or an API token limited to other features cannot reach
   `Fngx::request`;
 - `upcp` keeps `/usr/local/cpanel/Cpanel/API/Fngx.pm` (running
-  `fngx install` again writes it back).
+  `fngx install` again writes it back);
+- whether the new feature is on in the `default` feature list and for
+  accounts without a package, and whether `uninstall_plugin` takes it out
+  of the feature lists: the cPanel documentation does not say;
+- whether cPanel hides the item without the feature, and which name
+  Feature Manager shows for it;
+- whether `hasfeature` and `cpuser_has_feature` refuse a feature missing
+  from every list: WHM's `verify_user_has_feature` grants such a feature
+  ([discovery](discovery/cpanel.md)), so both checks rely on
+  `install_plugin` having registered `fngx`.
 
 ## Command
 
