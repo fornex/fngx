@@ -271,7 +271,15 @@ Checked in a browser as a test account on cPanel 134 (Jupiter):
 - a saved setting and the client's rules are applied at once (the header
   the rules add is in the domain's answers), a php.ini value is saved; a
   directive off the list is refused with its line and column;
-- Feature Manager: see the section above.
+- Feature Manager: see the section above;
+- refusals: with the feature off the page answers 403 inside cPanel's
+  page, in the client's language; with the item unregistered by a manual
+  `uninstall_plugin` the admin module refuses every request (UAPI returns
+  its text unchanged), and `fngx install` registers the item again;
+- the title is shown once, as cPanel's page heading;
+- moving an account to another package sets the account's language to the
+  package's, so a client may see the section in another language after a
+  package change.
 
 ## Not yet checked on a server
 
@@ -285,8 +293,6 @@ Checked in a browser as a test account on cPanel 134 (Jupiter):
   `Fngx::request`;
 - `upcp` keeps `/usr/local/cpanel/Cpanel/API/Fngx.pm` and
   `dynamicui_fngx.conf` (running `fngx install` again writes them back);
-- the wording of the admin module's refusal as the page receives it (the
-  page looks for the known text inside it);
 - which of the two feature checks refuses first: the page shows the same
   text for both.
 
