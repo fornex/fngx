@@ -18,7 +18,7 @@ import (
 // (A-7), the page and its styles in Jupiter, and install.json with the
 // icon for install_plugin.
 func (in *Installer) cpanelFiles() ([]plugin.File, error) {
-	root, err := plugin.Files(plugin.Config{Program: in.p.Program})
+	root, err := plugin.Files(plugin.Config{Program: in.p.Program, Registered: plugin.DynamicUIPath()})
 	if err != nil {
 		return nil, err
 	}
@@ -36,8 +36,10 @@ func (in *Installer) cpanelMarker() string {
 
 // cpanelSteps writes the files of the client's section and registers it
 // with install_plugin (U-8, U-10: the item becomes the Feature Manager
-// feature "fngx"). install_plugin runs again only when a file changed or
-// the last run did not finish.
+// feature "fngx"). install_plugin runs again only when a file changed, the
+// last run did not finish, or cPanel's record of the item is gone (a
+// manual uninstall_plugin): the marker alone does not prove the section is
+// registered.
 func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 	files, err := in.cpanelFiles()
 	if err != nil {
@@ -57,7 +59,7 @@ func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 	}
 	return t.step(ctx, "register the cPanel section", func(ctx context.Context) (undoFunc, error) {
 		registered := exists(in.sys, in.cpanelMarker())
-		if registered && !changed {
+		if registered && !changed && exists(in.sys, plugin.DynamicUIPath()) {
 			return nil, nil
 		}
 		if registered {
@@ -65,6 +67,12 @@ func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 			// its id, page and icon, so the registration stays on undo.
 			if _, err := in.sys.Run(ctx, in.p.InstallPlugin, in.p.CPanelPlugin, "--theme="+plugin.Theme); err != nil {
 				return nil, err
+			}
+			// Without the record the new modules refuse every request,
+			// which keeps the section closed; undoing the writes would
+			// bring back modules that do not check it.
+			if err := in.checkCPanelRecord(); err != nil {
+				fmt.Fprintf(in.cfg.Out, "    warning: %v\n", err)
 			}
 			return noUndo, nil
 		}
@@ -80,7 +88,11 @@ func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 			}
 			return err
 		}
-		if _, err := in.sys.Run(ctx, in.p.InstallPlugin, in.p.CPanelPlugin, "--theme="+plugin.Theme); err != nil {
+		_, err := in.sys.Run(ctx, in.p.InstallPlugin, in.p.CPanelPlugin, "--theme="+plugin.Theme)
+		if err == nil {
+			err = in.checkCPanelRecord()
+		}
+		if err != nil {
 			if uerr := undo(ctx); uerr != nil {
 				return nil, errors.Join(err, fmt.Errorf("undo: %w", uerr))
 			}
@@ -88,6 +100,17 @@ func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 		}
 		return undo, nil
 	})
+}
+
+// checkCPanelRecord checks that install_plugin left cPanel's record of the
+// item. The admin module refuses every request without it, so a first
+// install on a cPanel that keeps it elsewhere fails here rather than
+// leave a section closed for every client.
+func (in *Installer) checkCPanelRecord() error {
+	if !exists(in.sys, plugin.DynamicUIPath()) {
+		return fmt.Errorf("install_plugin did not write %s; the cPanel section would refuse every request", plugin.DynamicUIPath())
+	}
+	return nil
 }
 
 // removeCPanel is the uninstall part of the client's section: the

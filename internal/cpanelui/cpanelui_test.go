@@ -229,6 +229,10 @@ func TestDomainsPage(t *testing.T) {
 	if resp.Title != "nginx: your domains" {
 		t.Errorf("title = %q", resp.Title)
 	}
+	// cPanel's header shows the title; the page does not repeat it.
+	if strings.Contains(resp.Body, "<h1") {
+		t.Errorf("page repeats the title: %s", resp.Body)
+	}
 	for _, s := range []string{"alice.example", "blog.alice.example", "parked.example", "proxy", "nginx (standalone)", "not set up yet"} {
 		if !strings.Contains(resp.Body, s) {
 			t.Errorf("page lacks %q", s)

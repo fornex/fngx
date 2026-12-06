@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/fornex/fngx/internal/i18n"
 )
 
 func TestPageFiles(t *testing.T) {
@@ -49,7 +51,7 @@ func TestPageFiles(t *testing.T) {
 }
 
 // liveStub stands in for Cpanel::LiveAPI: uapi of Locale gives the
-// locale, uapi of Fngx records the request and answers with FAKE_RESULT
+// locale (LOCALE, by default ru), uapi of Fngx records the request and answers with FAKE_RESULT
 // (a Perl expression).
 const liveStub = `package Cpanel::LiveAPI;
 use strict;
@@ -59,7 +61,7 @@ sub footer { "<FOOTER>" }
 sub end { }
 sub uapi {
     my ($self, $mod, $fn, $args) = @_;
-    if ($mod eq 'Locale') { return { cpanelresult => { result => { status => 1, data => { locale => 'ru' } } } } }
+    if ($mod eq 'Locale') { return { cpanelresult => { result => { status => 1, data => { locale => $ENV{LOCALE} // 'ru' } } } } }
     open my $fh, '>', $ENV{REQUEST_FILE} or die;
     print $fh "$mod $fn $args->{request}";
     close $fh;
@@ -165,7 +167,10 @@ func TestLivePage(t *testing.T) {
 	if r = runLive(t, map[string]string{"REQUEST_METHOD": "GET"}, "", map[string]any{"status": 200, "type": "application/javascript"}); !strings.HasPrefix(r.out, "Status: 500") {
 		t.Errorf("bad type: %q", r.out)
 	}
-	if r = runLive(t, map[string]string{"REQUEST_METHOD": "GET"}, "", nil); !strings.HasPrefix(r.out, "Status: 500") || !strings.Contains(r.out, "The fngx feature is not enabled for this account.") {
+	// A refusal is shown inside cPanel's page, in the user's language.
+	if r = runLive(t, map[string]string{"REQUEST_METHOD": "GET"}, "", nil); r.out != "Status: 403 Forbidden\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"+
+		`<HEADER nginx><link rel="stylesheet" href="app.css"><div class="fngx"><div class="alert alert-danger" role="alert">`+
+		"Раздел nginx не включён для вашего аккаунта. Если он нужен, обратитесь к хостинг-провайдеру.</div></div>\n<FOOTER>" {
 		t.Errorf("uapi failed: %q", r.out)
 	}
 	// The title is escaped for cPanel's header; the status has its reason.
@@ -199,12 +204,74 @@ func TestLivePage(t *testing.T) {
 // UAPI or the admin module may name server files.
 func TestLivePageErrors(t *testing.T) {
 	internal := `{ cpanelresult => { result => { status => 0, errors => ['fork: Resource temporarily unavailable at /var/cpanel/perl/Cpanel/Admin/Modules/Fngx/Client.pm line 60.'] } } }`
-	r := runLive(t, map[string]string{"REQUEST_METHOD": "GET", "FAKE_RESULT": internal}, "", nil)
-	if !strings.HasPrefix(r.out, "Status: 500") || strings.Contains(r.out, "/var/cpanel") || !strings.Contains(r.out, "The nginx section is not available.") {
+	r := runLive(t, map[string]string{"REQUEST_METHOD": "GET", "FAKE_RESULT": internal, "LOCALE": "en"}, "", nil)
+	if !strings.HasPrefix(r.out, "Status: 500 Internal Server Error\r\n") || strings.Contains(r.out, "/var/cpanel") ||
+		!strings.Contains(r.out, "<HEADER nginx>") || !strings.Contains(r.out, "Something went wrong on the server.") || !strings.HasSuffix(r.out, "<FOOTER>") {
 		t.Errorf("internal error shown: %q", r.out)
 	}
-	demo := `{ cpanelresult => { result => { status => 0, errors => ['This feature is disabled in demo mode.'] } } }`
-	if r := runLive(t, map[string]string{"REQUEST_METHOD": "GET", "FAKE_RESULT": demo}, "", nil); !strings.Contains(r.out, "disabled in demo mode") {
-		t.Errorf("demo refusal: %q", r.out)
+	for _, c := range []struct{ message, locale, want string }{
+		{"This feature is disabled in demo mode.", "en", "The nginx section is not available in demo mode."},
+		{"The fngx section is available to the account owner only.", "ru", "Раздел nginx доступен только владельцу аккаунта."},
+		{"The fngx section is not registered in cPanel.", "en", "The nginx section is not fully installed on this server."},
+		// The base language when there is no file of the locale; English
+		// when there is none of either.
+		{"The fngx feature is not enabled for this account.", "ru-RU", "Раздел nginx не включён"},
+		{"The fngx feature is not enabled for this account.", "pt_BR", "The nginx section is not enabled for your account."},
+		// A refusal after an error of the server is still shown, also
+		// inside text cPanel adds.
+		{"(XID abc) The fngx section is not registered in cPanel.\\n", "ru", "Раздел nginx установлен на этом сервере не полностью."},
+	} {
+		res := `{ cpanelresult => { result => { status => 0, errors => [undef, ['x'], 'other', '` + c.message + `'] } } }`
+		r := runLive(t, map[string]string{"REQUEST_METHOD": "GET", "FAKE_RESULT": res, "LOCALE": c.locale}, "", nil)
+		if !strings.HasPrefix(r.out, "Status: 403 Forbidden\r\n") || !strings.Contains(r.out, c.want) {
+			t.Errorf("%s (%s): %q", c.message, c.locale, r.out)
+		}
+	}
+}
+
+// The page's own texts exist in every bundled language and are escaped
+// for HTML and for Perl.
+func TestRefusalTexts(t *testing.T) {
+	texts := refusalTexts()
+	if got := perlQuote(`a'b\c`); got != `'a\'b\\c'` {
+		t.Errorf("perlQuote = %s", got)
+	}
+	for _, lang := range i18n.Languages("") {
+		if _, warns := i18n.Load(lang, ""); len(warns) != 0 {
+			t.Errorf("%s: %v", lang, warns)
+		}
+		m, err := i18n.Bundled(lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range refusals {
+			if m[r.Key] == "" {
+				t.Errorf("%s: no text of %s", lang, r.Key)
+			}
+		}
+		for _, key := range pageTexts {
+			if m[key] == "" {
+				t.Errorf("%s: no text of %s", lang, key)
+			}
+		}
+		if !strings.Contains(texts, "    '"+lang+"' => {\n") {
+			t.Errorf("no texts of %s", lang)
+		}
+	}
+	files, err := Files(Config{Program: "/usr/local/sbin/fngx", Registered: DynamicUIPath()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range refusals {
+		if strings.ContainsAny(r.Message, `'\`) {
+			t.Errorf("message %q cannot be quoted for Perl", r.Message)
+		}
+		used := false
+		for _, f := range files {
+			used = used || strings.Contains(string(f.Data), "'"+r.Message+"'")
+		}
+		if !used {
+			t.Errorf("no module gives %q", r.Message)
+		}
 	}
 }

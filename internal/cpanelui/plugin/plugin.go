@@ -54,6 +54,31 @@ const (
 // decision 70): the id of the install.json item.
 var Feature = product.Name
 
+// refusal is a refusal the UAPI or admin module gives instead of a page:
+// the page finds it by Message and shows the text of Key in the user's
+// language.
+type refusal struct {
+	ID, Message, Key string
+}
+
+// refusals are the refusals written for the client; any other error of
+// the modules is shown as an error of the server (it may name files).
+var refusals = []refusal{
+	{"feature", "The " + product.Name + " feature is not enabled for this account.", "cp.refused.feature"},
+	{"demo", "This feature is disabled in demo mode.", "cp.refused.demo"},
+	{"team", "The " + product.Name + " section is available to the account owner only.", "cp.refused.team"},
+	{"not_installed", "The " + product.Name + " section is not registered in cPanel.", "cp.refused.not_installed"},
+}
+
+// refusalMessages gives the message of each refusal by its ID.
+func refusalMessages() map[string]string {
+	m := map[string]string{}
+	for _, r := range refusals {
+		m[r.ID] = r.Message
+	}
+	return m
+}
+
 // cPanel's locations.
 const (
 	// AdminModulesDir is where cPanel loads third-party admin modules
@@ -105,14 +130,20 @@ type File struct {
 type Config struct {
 	// Program is the installed program the admin module runs.
 	Program string
+	// Registered is cPanel's record of the item (DynamicUIPath); the
+	// modules refuse every request while it is missing.
+	Registered string
 }
 
 func (cfg Config) data() (map[string]any, error) {
-	if !strings.HasPrefix(cfg.Program, "/") || strings.ContainsAny(cfg.Program, "'\\\n\r\x00") {
-		return nil, fmt.Errorf("plugin: program %q must be an absolute path without quotes, backslashes or line breaks", cfg.Program)
+	for name, p := range map[string]string{"program": cfg.Program, "registration record": cfg.Registered} {
+		if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "'\\\n\r\x00") {
+			return nil, fmt.Errorf("plugin: %s %q must be an absolute path without quotes, backslashes or line breaks", name, p)
+		}
 	}
 	return map[string]any{
 		"Name": product.Name, "FullName": product.FullName, "Program": cfg.Program,
+		"Registered": cfg.Registered, "Refuse": refusalMessages(),
 		"Namespace": Namespace, "Module": AdminModule, "Action": AdminAction,
 		"Function": UAPIFunction, "Feature": Feature,
 		"MaxRequest": MaxRequest, "MaxResponse": MaxResponse,
@@ -150,7 +181,9 @@ func Files(cfg Config) ([]File, error) {
 
 // uapiTmpl is the UAPI module (https://api.docs.cpanel.net/cpanel/custom):
 // it checks the feature and demo mode as that page shows, and passes the
-// request on to the admin module. It runs as the client: it checks nothing
+// request on to the admin module. Whether the item is registered is left
+// to the admin module: it runs as root, while this module runs as the
+// client, who may not see cPanel's record (CageFS, a jailed shell). It runs as the client: it checks nothing
 // the admin module does not check again.
 var uapiTmpl = template.Must(template.New("uapi").Parse(`# SPDX-License-Identifier: GPL-3.0-or-later
 #
@@ -171,11 +204,11 @@ sub {{.Function}} {
     my ( $args, $result ) = @_;
 
     if ( !main::hasfeature('{{.Feature}}') ) {
-        $result->raw_error('The {{.Name}} feature is not enabled for this account.');
+        $result->raw_error('{{index .Refuse "feature"}}');
         return 0;
     }
     if ( $Cpanel::CPDATA{'DEMO'} ) {
-        $result->raw_error('This feature is disabled in demo mode.');
+        $result->raw_error('{{index .Refuse "demo"}}');
         return 0;
     }
     my ($request) = $args->get('request');
@@ -194,8 +227,9 @@ sub {{.Function}} {
 // adminTmpl is the admin module (Guide to API privilege escalation, the
 // admin module method). Cpanel::Admin::Base gives it the caller's account
 // from cPanel's session and refuses demo accounts for actions not in
-// _demo_actions. It refuses team users (customer decision 76) and
-// accounts without the feature (U-10), checks the shape and size of the
+// _demo_actions. It refuses every request while the item is not registered
+// (cPanel then grants the feature to everyone), team users (customer
+// decision 76) and accounts without the feature (U-10), checks the shape and size of the
 // request, and runs the program with a fixed argument list and a clean
 // environment.
 var adminTmpl = template.Must(template.New("admin").Parse(`# SPDX-License-Identifier: GPL-3.0-or-later
@@ -216,6 +250,7 @@ use POSIX ();
 use constant _actions => ('{{.Action}}');
 
 my $PROGRAM      = '{{.Program}}';
+my $REGISTERED   = '{{.Registered}}';
 my $MAX_REQUEST  = {{.MaxRequest}};
 my $MAX_RESPONSE = {{.MaxResponse}};
 my $TIMEOUT      = {{.Wait}};
@@ -228,9 +263,10 @@ sub _refuse {
 sub {{.Action}} {
     my ( $self, $request ) = @_;
 
-    _refuse('The {{.Name}} section is available to the account owner only.')
+    _refuse('{{index .Refuse "not_installed"}}') if !-e $REGISTERED;
+    _refuse('{{index .Refuse "team"}}')
       if defined $self->get_caller_team_user();
-    _refuse('The {{.Name}} feature is not enabled for this account.')
+    _refuse('{{index .Refuse "feature"}}')
       if !$self->cpuser_has_feature('{{.Feature}}');
     _refuse('Invalid request.')
       if !defined $request || ref $request || length($request) > $MAX_REQUEST || $request !~ m{\A[A-Za-z0-9+/=]+\z};

@@ -13,12 +13,19 @@ import (
 )
 
 func TestConfig(t *testing.T) {
+	reg := DynamicUIPath()
 	for _, p := range []string{"", "fngx", "/usr/sbin/fngx'; system('id')", "/a\\b", "/a\nb", "/a\x00"} {
-		if _, err := Files(Config{Program: p}); err == nil {
+		if _, err := Files(Config{Program: p, Registered: reg}); err == nil {
 			t.Errorf("program %q accepted", p)
 		}
+		if _, err := Files(Config{Program: "/usr/local/sbin/fngx", Registered: p}); err == nil {
+			t.Errorf("registration record %q accepted", p)
+		}
 	}
-	files, err := Files(Config{Program: "/usr/local/sbin/fngx"})
+	if reg != "/usr/local/cpanel/base/frontend/jupiter/dynamicui/dynamicui_fngx.conf" {
+		t.Errorf("registration record %s", reg)
+	}
+	files, err := Files(Config{Program: "/usr/local/sbin/fngx", Registered: reg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +69,8 @@ sub get { $_[0]{$_[1]} }
 `,
 }
 
-// perlRig writes the stubs, the plugin's modules and a stand-in program,
-// and returns a function that runs a Perl snippet with them. wait, when
+// perlRig writes the stubs, the plugin's modules, a stand-in program and
+// cPanel's record of the item (dynamicui_fngx.conf in dir), and returns a function that runs a Perl snippet with them. wait, when
 // not zero, replaces the admin module's wait for the program (Wait);
 // zero keeps the production value.
 func perlRig(t *testing.T, program string, wait int) (run func(code string) (string, error), dir string) {
@@ -78,7 +85,11 @@ func perlRig(t *testing.T, program string, wait int) (run func(code string) (str
 	if err := os.WriteFile(prog, []byte(program), 0o700); err != nil { //nolint:gosec // test script must be executable
 		t.Fatal(err)
 	}
-	files, err := Files(Config{Program: prog})
+	reg := filepath.Join(dir, "dynamicui_fngx.conf")
+	if err := os.WriteFile(reg, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Files(Config{Program: prog, Registered: reg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,5 +229,23 @@ func TestAdminModuleNoAnswer(t *testing.T) {
 my $r = eval { $m->REQUEST('e30=') }; print defined $r ? "OK:$r" : "ERR:$@";`)
 	if err != nil || !strings.HasPrefix(out, "ERR:fngx cpanel serve did not answer in time") {
 		t.Errorf("%q, %v", out, err)
+	}
+}
+
+// cPanel grants a feature it does not know: while the item is not
+// registered, the admin module refuses every request, also of accounts
+// with the feature.
+func TestModulesRefuseUnregistered(t *testing.T) {
+	run, dir := perlRig(t, echoProgram, 0)
+	if err := os.Remove(filepath.Join(dir, "dynamicui_fngx.conf")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(`use Cpanel::Admin::Modules::Fngx::Client; my $m = Cpanel::Admin::Modules::Fngx::Client->new(user => 'alice', features => { fngx => 1 });
+my $r = eval { $m->REQUEST('e30=') }; print defined $r ? "OK:$r" : "ERR:$@";`)
+	if err != nil || out != "ERR:AdminError: The fngx section is not registered in cPanel.\n" {
+		t.Errorf("admin module: %q, %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "argv")); err == nil {
+		t.Error("program ran while the section is not registered")
 	}
 }

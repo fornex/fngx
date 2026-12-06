@@ -1,11 +1,10 @@
 {{/* Shared parts of every page of the client's section. live.cgi puts
-     the page between cPanel's own header and footer, which carry the
-     title; the styles are the plugin's static file next to live.cgi. */}}
+     the page between cPanel's own header and footer; the header shows the
+     title as the page heading, so the page has none of its own; the styles are the plugin's static file next to live.cgi. */}}
 
 {{define "top"}}
 <link rel="stylesheet" href="app.css">
 <div class="fngx" lang="{{.Lang}}">
-<h1 class="fngx-title">{{.Title}}</h1>
 {{range .Flash}}<div class="alert alert-{{.Kind}}" role="{{if eq .Kind "danger"}}alert{{else}}status{{end}}">{{.Text}}</div>
 {{end}}
 {{end}}
