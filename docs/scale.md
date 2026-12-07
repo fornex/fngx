@@ -154,6 +154,97 @@ The configuration is 5.9 MB.
 - **Reading cPanel** is slower than in the container: 0.62 s against 0.18 s for 2 500 domains (the container runs of the parallel WHM list below). The cause is not measured.
 - **Projected to 10 000 domains**, linearly: `nginx -t` about 11 s, one change about 25 s, the WHM list about 2.8 s before the change below.
 
+## Comparison with Cpnginx (N-2)
+
+Cpnginx 13.7 and fngx, one after the other, on the same test server and the
+same accounts. Cpnginx was installed with its documented installer, set to
+its proxy mode (fngx's default mode), measured and removed again with its
+documented uninstaller.
+
+The setup:
+
+- the test server above;
+- 400 domains in 29 accounts. The cPanel license of the test server allows
+  30 accounts, so each account has a main domain, two subdomains, an addon
+  domain and ten more subdomains (four in the last account), instead of
+  100 accounts with four domains each. cPanel gave every domain a
+  self-signed certificate, so all 400 have an HTTPS server block in both;
+- Cpnginx: its own nginx 1.30.7 build, in `/usr/local/nginx`;
+- fngx: its own nginx 1.30.8 build with OpenSSL 3.5;
+- 7 December 2026, three runs of each repeated step.
+
+The steps are the closest each tool offers, run from the command line:
+
+| Step | Cpnginx | fngx |
+| --- | --- | --- |
+| full rebuild | `nginxctl build vhosts` | `fngx rebuild all` |
+| one domain | `nginxctl rebuildvhost DOMAIN` | `fngx domain block on DOMAIN` |
+
+The two full rebuilds do different work. `nginxctl build vhosts` writes every
+file again and reloads nginx each time. `fngx rebuild all` found nothing
+changed, so it neither tested nor reloaded nginx. The row below it gives
+fngx's first full rebuild during `fngx enable`, with all 400 domains new and
+its `nginx -t`. Both one-domain steps change a domain's configuration and
+reload nginx; fngx's also tests it.
+
+| Step | Cpnginx | fngx |
+| --- | --- | --- |
+| full rebuild | 114 s (114–117 s) | 0.63 s, nothing changed |
+| full rebuild, every domain new | — | 0.9 s, with `nginx -t`, without reload |
+| one domain | 2.4 s (2.4–2.6 s) | 0.86 s (0.81–0.87 s) |
+| `nginx -t` | 0.64 s | 0.32 s |
+| reload, until the new workers run | 0.70 s | 0.37 s |
+| workers | 5 | 4 (`worker_processes auto`, 4 CPUs) |
+| master and workers after the reloads, PSS | 365 MB | 121 MB |
+| configuration on disk | 4.8 MB | 0.55 MB |
+
+- **Full rebuild.** Cpnginx's took about 0.29 s per domain. Projected
+  linearly to 10 000 domains, that is about 48 minutes; fngx's rebuild of
+  every domain is in the 10 000-domain tables above.
+- **Configuration.** Cpnginx writes a copy of each certificate and key into
+  its own directory. fngx points nginx at the files cPanel keeps.
+- **Memory.** After the same three reloads, Cpnginx's master and five
+  workers used three times the memory of fngx's master and four workers.
+  The worker counts differ, so this is not a per-worker comparison.
+- **`nginx -t` and the reload.** With the same 400 domains, Cpnginx's
+  nginx took twice as long. The nginx versions are a patch apart;
+  their configurations differ.
+
+Side effects seen on the server:
+
+- Cpnginx's installer ran `dnf install ea-php83-php-fpm`, which upgraded
+  all 37 installed ea-php83 packages to a newer build of the same PHP
+  version. Its uninstaller does not undo that.
+- After the uninstaller, the server kept Cpnginx's `nginx.service`
+  (enabled, its binary gone), a cron file, a logrotate file and logs.
+  `fngx install -check` lists them.
+
+## Memory for 10 000 domains
+
+The largest production servers have 16 GB of memory or more. What nginx
+needs at 10 000 domains, from the runs above. Each figure says whether it was
+measured at 10 000 domains or projected linearly from fewer:
+
+| | Figure | How |
+| --- | --- | --- |
+| peak of `nginx -t` | 1.4 GB RSS | measured at 10 000, in the container |
+| configuration | 22.5 MB | measured at 10 000, in the container |
+| master and four workers after a series of reloads | about 4.8 GB PSS | projected from 1.2 GB at 2 500 on the test server |
+| room needed for reloads | about 4.5 GB | projected: 0.45 MB per domain, the rule `fngx bench` uses |
+| ModSecurity on every domain | about 1.1 GB more | projected from 0.11 MB per domain ([modsecurity.md](modsecurity.md)) |
+
+The 4.8 GB and the 4.5 GB are two projections of the same memory, not a
+sum: the master and workers after reloads are already what the reloads
+leave behind. So nginx needs about 5 GB at 10 000 domains, and about 6 GB
+with ModSecurity on every domain. On a 16 GB server that leaves about
+10 GB for Apache, PHP, the database and mail. The 4.8 GB grows with the
+number of workers: more CPUs mean more workers. At 10 000 domains in the
+container, nginx with 14 workers used 1.4 GB of available memory right
+after it started, before any reload.
+
+None of these was measured on a 16 GB server; the series of reloads at
+10 000 domains ran out of memory only in the 7.7 GB Docker VM.
+
 ## Where the time and memory go
 
 The time is in nginx, not in fngx:
@@ -192,4 +283,4 @@ Variants of the generated 10 000-domain configuration, each checked with `nginx 
 
 - **WHM domain list.** Each page request still reads every account. The parallel read halved it in the container; on the test server, projected to 10 000 domains, half of 2.8 s would still be more than a second. Keeping an index after each rebuild would remove the read; the parallel read has not been measured on the test server yet.
 - **One change at 10 000 domains** takes about 14 s in the container and, projected, about 25 s on the test server, almost all of it `nginx -t` and the reload. Splitting the configuration does not help, because nginx always tests and loads all of it. Fewer TLS contexts would help. nginx can load the certificate by `$ssl_server_name` per handshake, with `ssl_certificate_cache`, but that changes how TLS is served and has to be measured first.
-- **Comparison with Cpnginx (N-2).** Not made: Cpnginx is no longer installed on the test server.
+- **Enabling with many accounts.** `fngx enable` with the 400 domains above took 137 s. Its own steps took about 7 s: the rebuild 0.9 s, Tweak Settings 3 s, starting nginx and the rest about 3 s. The other 130 s went into cPanel's `restartsrv_httpd`. Apache stopped and only started again about 2 minutes later, so the sites did not answer for that time. cPanel queues its own Apache restart after the Tweak Settings change, and both restarts ran at once. They did so in every enable and disable before, with one account, where the restart took 8–10 s. Why the restart took 2 minutes here is not known yet.
