@@ -127,6 +127,24 @@ write rules (WHM server settings, [whm.md](whm.md#server-settings-u-1)).
   the admin sets others). Every value is checked by `internal/userrules`
   ([templates.md](templates.md)); a problem is shown with its line and
   column and nothing is saved.
+- Regular expressions (`location ~`, `location ~*`, `rewrite`) are run
+  by every nginx worker, which all sites share, so constructs that can
+  make matching take seconds are refused (Q-6): a repeated group that
+  contains a quantifier or `|`, such as `(a+)+`, `(a|aa)*` or
+  `(a{1,9}){1,9}`; backreferences, recursion and conditional groups.
+  `(jpg|png)` without repetition is fine; so is a repeated path written
+  as one class, `^/[a-z0-9/-]*index\.php$` instead of
+  `^/(?:[a-z0-9-]+/)*index\.php$`. Extended mode `(?x)` is refused too.
+  In the configuration each client regex starts with
+  `(*LIMIT_MATCH=100000)`: a match that needs more steps fails and the
+  request gets 500, instead of holding a worker for up to half a second
+  (measured with nginx 1.29 and PCRE2). The limit is per regex: a request
+  that runs all of a domain's regexes, 50 by default, can still take about
+  5 ms for each one that reaches it. Ordinary patterns stay below the limit
+  on long URIs, with one exception measured: two greedy groups split by a
+  separator, `^/(.+)/(.+)\.php$`, reach it on a URI of about 1000
+  characters and 250 segments that does not match, and that request gets
+  500 instead of the next location. `^/([^/]+)/([^/]+)$` does not.
 - `location` blocks only in nginx mode (customer decision 26). For a
   domain in proxy or hybrid mode they are refused; while the rules have
   one, the client cannot switch the domain to proxy or hybrid.

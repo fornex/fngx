@@ -234,7 +234,7 @@ type Domain struct {
 	// Admin holds the admin's own rewrite rules and includes (T-6).
 	Admin AdminRules
 	// Client holds the client's rules (T-7). Only text produced by
-	// userrules.Rules.Format reaches the configuration. Rules with location
+	// userrules.Rules.ConfigText reaches the configuration. Rules with location
 	// blocks are refused unless the domain is in nginx mode (T-8).
 	Client *userrules.Rules
 	// ServiceNames are further names the site opens under, such as the

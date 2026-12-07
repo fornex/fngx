@@ -36,7 +36,7 @@
 // which is checked when it is built and printed as exactly one nginx token
 // (N-6). Domain and user names are checked by internal/model, paths by a
 // strict character set, client rules are taken only from
-// userrules.Rules.Format. Admin texts (T-6) are trusted, and each goes into
+// userrules.Rules.ConfigText. Admin texts (T-6) are trusted, and each goes into
 // its own include file, where nginx parses it as a separate file so that it
 // cannot close the server block around it. Whether nginx accepts the result
 // is checked by internal/apply with nginx -t (T-9).

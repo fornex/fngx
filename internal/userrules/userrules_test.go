@@ -98,7 +98,11 @@ func TestAccepted(t *testing.T) {
 		// "\\" decodes to one backslash; "\c" keeps its backslash, as in nginx.
 		{"backslash kept like nginx", `location ~ "^/a\.b\\c$" { }`, "location ~ ^/a\\.b\\c$ {\n}\n"},
 		{"backslash before quote needs quoting", `location ~ "^/a\\\"$" { }`, "location ~ \"^/a\\\\\\\"$\" {\n}\n"},
-		{"bounded group repetition", `location ~ "^/(a|b)+/(\\d+)/(x[+*]){2}$" { }`, "location ~ \"^/(a|b)+/(\\\\d+)/(x[+*]){2}$\" {\n}\n"},
+		{"bounded group repetition", `location ~ "^/(jpg|png)/(\\d+)/(x[+*]){2}$" { }`, "location ~ \"^/(jpg|png)/(\\\\d+)/(x[+*]){2}$\" {\n}\n"},
+		{"optional group with alternation", `location ~ "^/(?:en|de)?/x(?i)\\.php$" { }`, "location ~ ^/(?:en|de)?/x(?i)\\.php$ {\n}\n"},
+		{"braces of escapes are not quantifiers", `location ~ "^/(\\x{41}\\p{L}){2}$" { }`, "location ~ \"^/(\\\\x{41}\\\\p{L}){2}$\" {\n}\n"},
+		{"quoted text and comments", `location ~ "^/\\Q(a+)+\\E(?#(b+)+)x+$" { }`, "location ~ \"^/\\\\Q(a+)+\\\\E(?#(b+)+)x+$\" {\n}\n"},
+		{"group repeated once", `location ~ "^/(a+|b){1}(c|d){0,1}$" { }`, "location ~ \"^/(a+|b){1}(c|d){0,1}$\" {\n}\n"},
 		{"lookbehind is not a named capture", `location ~ "(?<=a)b(?<!c)" { }`, "location ~ (?<=a)b(?<!c) {\n}\n"},
 		{"tabs as separators", "return\t204;", "return 204;\n"},
 	}
@@ -233,10 +237,32 @@ func TestRejected(t *testing.T) {
 		{"pcre verb", `location ~ "(*LIMIT_MATCH=1)a" { }`, 1, 12, "verbs"},
 		{"pcre callout", `location ~ "a(?C1)" { }`, 1, 12, "callouts"},
 		{"empty regex", `location ~ "" { }`, 1, 12, "empty"},
-		{"nested plus", `location ~ "^(a+)+$" { }`, 1, 12, "nested repetition"},
-		{"nested star in rewrite", `rewrite "^/((ab)*c*)*$" /x;`, 1, 9, "nested repetition"},
-		{"nested open range", `location ~ "^(a{2,})+$" { }`, 1, 12, "nested repetition"},
-		{"nested via outer group", `location ~ "^((a+)b)*$" { }`, 1, 12, "nested repetition"},
+		{"nested plus", `location ~ "^(a+)+$" { }`, 1, 12, "repeated group"},
+		{"nested star in rewrite", `rewrite "^/((ab)*c*)*$" /x;`, 1, 9, "repeated group"},
+		{"nested open range", `location ~ "^(a{2,})+$" { }`, 1, 12, "repeated group"},
+		{"nested via outer group", `location ~ "^((a+)b)*$" { }`, 1, 12, "repeated group"},
+		// Exponential backtracking without nested unbounded quantifiers
+		// (Q-6): measured at 0.1 to 0.5 s of a worker per request.
+		{"alternation repeated", `location ~ "^/(a|a)*$" { }`, 1, 12, "repeated group"},
+		{"overlapping alternation", `location ~ "^/(a|aa)+$" { }`, 1, 12, "repeated group"},
+		{"bounded inside bounded", `location ~ "^/(a{1,30}){1,30}$" { }`, 1, 12, "repeated group"},
+		{"alternation bounded repeat", `location ~ "^/(a|a){1,30}$" { }`, 1, 12, "repeated group"},
+		{"optional repeated", `location ~ "^/(?:a?){30}a{30}$" { }`, 1, 12, "repeated group"},
+		{"lazy inside repeated", `rewrite "^/(?:a+?b)+$" /x;`, 1, 9, "repeated group"},
+		{"extended mode hides a quantifier", `location ~ "(?x)^/(a+) +$" { }`, 1, 12, "extended mode"},
+		{"extended mode in a group", `location ~ "^/(?ix:(a|a) *)$" { }`, 1, 12, "extended mode"},
+		{"control escape hides a parenthesis", `location ~ "^/(?:i|\\c))+$" { }`, 1, 12, "repeated group"},
+		{"open lower bound", `location ~ "^/(a|a){,30}$" { }`, 1, 12, "repeated group"},
+		{"spaces in braces", `location ~ "^/(a|a){1, 30}$" { }`, 1, 12, "repeated group"},
+		{"open lower bound inside", `location ~ "^/(a{,30})+$" { }`, 1, 12, "repeated group"},
+		{"backreference", `location ~ "^/(a*)\\1*$" { }`, 1, 12, "backreferences"},
+		{"backreference g", `location ~ "^/(a)\\g1$" { }`, 1, 12, "backreferences"},
+		{"backreference k", `location ~ "^/(a)\\k{x}$" { }`, 1, 12, "backreferences"},
+		{"recursion", `location ~ "^/((a)(?1)?)*$" { }`, 1, 12, "recursion"},
+		{"whole recursion", `location ~ "^a(?R)?b$" { }`, 1, 12, "recursion"},
+		{"relative subroutine", `location ~ "^(a)(?-1)$" { }`, 1, 12, "recursion"},
+		{"named backreference", `location ~ "^(a)(?P=x)$" { }`, 1, 12, "recursion"},
+		{"conditional group", `location ~ "^(a)?(?(1)b|c)$" { }`, 1, 12, "conditional"},
 
 		// location syntax.
 		{"named location", "location @x { }", 1, 10, "named locations"},
@@ -523,5 +549,48 @@ func TestCheckNoLocationBuilt(t *testing.T) {
 	var ue *Error
 	if err := r.CheckNoLocation(); !errors.As(err, &ue) || ue.Line != 3 || ue.Column != 5 {
 		t.Errorf("nested in other block: got %v", err)
+	}
+}
+
+// TestConfigText checks that every regular expression of the
+// configuration text carries the match limit, and nothing else changes
+// (Q-6).
+func TestConfigText(t *testing.T) {
+	v := mustNew(t, Config{})
+	r, err := v.Validate([]byte(`rewrite ^/old/(.*)$ /new/$1 permanent;
+location ~* \.(?:css|js)$ {
+    expires 30d;
+    location ~ "^/a b" { return 403; }
+}
+location = /x { rewrite ^ /y last; }
+location ^~ /z { }
+return 200 "(*LIMIT_MATCH=1)";
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `rewrite (*LIMIT_MATCH=100000)^/old/(.*)$ /new/$1 permanent;
+location ~* (*LIMIT_MATCH=100000)\.(?:css|js)$ {
+    expires 30d;
+    location ~ "(*LIMIT_MATCH=100000)^/a b" {
+        return 403;
+    }
+}
+location = /x {
+    rewrite (*LIMIT_MATCH=100000)^ /y last;
+}
+location ^~ /z {
+}
+return 200 (*LIMIT_MATCH=1);
+`
+	if got := r.ConfigText(); got != want {
+		t.Errorf("ConfigText() =\n%s\nwant\n%s", got, want)
+	}
+	if strings.Contains(r.Format(), "(*LIMIT_MATCH=100000)") {
+		t.Errorf("Format() has the limit:\n%s", r.Format())
+	}
+	// Client input cannot carry the option itself.
+	if _, err := v.Validate([]byte(want)); err == nil {
+		t.Error("the configuration text was accepted as client input")
 	}
 }
