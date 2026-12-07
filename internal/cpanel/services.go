@@ -111,6 +111,9 @@ func (s *Source) serviceNames(labels []string, zones []model.Domain, own map[mod
 		// name; leaving the service names out keeps the sites working.
 		return nil
 	}
+	s.mu.Lock()
+	host := s.host
+	s.mu.Unlock()
 	var out []model.Domain
 	for _, z := range zones {
 		for _, l := range labels {
@@ -121,7 +124,7 @@ func (s *Source) serviceNames(labels []string, zones []model.Domain, own map[mod
 			// The hostname is not a service subdomain: cPanel's rewrite
 			// rules for them exclude it ("RewriteCond %{HTTP_HOST}
 			// !^<hostname>$" in httpd.conf).
-			if _, site := owners[n]; site || own[n] || n == s.host {
+			if _, site := owners[n]; site || own[n] || n == host {
 				continue
 			}
 			out = append(out, n)
@@ -155,6 +158,8 @@ func (s *Source) addServiceNames(d *pipeline.Domain, kind render.Kind, served, d
 // which falls back to the accounts, a file that cannot be read is an
 // error here.
 func (s *Source) ownerMap() (map[model.Domain]model.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.sites == nil && s.sitesErr == nil {
 		s.sites, s.sitesErr = s.readOwners()
 	}

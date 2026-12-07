@@ -58,7 +58,7 @@ func BenchmarkFullReadN1(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		calls := 0
-		s, err := New(Config{Root: root, Run: fakeRunner(b, "testdata/listips.json", &calls)})
+		s, err := New(Config{Root: root, Run: fakeRunner(b, &calls)})
 		if err != nil {
 			b.Fatal(err)
 		}

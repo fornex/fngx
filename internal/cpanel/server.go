@@ -65,13 +65,17 @@ func (s *Source) Server(ctx context.Context) (pipeline.ServerData, error) {
 	if sd.IPv6, err = s.apacheIPv6(); err != nil {
 		return sd, err
 	}
+	s.dedMu.Lock()
 	sd.Local = local(s.addrs, a)
+	s.dedMu.Unlock()
 	if sd.Cloudflare, err = s.cloudflare(); err != nil {
 		return sd, err
 	}
 	sd.Hostname, sd.Warnings = s.hostname()
 	if sd.Hostname != nil {
+		s.mu.Lock()
 		s.host = sd.Hostname.Name
+		s.mu.Unlock()
 	}
 	return sd, nil
 }
@@ -135,6 +139,8 @@ func (s *Source) kernelIPv6() bool {
 
 // cpanelConfig reads cpanel.config once per Source.
 func (s *Source) cpanelConfig() (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.config != nil {
 		return s.config, nil
 	}
@@ -241,6 +247,8 @@ type listIPs struct {
 // dedicatedAddrs returns the dedicated addresses of the server, calling
 // whmapi1 once per Source.
 func (s *Source) dedicatedAddrs(ctx context.Context) ([]netip.Addr, error) {
+	s.dedMu.Lock()
+	defer s.dedMu.Unlock()
 	if s.dedLoaded {
 		return s.dedicated, nil
 	}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
@@ -60,18 +61,57 @@ func ListDomains(ctx context.Context, c Core) ([]DomainRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rows []DomainRow
-	for _, u := range users {
-		acct, err := src.Account(ctx, u)
-		if err != nil {
-			rows = append(rows, DomainRow{User: u, Problem: err.Error()})
-			continue
+	// Each account is a handful of file reads; one after another they
+	// took about a second per page at 10 000 domains (docs/scale.md).
+	workers := 1
+	if cs, ok := src.(ConcurrentSource); ok && cs.ConcurrentReads() {
+		workers = min(listWorkers, len(users))
+	}
+	perUser := make([][]DomainRow, len(users))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for i := range next {
+				u := users[i]
+				acct, err := src.Account(ctx, u)
+				if err != nil {
+					perUser[i] = []DomainRow{{User: u, Problem: err.Error()}}
+					continue
+				}
+				perUser[i] = accountRows(st, srv, acct)
+			}
+		})
+	}
+feed:
+	for i := range users {
+		select {
+		case next <- i:
+		case <-ctx.Done():
+			break feed
 		}
-		rows = append(rows, accountRows(st, srv, acct)...)
+	}
+	close(next)
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var rows []DomainRow
+	for _, r := range perUser {
+		rows = append(rows, r...)
 	}
 	sortRows(rows)
 	return rows, nil
 }
+
+// ConcurrentSource is a pipeline.Source whose Account may be called from
+// several goroutines at once (cpanel.Source).
+type ConcurrentSource interface {
+	ConcurrentReads() bool
+}
+
+// listWorkers is how many accounts ListDomains reads at once.
+const listWorkers = 8
 
 func sortRows(rows []DomainRow) {
 	slices.SortFunc(rows, func(a, b DomainRow) int { return strings.Compare(string(a.Name), string(b.Name)) })
