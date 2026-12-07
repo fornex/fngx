@@ -109,7 +109,9 @@ func TestApplyIdenticalChangeIsNoOp(t *testing.T) { // A-5
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Unchanged || res.Generation != "gen-000000001" {
+	// The live set passed nginx -t when it went live; testing it again
+	// would cost seconds at 10 000 domains (N-1).
+	if !res.Unchanged || res.Generation != "gen-000000001" || res.Tests != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	if gens := env.gens(t); len(gens) != 1 {
@@ -117,6 +119,10 @@ func TestApplyIdenticalChangeIsNoOp(t *testing.T) { // A-5
 	}
 	if reloads, _ := env.nginx.snapshot(); len(reloads) != 1 {
 		t.Fatalf("reloads = %v", reloads)
+	}
+	// Check is asked to test, and does, even when nothing changed.
+	if res, err := e.Check(ctx, full(unit("a", "x"))); err != nil || res.Tests == 0 {
+		t.Fatalf("check = %+v, %v", res, err)
 	}
 }
 

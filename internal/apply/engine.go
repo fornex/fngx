@@ -297,6 +297,16 @@ func (e *Engine) run(ctx context.Context, action string, ch Change, commit bool)
 	}
 	log.Info("candidate built", "generation", name, "live", liveName, "changed_units", len(c.suspects))
 
+	// A candidate equal to the live set passed nginx -t when it went live
+	// and would not be reloaded now, so it is not tested again: with
+	// 10 000 domains one nginx -t takes seconds and over a gigabyte of
+	// memory (N-1), and the periodic reconcile mostly finds nothing to
+	// change. Only an apply that commits skips it; Check still tests.
+	if commit && liveName != "" && c.sameAsLive() {
+		log.Info("candidate equals live set", "live", liveName)
+		res.Generation, res.Unchanged = liveName, true
+		return res, nil
+	}
 	if err := e.settle(ctx, c, &ch, res, log); err != nil {
 		return res, err
 	}
