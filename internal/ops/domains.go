@@ -64,7 +64,7 @@ func ListDomains(ctx context.Context, c Core) ([]DomainRow, error) {
 	// Each account is a handful of file reads; one after another they
 	// took about a second per page at 10 000 domains (docs/scale.md).
 	workers := 1
-	if c, ok := src.(ConcurrentSource); ok && c.ConcurrentReads() {
+	if cs, ok := src.(ConcurrentSource); ok && cs.ConcurrentReads() {
 		workers = min(listWorkers, len(users))
 	}
 	perUser := make([][]DomainRow, len(users))

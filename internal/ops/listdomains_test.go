@@ -5,6 +5,7 @@ package ops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -21,13 +22,23 @@ type slowSource struct {
 	concurrent bool
 	fail       model.User
 	release    chan struct{}
+	users      []model.User
+	calls      atomic.Int32
 	inFlight   atomic.Int32
 	peak       atomic.Int32
 }
 
 func (s *slowSource) ConcurrentReads() bool { return s.concurrent }
 
+func (s *slowSource) Users(ctx context.Context) ([]model.User, error) {
+	if s.users != nil {
+		return s.users, nil
+	}
+	return s.Source.Users(ctx)
+}
+
 func (s *slowSource) Account(ctx context.Context, u model.User) (pipeline.Account, error) {
+	s.calls.Add(1)
 	n := s.inFlight.Add(1)
 	defer s.inFlight.Add(-1)
 	for {
@@ -121,18 +132,26 @@ func TestListDomainsConcurrent(t *testing.T) {
 	}
 }
 
-// A page whose request ends stops reading and returns the context error.
+// A page whose request ends stops handing out accounts and returns the
+// context error: with more accounts than workers, only the accounts
+// already being read are read.
 func TestListDomainsCanceled(t *testing.T) {
 	c := newFakeCore(t)
 	src := &slowSource{concurrent: true, release: make(chan struct{})}
+	for i := range 5 * listWorkers {
+		src.users = append(src.users, model.User(fmt.Sprintf("user%d", i)))
+	}
 	cctx, cancel := context.WithCancel(ctx)
 	go func() {
-		for src.inFlight.Load() == 0 {
+		for src.inFlight.Load() < listWorkers {
 			time.Sleep(time.Millisecond)
 		}
 		cancel()
 	}()
 	if _, err := ListDomains(cctx, slowCore{c, src}); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if n := src.calls.Load(); n > 2*listWorkers {
+		t.Errorf("%d accounts read after the cancel, want at most %d", n, 2*listWorkers)
 	}
 }

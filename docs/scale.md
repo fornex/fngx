@@ -122,7 +122,7 @@ The setup:
 - 2 500 domains (625 accounts), three runs of each repeatable step;
 - 7 December 2026, before the parallel WHM list below.
 
-At 10 000 domains the reloads alone would need about 3 GB of the 5.6 GB, so the run stayed at 2 500. The work directory, the benchmark's nginx and its ports were gone afterwards; the server's own nginx kept running throughout.
+At 10 000 domains the reloads alone would need about 4.5 GB of the 5.6 GB (0.45 MB per domain, see above), so the run stayed at 2 500. The work directory, the benchmark's nginx and its ports were gone afterwards; the server's own nginx kept running throughout.
 
 | Step | Median |
 | --- | --- |
@@ -151,7 +151,7 @@ Memory, as PSS:
 The configuration is 5.9 MB.
 
 - **Per domain**, `nginx -t` takes about 1.1 ms here, against about 0.65 ms in the container. The CPUs differ, so this does not isolate the effect of OpenSSL 3.5, but the newer OpenSSL did not make the test server faster than the container.
-- **Reading cPanel** is slower than in the container: 0.62 s against 0.18 s for 2 500 domains. The cause is not measured.
+- **Reading cPanel** is slower than in the container: 0.62 s against 0.18 s for 2 500 domains (the container runs of the parallel WHM list below). The cause is not measured.
 - **Projected to 10 000 domains**, linearly: `nginx -t` about 11 s, one change about 25 s, the WHM list about 2.8 s before the change below.
 
 ## Where the time and memory go
@@ -190,6 +190,6 @@ Variants of the generated 10 000-domain configuration, each checked with `nginx 
 
 ## Open
 
-- **WHM domain list.** Each page request still reads every account. The parallel read halves it, but at 10 000 domains on the test server it would still take more than a second. Keeping an index after each rebuild would remove the read; the parallel read has not been measured on the test server yet.
-- **One change at 10 000 domains** takes about 14 s, almost all of it `nginx -t` and the reload. Splitting the configuration does not help, because nginx always tests and loads all of it. Fewer TLS contexts would help. nginx can load the certificate by `$ssl_server_name` per handshake, with `ssl_certificate_cache`, but that changes how TLS is served and has to be measured first.
+- **WHM domain list.** Each page request still reads every account. The parallel read halved it in the container; on the test server, projected to 10 000 domains, half of 2.8 s would still be more than a second. Keeping an index after each rebuild would remove the read; the parallel read has not been measured on the test server yet.
+- **One change at 10 000 domains** takes about 14 s in the container and, projected, about 25 s on the test server, almost all of it `nginx -t` and the reload. Splitting the configuration does not help, because nginx always tests and loads all of it. Fewer TLS contexts would help. nginx can load the certificate by `$ssl_server_name` per handshake, with `ssl_certificate_cache`, but that changes how TLS is served and has to be measured first.
 - **Comparison with Cpnginx (N-2).** Not made: Cpnginx is no longer installed on the test server.

@@ -15,8 +15,10 @@ import (
 )
 
 // The WHM domain list reads accounts in parallel (ops.ListDomains): every
-// method may run from several goroutines at once, gives the answers of a
-// sequential read, and still calls whmapi1 once. Run with -race.
+// method may run from several goroutines at once and still calls whmapi1
+// once. The tree has no host name, so Account does not depend on whether
+// Server ran first, and every answer must equal a sequential read. The
+// data races themselves are found by -race, which CI runs.
 func TestSourceConcurrentReads(t *testing.T) {
 	root := t.TempDir()
 	writeScaleTree(t, root, 40)
