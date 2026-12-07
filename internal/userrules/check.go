@@ -342,6 +342,11 @@ func checkRewrite(d *Directive) error {
 		return errAt(d.at(1), "variables and captures are allowed only after '?' in an internal rewrite target; use the redirect or permanent flag for redirects")
 	case strings.Contains(path, ".."):
 		return errAt(d.at(1), "'..' is not allowed in a rewrite target")
+	case hiddenSegment(path):
+		// The server-level check for hidden files runs on the requested
+		// URI, before the client's rules; the rewritten one is not checked
+		// again.
+		return errAt(d.at(1), "an internal rewrite target must not lead to a hidden file such as /.htaccess; only /.well-known/ is allowed")
 	case strings.ContainsAny(path, "\\%"):
 		return errAt(d.at(1), "'\\' and '%%' are not allowed in the path of an internal rewrite target")
 	}
@@ -662,4 +667,23 @@ func firstLocation(list []*Directive) *Directive {
 		}
 	}
 	return nil
+}
+
+// hiddenSegment reports whether path has a segment that starts with '.'
+// other than ".well-known": the same test as the templates' server-level
+// check, "/\.(?!well-known(?:/|$))".
+func hiddenSegment(path string) bool {
+	for i := 0; i+1 < len(path); i++ {
+		if path[i] != '/' || path[i+1] != '.' {
+			continue
+		}
+		rest := path[i+2:]
+		if !strings.HasPrefix(rest, "well-known") {
+			return true
+		}
+		if rest = rest[len("well-known"):]; rest != "" && rest[0] != '/' {
+			return true
+		}
+	}
+	return false
 }
