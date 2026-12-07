@@ -169,6 +169,23 @@ var hardDenyExact = map[string]string{
 	// "on" keeps every request body on disk after the request; nothing
 	// removes the files.
 	"client_body_in_file_only": reasonMemory,
+	// The administrator's body limit (U-2); 0 turns the check off, also
+	// for the administrator's PHP and Apache locations that inherit it,
+	// and bodies of any size go to the shared temporary directory.
+	"client_max_body_size": reasonMemory,
+
+	// Timeouts against slow clients (S-5, firewall rows 16 and 17): a
+	// client's "send_timeout 1d" would let anyone hold connections that
+	// every site shares.
+	"client_header_timeout": reasonFirewall,
+	"client_body_timeout":   reasonFirewall,
+	"send_timeout":          reasonFirewall,
+	"keepalive_timeout":     reasonFirewall,
+	"keepalive_requests":    reasonFirewall,
+	"keepalive_time":        reasonFirewall,
+	"lingering_time":        reasonFirewall,
+	"lingering_timeout":     reasonFirewall,
+	"lingering_close":       reasonFirewall,
 
 	// "set" can overwrite a variable used by the administrator's templates,
 	// for example in proxy_pass. "if" is outside the supported grammar and
@@ -241,7 +258,8 @@ var hardDenySuffix = []struct{ suffix, reason string }{
 	{"_log", reasonFiles}, // access_log and error_log are opened by the master process as root
 	// Buffers are allocated per request in a worker that serves every
 	// site: client_body_buffer_size 1g keeps request bodies up to 1 GB in
-	// memory, large_client_header_buffers and output_buffers likewise.
+	// memory where the body limit allows them; output_buffers and
+	// gzip_buffers size memory per response.
 	{"_buffer_size", reasonMemory},
 	{"_buffers", reasonMemory},
 }

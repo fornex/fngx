@@ -348,6 +348,8 @@ func TestConfig(t *testing.T) {
 		"pagespeed", "vhost_traffic_status_display", "modsecurity", "modsecurity_transaction_id",
 		"client_body_in_file_only", "client_body_buffer_size", "client_header_buffer_size",
 		"large_client_header_buffers", "output_buffers", "gzip_buffers", "subrequest_output_buffer_size",
+		"client_max_body_size", "send_timeout", "client_body_timeout", "client_header_timeout",
+		"keepalive_timeout", "lingering_time",
 	}
 	for _, n := range denied {
 		if _, err := New(Config{ExtraDirectives: []string{n}}); err == nil {
@@ -369,7 +371,7 @@ func TestConfig(t *testing.T) {
 	}
 	// The firewall relies on these; the admin cannot give them to clients
 	// (S-5).
-	for _, n := range []string{"limit_rate", "limit_rate_after", "limit_req", "limit_conn"} {
+	for _, n := range []string{"limit_rate", "limit_rate_after", "limit_req", "limit_conn", "send_timeout", "keepalive_timeout"} {
 		if _, err := New(Config{ExtraDirectives: []string{n}}); err == nil || !strings.Contains(err.Error(), "firewall") {
 			t.Errorf("%s: New = %v, want a firewall refusal", n, err)
 		}
@@ -378,7 +380,7 @@ func TestConfig(t *testing.T) {
 		t.Errorf("modsecurity: New = %v, want a ModSecurity refusal", err)
 	}
 	// Harmless neighbours of the new names stay allowed.
-	if _, err := New(Config{ExtraDirectives: []string{"client_max_body_size", "gzip", "charset"}}); err != nil {
+	if _, err := New(Config{ExtraDirectives: []string{"gzip", "gzip_types", "charset", "etag"}}); err != nil {
 		t.Errorf("New refused harmless directives: %v", err)
 	}
 	for _, n := range BuiltinDirectives() {
