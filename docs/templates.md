@@ -73,9 +73,11 @@ In hybrid and nginx mode, requests for hidden files (`/.htaccess`,
 certificate validation needs (M-2). The check is an `if` on `$uri` at server
 level, so it runs before any location is chosen and no admin or client
 location can bypass it, including a `^~` prefix location, which would skip
-a regex location. It does not apply after an internal rewrite of the
-client's own, and proxy mode leaves hidden files to Apache, as without
-nginx.
+a regex location. It does not run again after an internal rewrite, so
+client rules may not rewrite internally to a hidden path either
+(`internal/userrules` refuses the target; a redirect is fine, since it
+comes back as a new request). Proxy mode leaves hidden files to Apache,
+as without nginx.
 
 To get the text of a built-in template as a starting point, use
 `fngx templates show -builtin <name>` or the WHM templates page

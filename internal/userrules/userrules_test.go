@@ -70,6 +70,10 @@ func TestAccepted(t *testing.T) {
 		{"rewrite scheme url", `rewrite ^/a$ $scheme://$host/b;`, "rewrite ^/a$ $scheme://$host/b;\n"},
 		{"internal rewrite with captures in query", `rewrite ^/p/(\d+)$ /index.php?id=$1&$args last;`, "rewrite ^/p/(\\d+)$ /index.php?id=$1&$args last;\n"},
 		{"internal rewrite literal", `rewrite ^/feed$ /feed.xml break;`, "rewrite ^/feed$ /feed.xml break;\n"},
+		{"internal rewrite to well-known", `rewrite ^/acme$ /.well-known/acme-challenge/t last;`, "rewrite ^/acme$ /.well-known/acme-challenge/t last;\n"},
+		{"internal rewrite to well-known itself", `rewrite ^/wk$ /.well-known last;`, "rewrite ^/wk$ /.well-known last;\n"},
+		{"dot inside a name", `rewrite ^/a$ /dir/file.v2/x.txt last;`, "rewrite ^/a$ /dir/file.v2/x.txt last;\n"},
+		{"redirect to a hidden path", `rewrite ^/h$ /.git/ redirect;`, "rewrite ^/h$ /.git/ redirect;\n"},
 		{"return code", `return 403;`, "return 403;\n"},
 		{"return redirect", `return 301 https://example.com$request_uri;`, "return 301 https://example.com$request_uri;\n"},
 		{"return url only", `return https://example.com/;`, "return https://example.com/;\n"},
@@ -222,6 +226,11 @@ func TestRejected(t *testing.T) {
 		{"capture in internal path", "rewrite ^/(.*)$ /$1 last;", 1, 17, "only after '?'"},
 		{"variable in internal path", "rewrite ^ /$arg_f break;", 1, 11, "only after '?'"},
 		{"dotdot internal", "rewrite ^ /../../other/public_html/wp-config.php last;", 1, 11, "'..'"},
+		{"hidden file", "rewrite ^/h$ /.htaccess last;", 1, 14, "hidden file"},
+		{"hidden directory", "location /x/ { rewrite ^ /a/.git/config break; }", 1, 26, "hidden file"},
+		{"hidden with query", "rewrite ^/h$ /.user.ini?x=$arg_x last;", 1, 14, "hidden file"},
+		{"well-known prefix only", "rewrite ^/h$ /.well-knownx/a last;", 1, 14, "hidden file"},
+		{"hidden without a flag", "rewrite ^/h$ /.env;", 1, 14, "hidden file"},
 		{"relative internal", "rewrite ^ $arg_x last;", 1, 11, "must start with '/'"},
 		{"upper case scheme is internal", "rewrite ^ HTTP://x/;", 1, 11, "must start with '/'"},
 		{"percent internal", "rewrite ^ /%2e%2e/x last;", 1, 11, "'%'"},
@@ -603,5 +612,20 @@ return 200 (*LIMIT_MATCH=1);
 	// Client input cannot carry the option itself.
 	if _, err := v.Validate([]byte(want)); err == nil {
 		t.Error("the configuration text was accepted as client input")
+	}
+}
+
+// hiddenSegment is the templates' server-level check,
+// "/\.(?!well-known(?:/|$))", on the path of a rewrite target.
+func TestHiddenSegment(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/.": true, "//.x": true, "/a/.": true, "/.htaccess": true, "/a/.git/config": true,
+		"/.well-knownx": true, "/.well-known/.x": true, "/.Well-known": true,
+		"/.well-known": false, "/.well-known/": false, "/.well-known//": false,
+		"/.well-known/acme-challenge/t": false, "/a.b/c": false, "/": false, "/a": false,
+	} {
+		if got := hiddenSegment(path); got != want {
+			t.Errorf("hiddenSegment(%q) = %v, want %v", path, got, want)
+		}
 	}
 }
