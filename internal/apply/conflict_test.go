@@ -75,6 +75,28 @@ func TestApplyPathConflictsRejectOnlyTheUnit(t *testing.T) { // N-4
 	}
 }
 
+// A change that is only a path conflict leaves the candidate equal to the
+// live set; it must still be reported, not taken for "nothing to do".
+func TestApplyConflictOnlyIsReported(t *testing.T) { // A-5
+	env := newEnv(t)
+	e := env.engine(t)
+	ctx := context.Background()
+	if _, err := e.Apply(ctx, full(Unit{ID: "keep", Files: []File{{Path: "vhosts/keep.conf", Data: []byte("k")}}})); err != nil {
+		t.Fatal(err)
+	}
+	dup := Unit{ID: "dup", Files: []File{{Path: "vhosts/keep.conf", Data: []byte("x")}}}
+	res, err := e.Apply(ctx, Change{Units: []Unit{dup}})
+	if !errors.Is(err, ErrNoChange) || res == nil || res.Unchanged || len(res.Rejected) != 1 || res.Rejected[0].Unit != "dup" {
+		t.Fatalf("partial apply = %+v, %v; want dup rejected and ErrNoChange", res, err)
+	}
+	if res, err := e.Apply(ctx, Change{AllOrNothing: true, Units: []Unit{dup}}); err == nil || res != nil && res.Unchanged {
+		t.Fatalf("all-or-nothing apply = %+v, %v; want the conflict as an error", res, err)
+	}
+	if env.liveFile(t, "vhosts/keep.conf") != "k" {
+		t.Fatal("wrong live content")
+	}
+}
+
 // Directories emptied while isolating units must not block a file of the
 // same name later on.
 func TestIsolationRemovesEmptiedDirectories(t *testing.T) { // N-4
@@ -109,7 +131,9 @@ func TestApplyIdenticalChangeIsNoOp(t *testing.T) { // A-5
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Unchanged || res.Generation != "gen-000000001" {
+	// The live set passed nginx -t when it went live; testing it again
+	// would cost seconds at 10 000 domains (N-1).
+	if !res.Unchanged || res.Generation != "gen-000000001" || res.Tests != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	if gens := env.gens(t); len(gens) != 1 {
@@ -117,6 +141,10 @@ func TestApplyIdenticalChangeIsNoOp(t *testing.T) { // A-5
 	}
 	if reloads, _ := env.nginx.snapshot(); len(reloads) != 1 {
 		t.Fatalf("reloads = %v", reloads)
+	}
+	// Check is asked to test, and does, even when nothing changed.
+	if res, err := e.Check(ctx, full(unit("a", "x"))); err != nil || res.Tests == 0 {
+		t.Fatalf("check = %+v, %v", res, err)
 	}
 }
 

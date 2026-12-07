@@ -9,7 +9,13 @@ applies it (U-11):
 - the templates (T-1, T-3).
 
 The result goes through the apply engine: `nginx -t`, an atomic switch and
-a reload, with rollback on failure (A-5). See `internal/pipeline` for the
+a reload, with rollback on failure (A-5). A result equal to the live
+configuration is neither tested nor reloaded: it passed `nginx -t` when it
+went live, and with 10 000 domains one `nginx -t` takes seconds and over a
+gigabyte of memory (N-1). So the periodic reconcile no longer notices when
+something outside the configuration breaks it (a certificate file deleted
+by hand, a new nginx binary): the next real change or `fngx service reload
+nginx`, which tests first, reports it. See `internal/pipeline` for the
 code.
 
 The cPanel data is read from cPanel's own files; see
