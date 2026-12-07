@@ -136,6 +136,8 @@ const (
 	reasonVars     = "it changes variables or conditions the server configuration relies on"
 	reasonServer   = "it changes server-wide behavior or exposes server-wide data"
 	reasonFirewall = "the firewall settings rely on it (S-5)"
+	reasonModSec   = "the ModSecurity settings rely on it (S-2, S-4)"
+	reasonMemory   = "it sizes memory or disk use per request in the worker processes all sites share"
 )
 
 // The hard-deny list is an executor proposal (requirement source "executor"
@@ -163,6 +165,27 @@ var hardDenyExact = map[string]string{
 	"load_module":       reasonCode,
 	"working_directory": reasonFiles,
 	"pid":               reasonFiles,
+
+	// "on" keeps every request body on disk after the request; nothing
+	// removes the files.
+	"client_body_in_file_only": reasonMemory,
+	// The administrator's body limit (U-2); 0 turns the check off, also
+	// for the administrator's PHP and Apache locations that inherit it,
+	// and bodies of any size go to the shared temporary directory.
+	"client_max_body_size": reasonMemory,
+
+	// Timeouts against slow clients (S-5, firewall rows 16 and 17): a
+	// client's "send_timeout 1d" would let anyone hold connections that
+	// every site shares.
+	"client_header_timeout": reasonFirewall,
+	"client_body_timeout":   reasonFirewall,
+	"send_timeout":          reasonFirewall,
+	"keepalive_timeout":     reasonFirewall,
+	"keepalive_requests":    reasonFirewall,
+	"keepalive_time":        reasonFirewall,
+	"lingering_time":        reasonFirewall,
+	"lingering_timeout":     reasonFirewall,
+	"lingering_close":       reasonFirewall,
 
 	// "set" can overwrite a variable used by the administrator's templates,
 	// for example in proxy_pass. "if" is outside the supported grammar and
@@ -209,7 +232,10 @@ var hardDenyPrefix = []struct{ prefix, reason string }{
 	{"geoip", reasonFiles},
 	{"perl", reasonCode},
 	{"js_", reasonCode},
-	{"modsecurity_rules", reasonCode}, // inline rules, rule files and remote rule URLs
+	// "modsecurity off" in a client location would skip the engine the
+	// administrator turned on; modsecurity_rules* load inline rules, rule
+	// files and remote rule URLs.
+	{"modsecurity", reasonModSec},
 
 	// Common third-party modules. A name-based list cannot know every
 	// module; the administrator remains responsible for what they add.
@@ -230,6 +256,12 @@ var hardDenySuffix = []struct{ suffix, reason string }{
 	{"_file", reasonFiles},
 	{"_path", reasonFiles},
 	{"_log", reasonFiles}, // access_log and error_log are opened by the master process as root
+	// Buffers are allocated per request in a worker that serves every
+	// site: client_body_buffer_size 1g keeps request bodies up to 1 GB in
+	// memory where the body limit allows them; output_buffers and
+	// gzip_buffers size memory per response.
+	{"_buffer_size", reasonMemory},
+	{"_buffers", reasonMemory},
 }
 
 // HardDenyReason returns why name can never be allowed for clients, or ""
