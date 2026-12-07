@@ -105,9 +105,10 @@ func PageFiles(cfg PageConfig) ([]File, error) {
 // nothing: the program checks the account, the form token and every
 // value.
 //
-// Assumptions to check on a server (docs/cpanel.md): the uapi result is
-// under cpanelresult.result; cPanel sets cp_security_token in the
-// environment; Locale::get_attributes gives the user's locale.
+// Checked on cPanel 134 (docs/cpanel.md): the uapi result is under
+// cpanelresult.result and Locale::get_attributes gives the user's locale.
+// Whether cPanel sets cp_security_token in the environment is not known;
+// the session in the URL works.
 var liveTmpl = template.Must(template.New("live").Parse(strings.TrimLeft(`
 #!/usr/local/cpanel/3rdparty/bin/perl
 # SPDX-License-Identifier: GPL-3.0-or-later

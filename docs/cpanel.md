@@ -140,11 +140,26 @@ The admin turns it off for some packages with a feature list without it,
 or for every account at once by turning it off in the `disabled` list,
 which overrides the other lists ([Feature Manager](https://docs.cpanel.net/whm/packages/feature-manager/)).
 
-- Without the feature, cPanel is expected to hide the **nginx** item (not
-  yet checked), and the section's requests are refused twice: by the UAPI function (`hasfeature`) and by
+- `fngx` is on wherever a feature list does not mention it. After
+  `fngx install` every account has the section, including accounts on the
+  `default` list. Feature Manager names it **nginx**.
+- Without the feature, cPanel hides the **nginx** item, and the section's
+  requests are refused twice: by the UAPI function (`hasfeature`) and by
   the admin module (`cpuser_has_feature`), before the program runs. A
   client who keeps an old link gets "The fngx feature is not enabled for
-  this account."
+  this account." A change to the feature lists may take a few minutes to
+  reach a cPanel session that is already open.
+- Both checks rely on the feature being registered. cPanel grants a
+  feature it does not know to every account whose list does not mention
+  it: with the registration gone (`uninstall_plugin` run by hand) but the
+  page and modules still in place, the section opens for such accounts by
+  its address. `fngx uninstall` unregisters the section first and then
+  removes the page and the modules; if it stops between the two, run it
+  again. `fngx install` does not register the section again after a
+  manual `uninstall_plugin` (it trusts its own marker): run `fngx
+  uninstall` and then `fngx install`. `uninstall_plugin` leaves the
+  `fngx=0` lines in the feature lists, so the admin's choices still apply
+  after a reinstall.
 - What a client may change inside the section is not a feature: it is
   the access level of each setting on the WHM pages ("client too",
   [whm.md](whm.md#server-settings-u-1)), the switch of the client rules and
@@ -223,30 +238,35 @@ The program checks every request again, whatever the page offered:
   an atomic switch and a rollback on failure. A change waits at most 20
   seconds for another operation and then reports that the server is busy.
 
+## Checked on a server
+
+Checked in a browser as a test account on cPanel 134 (Jupiter):
+
+- the page, the domain list and the domain tabs work through LiveAPI, the
+  UAPI function and the admin module; forms post with the page's token;
+- the page follows the user's locale: with the account in Russian the
+  section is shown in Russian;
+- cpsrvd passes the program's status: a domain of another account answers
+  404, refused rules 422;
+- a saved setting and the client's rules are applied at once (the header
+  the rules add is in the domain's answers), a php.ini value is saved; a
+  directive off the list is refused with its line and column;
+- Feature Manager: see the section above.
+
 ## Not yet checked on a server
 
-These are assumptions until the browser check on the test server:
-
-- the LiveAPI result of a UAPI call is under `cpanelresult.result`;
-- cPanel sets `cp_security_token` in the page's environment (the page
-  falls back to the session in the URL);
-- `Locale::get_attributes` gives the user's locale;
-- text in Russian passes LiveAPI's header unchanged;
-- cpsrvd honours the `Status:` and `Location:` headers a `live.cgi` prints;
+- whether cPanel sets `cp_security_token` in the page's environment (the
+  session in the URL works);
+- whether accounts without a package have the feature;
+- cpsrvd honours the `Location:` header a `live.cgi` prints (the pages do
+  not redirect yet);
 - `get_caller_team_user` is defined for Team Manager sessions only, and a
   webmail session or an API token limited to other features cannot reach
   `Fngx::request`;
 - `upcp` keeps `/usr/local/cpanel/Cpanel/API/Fngx.pm` (running
   `fngx install` again writes it back);
-- whether the new feature is on in the `default` feature list and for
-  accounts without a package, and whether `uninstall_plugin` takes it out
-  of the feature lists: the cPanel documentation does not say;
-- whether cPanel hides the item without the feature, and which name
-  Feature Manager shows for it;
-- whether `hasfeature` and `cpuser_has_feature` refuse a feature missing
-  from every list: WHM's `verify_user_has_feature` grants such a feature
-  ([discovery](discovery/cpanel.md)), so both checks rely on
-  `install_plugin` having registered `fngx`.
+- which of the two feature checks refuses first: the page shows the same
+  text for both.
 
 ## Command
 
