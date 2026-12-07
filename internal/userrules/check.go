@@ -105,65 +105,201 @@ func checkRegex(d *Directive, i int) error {
 			strings.HasPrefix(rest, "?P<"), strings.HasPrefix(rest, "?'"):
 			return errAt(d.at(i), "named captures are not allowed; use numbered captures such as $1")
 		case strings.HasPrefix(rest, "*"):
+			// This also keeps the limit ConfigText puts in front: PCRE2
+			// takes the last (*LIMIT_MATCH=N) of a pattern.
 			return errAt(d.at(i), "PCRE verbs such as (*...) are not allowed")
 		case strings.HasPrefix(rest, "?C"):
 			return errAt(d.at(i), "PCRE callouts are not allowed")
 		}
 	}
-	if nestedQuantifier(re) {
-		return errAt(d.at(i), "nested repetition such as (a+)+ is not allowed: it can make matching very slow")
-	}
-	return nil
+	return checkBacktracking(re, func(format string, args ...any) error { return errAt(d.at(i), format, args...) })
 }
 
-// nestedQuantifier reports a group that contains an unbounded quantifier
-// (*, + or {n,}) and is itself repeated by *, + or {. Such patterns can
-// backtrack exponentially; a client regex runs in workers shared by every
-// site on the server. The scan is conservative: it may reject some safe
-// patterns.
-func nestedQuantifier(re string) bool {
-	var stack []bool // per open group: contains an unbounded quantifier
-	inner := false   // the same for the current top level
+// regexMatchLimit bounds the work of one match of a client regex (Q-6).
+// nginx leaves PCRE2 at its default of 10,000,000, which a crafted
+// pattern and URI reach after about half a second of a worker's time;
+// every site on the server shares the workers. ConfigText puts
+// "(*LIMIT_MATCH=N)" in front of each client regex, which PCRE2 accepts
+// only as a lower limit than the application's
+// (https://www.pcre.org/current/doc/html/pcre2pattern.html#SEC2). A match
+// that reaches it fails, and nginx answers 500. At this value the worst
+// patterns measured took about 5 ms. Ordinary patterns stay below it on
+// long URIs, except ones with two greedy groups around a separator, such
+// as ^/(.+)/(.+)\.php$ on a URI of hundreds of segments that does not
+// match (docs/cpanel.md). The limit is per match: a request that runs all
+// of a domain's regexes (MaxRegexes) can reach it once for each.
+const regexMatchLimit = 100000
+
+// checkBacktracking rejects the constructs that make PCRE backtrack
+// exponentially (Q-6):
+//   - a group repeated by *, + or {...} that contains a quantifier or an
+//     alternation, such as (a+)+, (a|aa)*, (a?){30} or (a{1,9}){1,9};
+//   - backreferences (\1, \g{1}, \k<n>), recursion and subroutine calls
+//     ((?R), (?1), (?&n)) and conditional groups, which can make the same
+//     happen without a visible quantifier.
+//
+// The scan is conservative: it rejects some safe patterns, such as
+// (jpg|png)+, that can be written another way. Polynomial patterns such
+// as .*a.*a.*b are not caught; regexMatchLimit bounds them.
+func checkBacktracking(re string, fail func(format string, args ...any) error) error {
+	type group struct {
+		risky bool // contains a quantifier or an alternation
+	}
+	stack := []group{{}} // the bottom frame is the whole pattern
+	cur := func() *group { return &stack[len(stack)-1] }
 	for j := 0; j < len(re); j++ {
 		switch c := re[j]; c {
 		case '\\':
 			j++
+			if j >= len(re) {
+				return nil // nginx -t reports it
+			}
+			switch e := re[j]; {
+			case e >= '1' && e <= '9', e == 'g', e == 'k':
+				return fail("backreferences such as \\1 are not allowed: they can make matching very slow")
+			case (e == 'x' || e == 'o' || e == 'p' || e == 'P' || e == 'N') && j+1 < len(re) && re[j+1] == '{':
+				// \x{41}, \o{101}, \p{L}, \N{U+41}: the braces are not a
+				// quantifier.
+				if end := strings.IndexByte(re[j:], '}'); end >= 0 {
+					j += end
+				}
+			case e == 'c':
+				// \cX is one character, whatever X is: \c) is not a ')'.
+				j++
+			case e == 'Q':
+				// \Q...\E is literal text.
+				end := strings.Index(re[j:], `\E`)
+				if end < 0 {
+					return nil
+				}
+				j += end + 1
+			}
 		case '[':
-			// Skip a character class; ']' right after '[' or '[^' is literal.
-			k := j + 1
-			if k < len(re) && re[k] == '^' {
-				k++
+			j = skipClass(re, j)
+		case '(':
+			if rest := re[j+1:]; strings.HasPrefix(rest, "?") {
+				switch {
+				case strings.HasPrefix(rest, "?R"), strings.HasPrefix(rest, "?&"), strings.HasPrefix(rest, "?P>"),
+					strings.HasPrefix(rest, "?P="), strings.HasPrefix(rest, "?+"),
+					len(rest) > 1 && rest[1] >= '0' && rest[1] <= '9',
+					len(rest) > 2 && rest[1] == '-' && rest[2] >= '0' && rest[2] <= '9':
+					return fail("recursion and subroutine calls such as (?R) or (?1) are not allowed: they can make matching very slow")
+				case strings.HasPrefix(rest, "?("):
+					return fail("conditional groups (?(...)...) are not allowed")
+				case strings.HasPrefix(rest, "?#"):
+					// A comment runs to the first ')'.
+					if end := strings.IndexByte(rest, ')'); end >= 0 {
+						j += end + 1
+						continue
+					}
+					return nil
+				}
 			}
-			if k < len(re) && re[k] == ']' {
-				k++
-			}
-			for k < len(re) && re[k] != ']' {
-				if re[k] == '\\' {
+			stack = append(stack, group{})
+			// Skip the group's type: "?:", "?=", "?<!", "?i" and so on, so
+			// that its '?' is not taken for a quantifier.
+			if j+1 < len(re) && re[j+1] == '?' {
+				k := j + 2
+				for k < len(re) && re[k] != ':' && re[k] != ')' && re[k] != '=' && re[k] != '!' && re[k] != '>' && re[k] != '|' {
 					k++
 				}
-				k++
+				// Extended mode ignores white space, so "(a+) +" would hide
+				// the quantifier from this scan.
+				if opts := re[j+2 : min(k, len(re))]; k < len(re) && (re[k] == ':' || re[k] == ')') &&
+					strings.Trim(opts, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-^") == "" && strings.ContainsRune(opts, 'x') {
+					return fail("extended mode (?x) is not allowed")
+				}
+				if k < len(re) && re[k] != ')' {
+					j = k
+				}
 			}
-			j = k
-		case '(':
-			stack = append(stack, inner)
-			inner = false
 		case ')':
-			if len(stack) == 0 {
+			if len(stack) == 1 {
 				continue // unbalanced; nginx -t reports it
 			}
-			group := inner
-			inner = stack[len(stack)-1] || group
+			g := *cur()
 			stack = stack[:len(stack)-1]
-			if group && j+1 < len(re) && strings.IndexByte("*+{", re[j+1]) >= 0 {
-				return true
+			if g.risky {
+				cur().risky = true
+				if repeats(re, j+1) {
+					return fail("a repeated group must not contain a quantifier or '|', as in (a+)+ or (a|b)*: it can make matching very slow")
+				}
 			}
-		case '*', '+':
-			inner = true
+		case '|':
+			cur().risky = true
+		case '*', '+', '?':
+			cur().risky = true
+			// A lazy or possessive modifier after a quantifier.
+			if j+1 < len(re) && (re[j+1] == '?' || re[j+1] == '+') {
+				j++
+			}
 		case '{':
-			if k := strings.IndexByte(re[j:], '}'); k > 0 && strings.HasSuffix(re[j:j+k], ",") {
-				inner = true
+			if n := quantifierLen(re, j); n > 0 {
+				cur().risky = true
+				j += n - 1
 			}
 		}
+	}
+	return nil
+}
+
+// skipClass returns the index of the ']' that closes the character class
+// opened at re[i], or the last index. ']' right after '[' or '[^' is
+// literal.
+func skipClass(re string, i int) int {
+	k := i + 1
+	if k < len(re) && re[k] == '^' {
+		k++
+	}
+	if k < len(re) && re[k] == ']' {
+		k++
+	}
+	for k < len(re) && re[k] != ']' {
+		if re[k] == '\\' {
+			k++
+		}
+		k++
+	}
+	return min(k, len(re)-1)
+}
+
+// quantifierLen returns the length of a quantifier in braces at re[i], or
+// 0 if the brace is a literal one. Besides {n}, {n,} and {n,m} it takes
+// {,m} and spaces inside the braces, which PCRE2 10.43 and later read as
+// quantifiers; on older versions they are literal text, and taking them
+// for quantifiers only makes the scan stricter.
+func quantifierLen(re string, i int) int {
+	end := strings.IndexByte(re[i:], '}')
+	if end < 2 {
+		return 0
+	}
+	body := re[i+1 : i+end]
+	if strings.Trim(body, "0123456789, \t") != "" || strings.Trim(body, ", \t") == "" || strings.Count(body, ",") > 1 {
+		return 0
+	}
+	return end + 1
+}
+
+// repeats reports whether re[i:] starts with a quantifier that repeats
+// what precedes it more than once: *, + or a {...} quantifier other than
+// {0}, {1}, {0,1} and {1,1}.
+func repeats(re string, i int) bool {
+	if i >= len(re) {
+		return false
+	}
+	switch re[i] {
+	case '*', '+':
+		return true
+	case '{':
+		n := quantifierLen(re, i)
+		if n == 0 {
+			return false
+		}
+		switch strings.NewReplacer(" ", "", "\t", "").Replace(re[i+1 : i+n-1]) {
+		case "0", "1", "0,1", "1,1":
+			return false
+		}
+		return true
 	}
 	return false
 }

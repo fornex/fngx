@@ -6,8 +6,9 @@
 // A client submits a small piece of nginx configuration. The package parses
 // it, checks every directive against a whitelist and per-directive argument
 // rules, and returns a parsed tree. Callers must include only the output of
-// [Rules.Format] into a server block: it is re-serialized from the tree, so no
-// raw client text reaches the configuration. The final `nginx -t` check (T-9)
+// [Rules.ConfigText] into a server block: it is re-serialized from the tree,
+// so no raw client text reaches the configuration, and it bounds the work of
+// each regular expression. The final `nginx -t` check (T-9)
 // is done by the caller.
 //
 // Location blocks are allowed only for domains in nginx mode (T-8). The
@@ -61,6 +62,8 @@
 // # Output
 //
 // [Rules.Format] prints one directive per line with four-space indentation.
+// [Rules.ConfigText] prints the same with "(*LIMIT_MATCH=N)" in front of each
+// regular expression.
 // An argument is printed bare when it contains only characters that have no
 // special meaning to the nginx tokenizer; otherwise it is double-quoted with
 // '"' and '\' escaped. Parsing the output again yields the same tree.

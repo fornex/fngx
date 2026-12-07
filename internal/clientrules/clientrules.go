@@ -3,7 +3,7 @@
 // Package clientrules keeps the nginx rules a client wrote for a domain in
 // cPanel (T-7). The text is stored as the client wrote it, after it passed
 // userrules under the server's limits (customer decision 72); the
-// configuration only ever gets the output of userrules.Rules.Format,
+// configuration only ever gets the output of userrules.Rules.ConfigText,
 // checked again when the domain is built.
 //
 // Layout: <root>/<account>/<domain>.conf, mode 0600, directories 0700.

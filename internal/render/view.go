@@ -351,7 +351,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	}
 	var client *Arg
 	if d.Client != nil {
-		client = file("client.conf", d.Client.Format())
+		client = file("client.conf", d.Client.ConfigText())
 	}
 
 	httpSrv := ServerData{
