@@ -27,7 +27,7 @@ No cPanel account, setting or running nginx of the server is touched. The
 nginx binary is the server's (`/opt/fngx/nginx/sbin/nginx`) unless
 `-nginx` names another. Ports below 1024 are refused.
 
-Reloads need about 0.45 MB of memory per domain: three times the peak of
+Reloads need at least about 0.45 MB of memory per domain: three times the peak of
 `nginx -t` below. When `MemAvailable` is smaller, the run refuses to start
 unless `-force` is given. If memory runs out, the kernel may kill any
 process of the server, not only the benchmark's nginx.
