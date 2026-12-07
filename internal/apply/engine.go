@@ -302,7 +302,10 @@ func (e *Engine) run(ctx context.Context, action string, ch Change, commit bool)
 	// 10 000 domains one nginx -t takes seconds and over a gigabyte of
 	// memory (N-1), and the periodic reconcile mostly finds nothing to
 	// change. Only an apply that commits skips it; Check still tests.
-	if commit && liveName != "" && c.sameAsLive() {
+	// A candidate that equals the live set only because a changed unit
+	// collided with a live one still goes through settle, which reports
+	// the collision.
+	if commit && liveName != "" && len(c.conflicts) == 0 && c.sameAsLive() {
 		log.Info("candidate equals live set", "live", liveName)
 		res.Generation, res.Unchanged = liveName, true
 		return res, nil
