@@ -113,6 +113,47 @@ after these runs: a rebuild that should reload nginx now fails when nginx
 did not reload, instead of recording a reload time of 0, and "nginx start"
 now waits for the workers.
 
+## Results on the test server
+
+The setup:
+
+- CloudLinux 9 with cPanel, x86_64, 4 CPUs, 5.6 GB of memory;
+- fngx's own nginx build: nginx 1.30.8 with OpenSSL 3.5;
+- 2 500 domains (625 accounts), three runs of each repeatable step;
+- 7 December 2026, before the parallel WHM list below.
+
+At 10 000 domains the reloads alone would need about 3 GB of the 5.6 GB, so the run stayed at 2 500. The work directory, the benchmark's nginx and its ports were gone afterwards; the server's own nginx kept running throughout.
+
+| Step | Median |
+| --- | --- |
+| cpanel read | 0.62 s |
+| WHM domain list | 0.71 s |
+| cPanel domain list | 1 ms |
+| rebuild all (first) | 4.7 s, of which `nginx -t` 2.7 s |
+| nginx start | 2.7 s |
+| rebuild all (nothing changed) | 1.3 s, no `nginx -t` |
+| rebuild all (every domain changed) | 9.4 s: `nginx -t` 2.4 s, reload 4.1 s |
+| change one domain | 6.2 s: `nginx -t` 2.9 s, reload 3.0 s |
+| `nginx -t` | 2.8 s |
+| nginx reload | 3.0 s |
+
+Memory, as PSS:
+
+| | |
+| --- | --- |
+| master after start | 81 MB |
+| master after the series of reloads | 241 MB |
+| four workers after the series of reloads | 961 MB |
+| available memory used by nginx start | 274 MB |
+| peak of `nginx -t` | 380 MB |
+| peak of fngx | 51 MB |
+
+The configuration is 5.9 MB.
+
+- **Per domain**, `nginx -t` takes about 1.1 ms here, against about 0.65 ms in the container. The CPUs differ, so this does not isolate the effect of OpenSSL 3.5, but the newer OpenSSL did not make the test server faster than the container.
+- **Reading cPanel** is slower than in the container: 0.62 s against 0.18 s for 2 500 domains. The cause is not measured.
+- **Projected to 10 000 domains**, linearly: `nginx -t` about 11 s, one change about 25 s, the WHM list about 2.8 s before the change below.
+
 ## Where the time and memory go
 
 The time is in nginx, not in fngx:
@@ -136,7 +177,7 @@ Variants of the generated 10 000-domain configuration, each checked with `nginx 
 
 - **Time:** most of it goes into the TLS server blocks. Each one loads its certificate into its own OpenSSL context, about 0.5 ms per domain with OpenSSL 3.0.
 - **Memory:** it is spread over everything a server block holds, about 140 KB per domain for the two blocks.
-- **Newer OpenSSL:** fngx's own nginx build uses a newer OpenSSL (3.5 on the test server), which may be faster at this. That is not measured yet.
+- **Newer OpenSSL:** fngx's own nginx build uses OpenSSL 3.5. On the test server it was not faster per domain than OpenSSL 3.0 in the container (see above).
 
 **Memory during reloads.** A reload parses the new configuration while the old one is still loaded. For a moment the master holds both copies, and the old workers keep theirs until their connections end. At 10 000 domains in the 7.7 GB Docker VM, the kernel killed nginx processes for lack of memory during the series of reloads, in every run. At 5 000 domains the runs completed. Workers share the configuration with the master: at 2 000 domains, four workers instead of one took about 24 MB more.
 
@@ -145,10 +186,10 @@ Variants of the generated 10 000-domain configuration, each checked with `nginx 
 ## Changes made from these measurements
 
 - A full rebuild that changes nothing no longer runs `nginx -t` (fornex/fngx#57, [rebuild.md](rebuild.md)). At 10 000 domains, "rebuild all (nothing changed)" went from 7.8 s to 2.2 s. The reconcile timer runs such a rebuild every 15 minutes.
+- The WHM domain list reads up to eight accounts at once. In the container with 4 CPUs and 2 500 domains, one page went from 0.21 s to 0.10 s (median of five runs; a second run of each version gave the same).
 
 ## Open
 
-- **WHM domain list.** Each page request reads every account, which takes 0.8–1.4 s at 10 000 domains. The read is one account after another, and the time goes into system calls. Reading accounts in parallel or keeping an index after each rebuild would shorten it.
+- **WHM domain list.** Each page request still reads every account. The parallel read halves it, but at 10 000 domains on the test server it would still take more than a second. Keeping an index after each rebuild would remove the read; the parallel read has not been measured on the test server yet.
 - **One change at 10 000 domains** takes about 14 s, almost all of it `nginx -t` and the reload. Splitting the configuration does not help, because nginx always tests and loads all of it. Fewer TLS contexts would help. nginx can load the certificate by `$ssl_server_name` per handshake, with `ssl_certificate_cache`, but that changes how TLS is served and has to be measured first.
-- **Test server.** Not measured yet: it needs the customer's approval. The test server has 4 CPUs and 5.6 GB of memory. At 10 000 domains, the reloads alone would need about 3 GB.
 - **Comparison with Cpnginx (N-2).** Not made: Cpnginx is no longer installed on the test server.

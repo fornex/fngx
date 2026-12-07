@@ -39,6 +39,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/pipeline"
@@ -95,10 +96,19 @@ type Config struct {
 // Source reads the cPanel data of one server. Server-wide lists (dedicated
 // addresses, the owner of each name) are read once and kept, so a Source
 // is meant to live for one operation; a new operation opens a new one.
-// It is not safe for concurrent use, as pipeline.Source allows.
+// It is safe for concurrent use: the lists read once are guarded, so
+// that the WHM domain list can read accounts in parallel (ops.ListDomains).
 type Source struct {
 	cfg  Config
-	root *os.Root
+	root *os.Root // os.Root is safe for concurrent use
+
+	// mu guards owners, sites, config and host; dedMu the addresses from
+	// whmapi1 and primaryMu the index of every account, which are held
+	// while they are built: building them reads accounts, which take mu
+	// and dedMu, never primaryMu.
+	mu        sync.Mutex
+	dedMu     sync.Mutex
+	primaryMu sync.Mutex
 
 	owners     map[model.Domain]model.User   // from /etc/userdomains, read on first use
 	primary    map[model.Domain][]model.User // from every account, built on first need
@@ -117,6 +127,10 @@ var (
 	_ pipeline.Source       = (*Source)(nil)
 	_ pipeline.NameResolver = (*Source)(nil)
 )
+
+// ConcurrentReads reports that Account and the other methods may be
+// called from several goroutines at once (ops.ConcurrentSource).
+func (s *Source) ConcurrentReads() bool { return true }
 
 // New opens a Source. Close releases it.
 func New(cfg Config) (*Source, error) {
@@ -180,28 +194,21 @@ func (s *Source) Users(context.Context) ([]model.User, error) {
 // that cannot be read in that search is an error, so a domain is never
 // removed because of a read error (N-4).
 func (s *Source) Owner(ctx context.Context, d model.Domain) (model.User, error) {
-	if s.owners == nil {
-		owners, err := s.readOwners()
-		if err != nil {
-			// Only the fast path is lost; the answer still comes from the
-			// account lists, just more slowly. The Source has no logger to
-			// report it to.
-			owners = map[model.Domain]model.User{}
-		}
-		s.owners = owners
-	}
-	if u, ok := s.owners[d]; ok {
+	if u, ok := s.fastOwners()[d]; ok {
 		if a, err := s.Account(ctx, u); err == nil && hasDomain(a, d) {
 			return u, nil
 		}
 	}
+	s.primaryMu.Lock()
 	if s.primary == nil && s.primaryErr == nil {
 		s.primary, s.primaryErr = s.primaryIndex(ctx)
 	}
-	if s.primaryErr != nil {
-		return "", fmt.Errorf("domain %q: %w", d, s.primaryErr)
+	primary, perr := s.primary, s.primaryErr
+	s.primaryMu.Unlock()
+	if perr != nil {
+		return "", fmt.Errorf("domain %q: %w", d, perr)
 	}
-	switch us := s.primary[d]; len(us) {
+	switch us := primary[d]; len(us) {
 	case 0:
 		return "", fmt.Errorf("domain %q: %w", d, pipeline.ErrNotFound)
 	case 1:
@@ -218,6 +225,21 @@ func (s *Source) Owner(ctx context.Context, d model.Domain) (model.User, error) 
 // which account to rebuild, so the file is trusted as long as the account
 // exists.
 func (s *Source) NameOwner(ctx context.Context, name model.Domain) (model.User, error) {
+	if u, ok := s.fastOwners()[name]; ok {
+		if _, err := s.Account(ctx, u); err == nil {
+			return u, nil
+		}
+	}
+	return s.Owner(ctx, name)
+}
+
+// fastOwners returns /etc/userdomains, read once per Source; a file that
+// cannot be read gives an empty map: only the fast path of Owner is lost,
+// the answer still comes from the account lists, just more slowly. The
+// Source has no logger to report it to.
+func (s *Source) fastOwners() map[model.Domain]model.User {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.owners == nil {
 		owners, err := s.readOwners()
 		if err != nil {
@@ -225,12 +247,7 @@ func (s *Source) NameOwner(ctx context.Context, name model.Domain) (model.User, 
 		}
 		s.owners = owners
 	}
-	if u, ok := s.owners[name]; ok {
-		if _, err := s.Account(ctx, u); err == nil {
-			return u, nil
-		}
-	}
-	return s.Owner(ctx, name)
+	return s.owners
 }
 
 func hasDomain(a pipeline.Account, d model.Domain) bool {

@@ -35,8 +35,9 @@ import (
 // parked domain, a second account on a dedicated address and a suspended
 // account.
 
-// fakeRunner answers "whmapi1 --output=json listips" from a file.
-func fakeRunner(t testing.TB, file string, calls *int) Runner {
+// fakeRunner answers "whmapi1 --output=json listips" from
+// testdata/listips.json and counts the calls.
+func fakeRunner(t testing.TB, calls *int) Runner {
 	return func(_ context.Context, name string, args ...string) ([]byte, error) {
 		if calls != nil {
 			*calls++
@@ -45,13 +46,13 @@ func fakeRunner(t testing.TB, file string, calls *int) Runner {
 			t.Errorf("unexpected command %s %v", name, args)
 			return nil, errors.New("unexpected command")
 		}
-		return os.ReadFile(file) //nolint:gosec // test data path
+		return os.ReadFile("testdata/listips.json")
 	}
 }
 
 func open(t testing.TB, root string) *Source {
 	t.Helper()
-	s, err := New(Config{Root: root, Run: fakeRunner(t, "testdata/listips.json", nil)})
+	s, err := New(Config{Root: root, Run: fakeRunner(t, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestOwnerBadFile(t *testing.T) {
 
 func TestServerA1(t *testing.T) {
 	calls := 0
-	s, err := New(Config{Root: "testdata/server", Run: fakeRunner(t, "testdata/listips.json", &calls)})
+	s, err := New(Config{Root: "testdata/server", Run: fakeRunner(t, &calls)})
 	if err != nil {
 		t.Fatal(err)
 	}
