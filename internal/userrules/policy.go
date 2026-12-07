@@ -136,6 +136,8 @@ const (
 	reasonVars     = "it changes variables or conditions the server configuration relies on"
 	reasonServer   = "it changes server-wide behavior or exposes server-wide data"
 	reasonFirewall = "the firewall settings rely on it (S-5)"
+	reasonModSec   = "the ModSecurity settings rely on it (S-2, S-4)"
+	reasonMemory   = "it sizes memory or disk use per request in the worker processes all sites share"
 )
 
 // The hard-deny list is an executor proposal (requirement source "executor"
@@ -163,6 +165,10 @@ var hardDenyExact = map[string]string{
 	"load_module":       reasonCode,
 	"working_directory": reasonFiles,
 	"pid":               reasonFiles,
+
+	// "on" keeps every request body on disk after the request; nothing
+	// removes the files.
+	"client_body_in_file_only": reasonMemory,
 
 	// "set" can overwrite a variable used by the administrator's templates,
 	// for example in proxy_pass. "if" is outside the supported grammar and
@@ -209,7 +215,10 @@ var hardDenyPrefix = []struct{ prefix, reason string }{
 	{"geoip", reasonFiles},
 	{"perl", reasonCode},
 	{"js_", reasonCode},
-	{"modsecurity_rules", reasonCode}, // inline rules, rule files and remote rule URLs
+	// "modsecurity off" in a client location would skip the engine the
+	// administrator turned on; modsecurity_rules* load inline rules, rule
+	// files and remote rule URLs.
+	{"modsecurity", reasonModSec},
 
 	// Common third-party modules. A name-based list cannot know every
 	// module; the administrator remains responsible for what they add.
@@ -230,6 +239,11 @@ var hardDenySuffix = []struct{ suffix, reason string }{
 	{"_file", reasonFiles},
 	{"_path", reasonFiles},
 	{"_log", reasonFiles}, // access_log and error_log are opened by the master process as root
+	// Buffers are allocated per request in a worker that serves every
+	// site: client_body_buffer_size 1g keeps request bodies up to 1 GB in
+	// memory, large_client_header_buffers and output_buffers likewise.
+	{"_buffer_size", reasonMemory},
+	{"_buffers", reasonMemory},
 }
 
 // HardDenyReason returns why name can never be allowed for clients, or ""

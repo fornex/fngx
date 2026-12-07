@@ -125,7 +125,10 @@ the cPanel **Rules** tab on or off and sets its limits: at most 16 KiB,
 domain unless set, and the directives added to the built-in list
 (`add_header`, `allow`, `deny`, `expires`, `location`, `return`,
 `rewrite`). Directives that read files, reach other servers or change
-server-wide behaviour cannot be added (T-8). The limits apply when a
+server-wide behaviour cannot be added (T-8), nor `modsecurity*` (a client
+could turn the engine off for a location) and directives that size
+per-request memory or disk in the workers every site shares (`*_buffers`,
+`*_buffer_size`, `client_body_in_file_only`). The limits apply when a
 client saves; rules saved before stay in force. Switching client rules
 off leaves the saved rules out of the configuration; rules that use a
 directive taken off the list are left out too, with a warning in the
