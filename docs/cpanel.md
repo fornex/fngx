@@ -28,6 +28,17 @@ a hosting account manages the nginx settings of their own domains:
   0755, and `app.css`); `install_plugin` does not place them, the
   installer does.
 
+`install_plugin` writes cPanel's own record of the item,
+`/usr/local/cpanel/base/frontend/jupiter/dynamicui/dynamicui_fngx.conf`
+(seen on cPanel 134). The admin module refuses every request without it
+(see [Feature Manager](#feature-manager-u-10)), so a first `fngx install`
+fails, and undoes its changes, when that file is not there afterwards; a
+later install only warns and keeps the section closed until the record is
+back. Whether `upcp` keeps the record is not yet checked.
+`fngx install` runs `install_plugin` again when a file of the section
+changed or the record is gone, for example after a manual
+`uninstall_plugin`.
+
 `fngx uninstall` runs `uninstall_plugin` on the same directory and
 removes the files. Only Jupiter is supported: cPanel says third-party
 plugins are not yet shown in the Meridian theme
@@ -36,7 +47,8 @@ plugins are not yet shown in the Meridian theme
 The page asks cPanel for the user's language (UAPI
 `Locale::get_attributes`) and shows the pages in it (English or Russian,
 U-13); it puts the program's page between cPanel's own header and footer
-(LiveAPI `header` and `footer`).
+(LiveAPI `header` and `footer`). The header shows the page's title as its
+heading, so the program's page has no heading of its own.
 
 ### Domain page (U-8)
 
@@ -146,20 +158,19 @@ which overrides the other lists ([Feature Manager](https://docs.cpanel.net/whm/p
 - Without the feature, cPanel hides the **nginx** item, and the section's
   requests are refused twice: by the UAPI function (`hasfeature`) and by
   the admin module (`cpuser_has_feature`), before the program runs. A
-  client who keeps an old link gets "The fngx feature is not enabled for
-  this account." A change to the feature lists may take a few minutes to
+  client who keeps an old link gets a cPanel page (HTTP 403) that says, in
+  the client's language, that the section is not enabled for the account.
+  A change to the feature lists may take a few minutes to
   reach a cPanel session that is already open.
-- Both checks rely on the feature being registered. cPanel grants a
-  feature it does not know to every account whose list does not mention
-  it: with the registration gone (`uninstall_plugin` run by hand) but the
-  page and modules still in place, the section opens for such accounts by
-  its address. `fngx uninstall` unregisters the section first and then
-  removes the page and the modules; if it stops between the two, run it
-  again. `fngx install` does not register the section again after a
-  manual `uninstall_plugin` (it trusts its own marker): run `fngx
-  uninstall` and then `fngx install`. `uninstall_plugin` leaves the
-  `fngx=0` lines in the feature lists, so the admin's choices still apply
-  after a reinstall.
+- cPanel grants a feature it does not know to every account whose list
+  does not mention it (checked on cPanel 134). So the admin module, as
+  root, first checks that the item is registered (its `dynamicui_fngx.conf`
+  exists) and refuses every request while it is not: with the registration gone
+  (`uninstall_plugin` run by hand) but the page and modules still in
+  place, the section stays closed, and the page says it is not fully
+  installed. `fngx install` registers it again. `uninstall_plugin` leaves
+  the `fngx=0` lines in the feature lists, so the admin's choices still
+  apply after a reinstall.
 - What a client may change inside the section is not a feature: it is
   the access level of each setting on the WHM pages ("client too",
   [whm.md](whm.md#server-settings-u-1)), the switch of the client rules and
@@ -192,8 +203,9 @@ index.live.cgi          as the client, in Jupiter (LiveAPI)
   a UAPI function, `/usr/local/cpanel/Cpanel/API/Fngx.pm` (mode 0644),
   which calls the module, as cPanel's own modules do.
 - The account name comes from cPanel's session (`get_caller_username`),
-  never from the request. The module refuses Team Manager users (customer
-  decision 76), accounts without the feature and demo accounts, checks the
+  never from the request. The module refuses every request while the item
+  is not registered, then Team Manager users (customer decision 76),
+  accounts without the feature and demo accounts, checks the
   request's size and shape, and runs the program with a fixed list of
   arguments and an environment with nothing but `PATH`.
 - The request and the page are base64 of JSON, so nothing on the way
@@ -215,7 +227,15 @@ index.live.cgi          as the client, in Jupiter (LiveAPI)
   anything else becomes an internal error.
 
 Errors that are not about the request show a generic message; the details
-go to the operation journal.
+go to the operation journal. When the modules refuse a request or the
+program cannot answer, the page itself shows that inside cPanel's page:
+a refusal (feature off, demo account, Team Manager user, section not
+registered) as HTTP 403 and anything else as HTTP 500 with a generic
+message, in the client's language (the bundled English and Russian texts,
+not the admin's own language files). A request the page cannot pass on
+(wrong method, a form too large, cut short or of another type) gets a
+plain text answer. Other error text of the modules is
+never shown: it may name files of the server.
 
 ## What a client may see and change
 
@@ -251,7 +271,15 @@ Checked in a browser as a test account on cPanel 134 (Jupiter):
 - a saved setting and the client's rules are applied at once (the header
   the rules add is in the domain's answers), a php.ini value is saved; a
   directive off the list is refused with its line and column;
-- Feature Manager: see the section above.
+- Feature Manager: see the section above;
+- refusals: with the feature off the page answers 403 inside cPanel's
+  page, in the client's language; with the item unregistered by a manual
+  `uninstall_plugin` the admin module refuses every request (UAPI returns
+  its text unchanged), and `fngx install` registers the item again;
+- the title is shown once, as cPanel's page heading;
+- moving an account to another package sets the account's language to the
+  package's, so a client may see the section in another language after a
+  package change.
 
 ## Not yet checked on a server
 
@@ -263,8 +291,8 @@ Checked in a browser as a test account on cPanel 134 (Jupiter):
 - `get_caller_team_user` is defined for Team Manager sessions only, and a
   webmail session or an API token limited to other features cannot reach
   `Fngx::request`;
-- `upcp` keeps `/usr/local/cpanel/Cpanel/API/Fngx.pm` (running
-  `fngx install` again writes it back);
+- `upcp` keeps `/usr/local/cpanel/Cpanel/API/Fngx.pm` and
+  `dynamicui_fngx.conf` (running `fngx install` again writes them back);
 - which of the two feature checks refuses first: the page shows the same
   text for both.
 

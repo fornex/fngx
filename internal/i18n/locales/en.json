@@ -500,6 +500,11 @@
 
   "cp.busy": "Too many requests are running for this account or on the server. Try again in a minute.",
   "cp.error.internal": "Something went wrong on the server. Try again later; if it keeps happening, contact your hosting provider.",
+  "cp.refused.title": "nginx",
+  "cp.refused.feature": "The nginx section is not enabled for your account. Ask your hosting provider if you need it.",
+  "cp.refused.demo": "The nginx section is not available in demo mode.",
+  "cp.refused.team": "The nginx section is available to the account owner only.",
+  "cp.refused.not_installed": "The nginx section is not fully installed on this server. Contact your hosting provider.",
   "cp.state.unavailable": "settings unavailable",
 
   "cp.domain.title": "nginx: %s",

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fornex/fngx/internal/cpanelui/plugin"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
@@ -31,6 +32,9 @@ type fakeServer struct {
 	t *testing.T
 
 	mu sync.Mutex
+	// noPluginRecord makes install_plugin succeed without writing
+	// cPanel's record of the item.
+	noPluginRecord bool
 	// Tweak Settings values, the values httpd.conf was built from, and the
 	// ports Apache listens on.
 	tweaks       map[string]string
@@ -244,6 +248,15 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		return nil, nil
 	case filepath.Base(p.InstallPlugin), filepath.Base(p.UninstallPlugin):
 		if _, err := os.Stat(filepath.Join(s.Root, args[0], "install.json")); err != nil {
+			return nil, err
+		}
+		// cPanel keeps its own record of the item.
+		if filepath.Base(name) == filepath.Base(p.InstallPlugin) {
+			if s.noPluginRecord {
+				return nil, nil
+			}
+			s.write(plugin.DynamicUIPath(), "id=fngx\n")
+		} else if err := os.Remove(filepath.Join(s.Root, plugin.DynamicUIPath())); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
 		return nil, nil

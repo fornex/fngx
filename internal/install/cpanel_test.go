@@ -122,3 +122,69 @@ func TestUninstallRemovesCPanelSection(t *testing.T) {
 		}
 	}
 }
+
+// A manual uninstall_plugin leaves the marker but removes cPanel's record
+// of the item; the next install registers the section again.
+func TestInstallCPanelRegistersAgain(t *testing.T) {
+	r := newRig(t)
+	in := r.installer(t)
+	if _, err := in.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !r.srv.has(plugin.DynamicUIPath()) {
+		t.Fatal("install_plugin left no record")
+	}
+	if err := os.Remove(filepath.Join(r.srv.Root, plugin.DynamicUIPath())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Install(ctx); err != nil {
+		t.Fatalf("install: %v\n%s", err, r.out)
+	}
+	if n := r.srv.called("install_plugin "); n != 2 || !r.srv.has(plugin.DynamicUIPath()) {
+		t.Errorf("install_plugin ran %d times, want 2 after the record was removed", n)
+	}
+}
+
+// On a later install an install_plugin that leaves no record only warns:
+// the new modules keep the section closed, and undoing the writes would
+// bring back modules that do not check the record.
+func TestInstallCPanelRegisterAgainNoRecord(t *testing.T) {
+	r := newRig(t)
+	in := r.installer(t)
+	if _, err := in.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(r.srv.Root, plugin.DynamicUIPath())); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.noPluginRecord = true
+	if _, err := in.Install(ctx); err != nil {
+		t.Fatalf("install: %v\n%s", err, r.out)
+	}
+	if !strings.Contains(r.out.String(), "install_plugin did not write") {
+		t.Errorf("no warning:\n%s", r.out)
+	}
+	if !r.srv.has(path.Join(DefaultPaths().CPanelPlugin, plugin.RegisteredMarker)) || !r.srv.has(plugin.AdminModulePath()) {
+		t.Error("section removed")
+	}
+	if n := r.srv.called("uninstall_plugin "); n != 0 {
+		t.Errorf("uninstall_plugin ran %d times", n)
+	}
+}
+
+// An install_plugin that leaves no record fails the install: the modules
+// would refuse every request.
+func TestInstallCPanelNoRecord(t *testing.T) {
+	r := newRig(t)
+	r.srv.noPluginRecord = true
+	_, err := r.installer(t).Install(ctx)
+	if err == nil || !strings.Contains(err.Error(), "install_plugin did not write") {
+		t.Fatalf("install: %v", err)
+	}
+	if r.srv.has(path.Join(DefaultPaths().CPanelPlugin, plugin.RegisteredMarker)) || r.srv.has(plugin.UAPIPath()) {
+		t.Error("section left behind after the failed install")
+	}
+	if n := r.srv.called("uninstall_plugin "); n != 1 {
+		t.Errorf("uninstall_plugin ran %d times, want 1", n)
+	}
+}
