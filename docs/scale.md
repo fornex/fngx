@@ -12,7 +12,8 @@ fngx bench [-domains 10000] [-nginx BINARY] [-repeat 3] [-dir DIR] [-keep] [-jso
 
 The command builds a synthetic cPanel tree inside a work directory
 (default: a new directory in `/var/tmp`, removed at the end unless
-`-keep`). The tree has:
+`-keep`). A directory given with `-dir` must be absent or empty; one
+the run refuses is left as it is. The tree has:
 
 - four domains per account: a main domain, two subdomains and an addon
   domain;
@@ -24,7 +25,12 @@ It then starts its own nginx, with its own configuration, on 127.0.0.1
 and the ports `-http-port` and `-https-port` (default 18080 and 18443).
 No cPanel account, setting or running nginx of the server is touched. The
 nginx binary is the server's (`/opt/fngx/nginx/sbin/nginx`) unless
-`-nginx` names another.
+`-nginx` names another. Ports below 1024 are refused.
+
+Reloads need about 0.45 MB of memory per domain: three times the peak of
+`nginx -t` below. When `MemAvailable` is smaller, the run refuses to start
+unless `-force` is given. If memory runs out, the kernel may kill any
+process of the server, not only the benchmark's nginx.
 
 | Step | What it times |
 | --- | --- |
@@ -99,6 +105,14 @@ The configuration is 22.5 MB. `nginx -t` peaks at 1433 MB RSS. Available
 memory fell by 1416 MB when nginx started with 14 workers (`worker_processes
 auto` counts all CPUs of the VM, not the four of the container).
 
+In the runs above, "rebuild all (every domain changed)" left the addon
+domains, a quarter of all, unchanged: the certificates were renewed under
+the addon names instead of their virtual hosts' names. That is fixed; the
+step's time with every domain changed may be slightly higher. Also fixed
+after these runs: a rebuild that should reload nginx now fails when nginx
+did not reload, instead of recording a reload time of 0, and "nginx start"
+now waits for the workers.
+
 ## Where the time and memory go
 
 The time is in nginx, not in fngx:
@@ -130,7 +144,7 @@ Variants of the generated 10 000-domain configuration, each checked with `nginx 
 
 ## Changes made from these measurements
 
-- A full rebuild that changes nothing no longer runs `nginx -t` (fornex/fngx#57, [rebuild.md](rebuild.md)). At 10 000 domains, "rebuild all (nothing changed)" went from 7.8 s to 2.4 s. The reconcile timer runs such a rebuild every 15 minutes.
+- A full rebuild that changes nothing no longer runs `nginx -t` (fornex/fngx#57, [rebuild.md](rebuild.md)). At 10 000 domains, "rebuild all (nothing changed)" went from 7.8 s to 2.2 s. The reconcile timer runs such a rebuild every 15 minutes.
 
 ## Open
 

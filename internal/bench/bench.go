@@ -3,6 +3,7 @@
 package bench
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,10 @@ import (
 	"github.com/fornex/fngx/internal/render"
 	"github.com/fornex/fngx/internal/whm"
 )
+
+// memoryPerDomain is the memory a reload needs per domain, about three
+// times the peak of nginx -t (docs/scale.md).
+const memoryPerDomain = 450 << 10
 
 // Options configures a run.
 type Options struct {
@@ -55,6 +60,9 @@ type Options struct {
 	// WorkerUser runs the nginx workers when the run is root; default
 	// "nobody". It must be able to read Dir.
 	WorkerUser string
+	// Force runs even when the memory available looks too small for the
+	// number of domains.
+	Force bool
 	// Progress receives a line per step; nil discards them.
 	Progress io.Writer
 }
@@ -98,7 +106,7 @@ func (s Step) Median() Sample {
 		return Sample{}
 	}
 	runs := slices.Clone(s.Runs)
-	slices.SortFunc(runs, func(a, b Sample) int { return int(a.Total - b.Total) })
+	slices.SortFunc(runs, func(a, b Sample) int { return cmp.Compare(a.Total, b.Total) })
 	return runs[len(runs)/2]
 }
 
@@ -140,6 +148,11 @@ type bench struct {
 	srv   render.Server
 	eng   *apply.Engine
 	paths struct{ settings, rules, root, pid, errLog, php string }
+	// running is set once the run's nginx has started: from then on a
+	// rebuild that changes something must reload it.
+	running bool
+	// workers is the number of workers right after the start.
+	workers int
 }
 
 // Run builds a synthetic server, applies its configuration with the
@@ -178,10 +191,14 @@ func (o *Options) setDefaults() error {
 		return errors.New("bench: at least one domain is needed")
 	case o.Nginx == "":
 		return errors.New("bench: no nginx binary")
-	case o.HTTPPort < 1 || o.HTTPPort > 65535 || o.HTTPSPort < 1 || o.HTTPSPort > 65535 || o.HTTPPort == o.HTTPSPort:
-		return errors.New("bench: the ports must be two different numbers from 1 to 65535")
+	case o.HTTPPort < 1024 || o.HTTPPort > 65535 || o.HTTPSPort < 1024 || o.HTTPSPort > 65535 || o.HTTPPort == o.HTTPSPort:
+		// Below 1024 are the ports the server's own nginx serves.
+		return errors.New("bench: the ports must be two different numbers from 1024 to 65535")
 	case o.RulesEvery < 0:
 		return errors.New("bench: RulesEvery must not be negative")
+	}
+	if fi, err := os.Lstat(o.Dir); err == nil && !fi.IsDir() {
+		return fmt.Errorf("bench: work directory %s is not a directory", o.Dir)
 	}
 	if entries, err := os.ReadDir(o.Dir); err == nil && len(entries) > 0 {
 		return fmt.Errorf("bench: work directory %s is not empty", o.Dir)
@@ -190,6 +207,12 @@ func (o *Options) setDefaults() error {
 	}
 	if o.Address == "" {
 		o.Address = "127.0.0.1"
+	}
+	// About three copies of the configuration at once during a reload
+	// (docs/scale.md): measured 1.4 GB for nginx -t at 10 000 domains.
+	if need, avail := int64(o.Domains)*memoryPerDomain, memAvailable(); avail > 0 && need > avail && !o.Force {
+		return fmt.Errorf("bench: %d domains need about %d MB of memory during reloads and %d MB are available; the kernel could kill other processes of this server; use fewer domains or Force",
+			o.Domains, need>>20, avail>>20)
 	}
 	if o.Repeat < 1 {
 		o.Repeat = 3
@@ -209,7 +232,7 @@ func (b *bench) progress(format string, args ...any) {
 
 // setup writes the cPanel tree, the settings and the client rules, and
 // sets up the engine.
-func (b *bench) setup(ctx context.Context) error {
+func (b *bench) setup(_ context.Context) error {
 	dir := b.opt.Dir
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // the nginx workers read document roots inside it
 		return fmt.Errorf("bench: %w", err)
@@ -287,7 +310,6 @@ func (b *bench) setup(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("bench: %w", err)
 	}
-	_ = ctx
 	return nil
 }
 
@@ -495,6 +517,10 @@ func (b *bench) rebuild(ctx context.Context, t pipeline.Target, change pipeline.
 	if rep == nil || !rep.OK() {
 		return run, fmt.Errorf("bench: rebuild %s did not apply everything: %s", t, summarize(rep))
 	}
+	// Without /proc a reload cannot be confirmed (apply.ExecNginx).
+	if b.running && runtime.GOOS == "linux" && !rep.Unchanged && !rep.Reloaded {
+		return run, fmt.Errorf("bench: rebuild %s: nginx did not reload; is it still running (out of memory)?", t)
+	}
 	return run, nil
 }
 
@@ -556,7 +582,7 @@ func (b *bench) measure(ctx context.Context) (stop func() error, err error) {
 	start := time.Now()
 	stop, err = b.startNginx(ctx)
 	if err != nil {
-		return nil, err
+		return stop, err
 	}
 	s.Runs = append(s.Runs, Sample{Total: time.Since(start)})
 	b.report(s)
@@ -646,7 +672,7 @@ func (b *bench) measure(ctx context.Context) (stop func() error, err error) {
 		}
 		b.report(s)
 	} else {
-		b.res.Notes = append(b.res.Notes, "nginx reload not measured: confirming a reload needs Linux /proc")
+		b.res.Notes = append(b.res.Notes, "nginx reload not measured, in no step: confirming a reload needs Linux /proc")
 	}
 	b.measureNginxMemory(ctx)
 	return stop, nil
@@ -737,34 +763,82 @@ func (c *core) Change(context.Context, pipeline.Target, pipeline.ChangeFunc) (*p
 func (c *core) PHPVersions(context.Context) ([]model.PHPVersion, error) { return nil, nil }
 
 // startNginx starts nginx on the live configuration and waits for its
-// PID file. stop asks it to quit and waits until it has.
+// PID file and, on Linux, its workers. stop asks it to quit and waits
+// until it has; it is returned whenever nginx was started, even if the
+// wait failed.
 func (b *bench) startNginx(ctx context.Context) (func() error, error) {
 	conf := filepath.Join(b.paths.root, "live", apply.DefaultMainFile)
 	cmd := exec.CommandContext(ctx, b.opt.Nginx, "-p", b.opt.Dir, "-c", conf, "-e", b.paths.errLog) //nolint:gosec // binary chosen by the operator
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("bench: start nginx: %w\n%s", err, out)
 	}
+	stop := b.stopNginx
 	pid, err := b.waitPID(ctx)
 	if err != nil {
-		return nil, err
+		return stop, err
 	}
-	stop := func() error {
-		p, err := os.FindProcess(pid)
-		if err != nil {
-			return err
-		}
-		if err := p.Signal(quitSignal); err != nil {
-			return fmt.Errorf("bench: stop nginx: %w", err)
-		}
-		for range 600 {
-			if !alive(pid) {
-				return nil
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		return fmt.Errorf("bench: nginx %d did not stop", pid)
+	b.running = true
+	if !hasProc() {
+		return stop, nil
 	}
-	return stop, nil
+	for {
+		if m := nginxMemory(pid); m.Workers > 0 {
+			b.workers = m.Workers
+			return stop, nil
+		}
+		if !b.isNginx(pid) {
+			return stop, errors.New("bench: nginx exited after it started")
+		}
+		select {
+		case <-ctx.Done():
+			return stop, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// stopNginx stops the nginx of this run, if its PID file names a running
+// nginx: never a process that took over the number after nginx died.
+func (b *bench) stopNginx() error {
+	data, err := os.ReadFile(b.paths.pid)
+	if err != nil {
+		return nil
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 1 || !b.isNginx(pid) {
+		return nil
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	if err := p.Signal(quitSignal); err != nil {
+		return fmt.Errorf("bench: stop nginx: %w", err)
+	}
+	for range 600 {
+		if !alive(pid) {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("bench: nginx %d did not stop", pid)
+}
+
+// isNginx reports whether pid is a running process of the run's nginx
+// binary (/proc/PID/comm, truncated to 15 bytes); without /proc, whether
+// it runs at all.
+func (b *bench) isNginx(pid int) bool {
+	if !alive(pid) {
+		return false
+	}
+	if !hasProc() {
+		return true
+	}
+	want := filepath.Base(b.opt.Nginx)
+	if len(want) > 15 {
+		want = want[:15]
+	}
+	return procComm(pid) == want
 }
 
 func (b *bench) waitPID(ctx context.Context) (int, error) {
@@ -795,7 +869,7 @@ func (b *bench) measureNginxMemory(ctx context.Context) {
 	}
 	// Old workers leave once their connections are done; the run has
 	// none, so they go quickly.
-	want := runtime.NumCPU()
+	want := b.workers
 	var m Memory
 	for range 100 {
 		m = nginxMemory(pid)

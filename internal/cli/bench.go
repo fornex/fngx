@@ -29,7 +29,9 @@ many domains (N-1, N-2; docs/scale.md). Everything is written inside the
 work directory: no cPanel account, setting or running nginx of this
 server is touched. The run starts its own nginx on the given ports of
 127.0.0.1 and stops it at the end; the work directory is removed unless
--keep is given.
+-keep is given. Reloads need about 0.45 MB of memory per domain; with
+less available memory the run refuses to start unless -force is given,
+since the kernel could kill other processes of the server.
 
 Options:
 `, product.Name)
@@ -48,6 +50,7 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	fs.IntVar(&opt.RulesEvery, "rules-every", 10, "give client rules to every n-th domain in nginx mode; 0 for none")
 	fs.StringVar(&opt.WorkerUser, "worker-user", "nobody", "user of the nginx workers when run as root")
 	keep := fs.Bool("keep", false, "keep the work directory")
+	fs.BoolVar(&opt.Force, "force", false, "run even when the available memory looks too small for -domains")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
@@ -57,6 +60,10 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return ExitUsage
 	}
+	// Only a directory this command made, or one the run accepted as
+	// absent or empty, is removed at the end: never what -dir named when
+	// the run refused it.
+	made := opt.Dir == ""
 	if opt.Dir == "" {
 		d, err := os.MkdirTemp("/var/tmp", product.Name+"-bench-")
 		if err != nil {
@@ -70,11 +77,13 @@ func runBench(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	res, err := bench.Run(ctx, opt)
-	if !*keep && filepath.IsAbs(opt.Dir) {
+	switch {
+	case res == nil && !made:
+	case !*keep && filepath.IsAbs(opt.Dir):
 		if rerr := os.RemoveAll(opt.Dir); rerr != nil {
 			fmt.Fprintf(stderr, "%s bench: remove %s: %v\n", product.Name, opt.Dir, rerr)
 		}
-	} else {
+	default:
 		fmt.Fprintf(stderr, "work directory kept: %s\n", opt.Dir)
 	}
 	if res != nil {

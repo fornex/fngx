@@ -137,3 +137,18 @@ func memAvailable() int64 {
 	}
 	return 0
 }
+
+// hasProc reports whether /proc is a Linux procfs.
+func hasProc() bool {
+	_, err := os.Stat("/proc/self/stat")
+	return err == nil
+}
+
+// procComm returns /proc/PID/comm without its newline, or "".
+func procComm(pid int) string {
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "comm"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}

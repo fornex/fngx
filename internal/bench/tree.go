@@ -125,9 +125,15 @@ func (t *Tree) renewCertificates() error {
 	if err != nil {
 		return err
 	}
+	// One directory per virtual host: an addon domain's certificate is
+	// under its cPanel subdomain's name, as cPanel keeps it.
+	dirs, err := os.ReadDir(filepath.Join(t.Root, "var/cpanel/ssl/apache_tls"))
+	if err != nil {
+		return err
+	}
 	w := &writer{root: t.Root}
-	for _, d := range t.Domains() {
-		w.file("var/cpanel/ssl/apache_tls/"+string(d)+"/combined", combined)
+	for _, d := range dirs {
+		w.file("var/cpanel/ssl/apache_tls/"+d.Name()+"/combined", combined)
 	}
 	return w.err
 }
