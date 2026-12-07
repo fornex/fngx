@@ -401,6 +401,7 @@ type response struct {
 	proto    int
 	body     string
 	location string
+	header   http.Header
 }
 
 func get(t *testing.T, c *http.Client, url string) response {
@@ -414,7 +415,7 @@ func get(t *testing.T, c *http.Client, url string) response {
 	if err != nil && !errors.Is(err, io.EOF) {
 		t.Fatalf("GET %s: %v", url, err)
 	}
-	return response{resp.StatusCode, resp.ProtoMajor, string(body), resp.Header.Get("Location")}
+	return response{resp.StatusCode, resp.ProtoMajor, string(body), resp.Header.Get("Location"), resp.Header}
 }
 
 // expect checks the status and, when want is not empty, the exact body.
