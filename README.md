@@ -67,7 +67,9 @@ bash get.sh --version VERSION             # installs or upgrades
 ```
 
 Details: [docs/install.md](docs/install.md). How releases are made and
-checked: [docs/releases.md](docs/releases.md).
+checked: [docs/releases.md](docs/releases.md). How long rebuilds take with
+10 000 domains, and `fngx bench` to measure it on a server:
+[docs/scale.md](docs/scale.md).
 
 ## Building from source
 
