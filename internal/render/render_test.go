@@ -668,14 +668,21 @@ func TestBackendWarnings(t *testing.T) { // A-1: Apache does not listen on the v
 	ded := e.domain("dedicated.example", model.ModeProxy)
 	ded.IPs = []netip.Addr{e.dedicated4}
 	ded.ApacheIP = e.dedicated4
-	other := e.domain("other.example", model.ModeNginx)
-	other.ApacheIP = netip.MustParseAddr("198.51.100.7")
+	ded.TLS = e.tls("dedicated.example")
+	other := netip.MustParseAddr("198.51.100.7")
+	httpOnly := e.domain("http-only.example", model.ModeHybrid) // no certificate: HTTP only
+	httpOnly.ApacheIP = other
+	services := e.domain("services.example", model.ModeNginx) // its service subdomains go to Apache
+	services.ApacheIP = other
+	services.ServiceSubdomains = []model.Domain{"cpanel.services.example"}
+	nginxOnly := e.domain("nginx.example", model.ModeNginx) // nothing goes to Apache
+	nginxOnly.ApacheIP = other
 	onMain := e.domain("main.example", model.ModeProxy)
 	onMain.ApacheIP = main
 	blocked := e.domain("blocked.example", model.ModeProxy)
-	blocked.ApacheIP = netip.MustParseAddr("198.51.100.7")
+	blocked.ApacheIP = other
 	blocked.Settings.State.Blocked = true
-	res, err := r.All(&s, []Domain{ded, other, onMain, blocked})
+	res, err := r.All(&s, []Domain{ded, httpOnly, services, nginxOnly, onMain, blocked})
 	if err != nil || len(res.Failed) > 0 {
 		t.Fatal(err, res.Failed)
 	}
@@ -683,14 +690,16 @@ func TestBackendWarnings(t *testing.T) { // A-1: Apache does not listen on the v
 		fmt.Sprintf("dedicated address 192.0.2.10: Apache does not listen on 192.0.2.10:%d; requests for unknown names there are passed to %s instead", e.apache.Port(), http),
 		fmt.Sprintf(`domain "dedicated.example": Apache does not listen on the address of its virtual host, so Apache cannot serve it: 192.0.2.10:%d (passed to %s instead), 192.0.2.10:%d (passed to %s instead)`,
 			e.apache.Port(), http, e.apacheTLS.Port(), https),
-		fmt.Sprintf(`domain "other.example": Apache does not listen on the address of its virtual host, so Apache cannot serve it: 198.51.100.7:%d (passed to %s instead), 198.51.100.7:%d (passed to %s instead)`,
-			e.apache.Port(), http, e.apacheTLS.Port(), https),
+		fmt.Sprintf(`domain "http-only.example": Apache does not listen on the address of its virtual host, so Apache cannot serve it: 198.51.100.7:%d (passed to %s instead)`,
+			e.apache.Port(), http),
+		fmt.Sprintf(`domain "services.example": Apache does not listen on the address of its virtual host, so Apache cannot serve it: 198.51.100.7:%d (passed to %s instead)`,
+			e.apache.Port(), http),
 	}
 	if !slices.Equal(res.Warnings, want) {
 		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(res.Warnings, "\n"), strings.Join(want, "\n"))
 	}
 	s.Apache.Listen = nil
-	if res, err = r.All(&s, []Domain{ded, other}); err != nil || len(res.Warnings) > 0 {
+	if res, err = r.All(&s, []Domain{ded, httpOnly, services}); err != nil || len(res.Warnings) > 0 {
 		t.Errorf("Listen unknown: %v %q", err, res.Warnings)
 	}
 }

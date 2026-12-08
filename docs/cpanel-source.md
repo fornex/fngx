@@ -68,7 +68,10 @@ otherwise.
   in `httpd.conf`, for a reseller's shared address too, and Apache on
   that address answers every name with that site and nothing else
   (observed). nginx passes the domain to Apache there
-  ([install.md](install.md), "Visitor address in Apache (M-6)").
+  ([install.md](install.md), "Visitor address in Apache (M-6)"). An
+  address `listips` does not list (left in the userdata by a restored
+  account or a removed address) is not taken, so that no visitor is sent
+  to another host; such a domain goes to Apache's own address.
 - Apache's addresses are the `Listen` lines of `httpd.conf`, so that a
   domain is passed to Apache on its own address only when Apache listens
   there. With `apache_port=0.0.0.0:9080` cPanel writes `Listen
@@ -77,8 +80,10 @@ otherwise.
   127.0.0.1:9080` and `Listen [::]:9080` (observed; the same for
   `apache_ssl_port`). A comment cPanel writes there says that with Apache
   reserved addresses every other address gets a `Listen` line instead
-  (not tried). A `Listen` that is not `[address:]port` makes the whole
-  list unknown, and Apache is then taken to listen everywhere.
+  (not tried). Only `httpd.conf` is read, not the files it includes, and
+  conditional sections are not evaluated, as for IPv6 above. A `Listen`
+  that is not `[address:]port` makes the whole list unknown, and Apache
+  is then taken to listen everywhere.
 - The shared addresses are not listed: nginx listens on every address,
   which also covers an address added later.
 - nginx listens on the same address families as Apache did (M-1). cPanel

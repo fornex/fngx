@@ -796,3 +796,29 @@ func TestHostnameM2(t *testing.T) {
 		t.Errorf("service subdomains with hostname cpanel.example.info: %v", a.Domains[0].ServiceSubdomains)
 	}
 }
+
+// A virtual host address that is not one of the server's (a restored
+// account, a removed address) is not taken as the domain's Apache
+// address, so nginx keeps Apache's own (A-1).
+func TestAccountForeignAddress(t *testing.T) {
+	root := copyTree(t)
+	p := filepath.Join(root, "var/cpanel/userdata/user1/shop.example.com")
+	data, err := os.ReadFile(p) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "var/cpanel/userdata/user1/shop.example.com", strings.Replace(string(data), "ip: 192.0.2.10", "ip: 198.51.100.50", 1))
+	a, err := open(t, root).Account(context.Background(), "user1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range a.Domains {
+		want := netip.MustParseAddr("192.0.2.10")
+		if d.Name == "shop.example.com" {
+			want = netip.Addr{}
+		}
+		if d.ApacheIP != want || d.IPs != nil || d.Err != nil {
+			t.Errorf("%s: ApacheIP %v IPs %v err %v, want %v", d.Name, d.ApacheIP, d.IPs, d.Err, want)
+		}
+	}
+}

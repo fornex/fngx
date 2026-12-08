@@ -52,7 +52,7 @@ const (
 // X-Forwarded-For (M-6): see local and cloudflare.
 func (s *Source) Server(ctx context.Context) (pipeline.ServerData, error) {
 	var sd pipeline.ServerData
-	ded, err := s.dedicatedAddrs(ctx)
+	ded, _, err := s.dedicatedAddrs(ctx)
 	if err != nil {
 		return sd, err
 	}
@@ -289,13 +289,13 @@ type listIPs struct {
 	} `json:"metadata"`
 }
 
-// dedicatedAddrs returns the dedicated addresses of the server, calling
-// whmapi1 once per Source.
-func (s *Source) dedicatedAddrs(ctx context.Context) ([]netip.Addr, error) {
+// dedicatedAddrs returns the dedicated addresses of the server and all
+// of its addresses, calling whmapi1 once per Source.
+func (s *Source) dedicatedAddrs(ctx context.Context) (ded, all []netip.Addr, err error) {
 	s.dedMu.Lock()
 	defer s.dedMu.Unlock()
 	if s.dedLoaded {
-		return s.dedicated, nil
+		return s.dedicated, s.addrs, nil
 	}
 	// A hung whmapi1 (for example during a cPanel update) must not hold
 	// the operation, and its lock, forever.
@@ -303,14 +303,14 @@ func (s *Source) dedicatedAddrs(ctx context.Context) ([]netip.Addr, error) {
 	defer cancel()
 	out, err := s.cfg.Run(ctx, s.cfg.WHMAPI, "--output=json", "listips")
 	if err != nil {
-		return nil, fmt.Errorf("cpanel: listips: %w", err)
+		return nil, nil, fmt.Errorf("cpanel: listips: %w", err)
 	}
-	ded, all, err := parseListIPs(out)
+	ded, all, err = parseListIPs(out)
 	if err != nil {
-		return nil, fmt.Errorf("cpanel: listips: %w", err)
+		return nil, nil, fmt.Errorf("cpanel: listips: %w", err)
 	}
 	s.dedicated, s.addrs, s.dedLoaded = ded, all, true
-	return ded, nil
+	return ded, all, nil
 }
 
 // parseListIPs returns the dedicated addresses and all addresses of the

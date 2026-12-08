@@ -438,16 +438,20 @@ type Result struct {
 	Warnings []string
 }
 
-// backendWarning returns a warning when d's Apache virtual host is on an
-// address Apache does not listen on, or "". A blocked domain is never
-// passed to Apache.
+// backendWarning returns a warning when d is passed to Apache, in proxy
+// or hybrid mode or for its service subdomains, and its Apache virtual
+// host is on an address Apache does not listen on, or "". A blocked
+// domain is never passed to Apache, and the HTTPS address only matters
+// with a certificate.
 func backendWarning(s *Server, d *Domain) string {
-	if s.Apache == nil || d.Settings.State.Blocked {
+	mode := d.Settings.Mode.Value
+	if s.Apache == nil || d.Settings.State.Blocked ||
+		mode != model.ModeProxy && mode != model.ModeHybrid && len(d.ServiceSubdomains) == 0 {
 		return ""
 	}
 	var parts []string
 	for _, ap := range []netip.AddrPort{s.Apache.HTTP, s.Apache.HTTPS} {
-		if !ap.IsValid() {
+		if !ap.IsValid() || ap == s.Apache.HTTPS && d.TLS == nil {
 			continue
 		}
 		if to, _, miss := backendAddr(s, ap, vhostAddrs(d)); miss.IsValid() {

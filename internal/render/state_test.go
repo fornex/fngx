@@ -216,4 +216,31 @@ func TestBackendBindNeeded(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
+
+	// The proxy_bind of one server block does not reach the next one.
+	two := fstest.MapFS{"proxy.conf.tmpl": {Data: []byte(`server {
+    listen 80;
+    server_name {{.Domain}};
+{{- template "firewall" (index .Servers 0)}}
+    proxy_bind {{(index .Servers 0).BackendBind}};
+    location / {
+        proxy_pass {{(index .Servers 0).Backend}};
+    }
+}
+server {
+    listen 81;
+    server_name {{.Domain}};
+{{- template "firewall" (index .Servers 0)}}
+    location / {
+        proxy_pass {{(index .Servers 0).Backend}};
+    }
+}
+`)}}
+	r, err := New(Config{Custom: two})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Domain(&s, &ded); err == nil || !strings.Contains(err.Error(), "proxy_bind 203.0.113.5") {
+		t.Errorf("second server block without proxy_bind: %v", err)
+	}
 }

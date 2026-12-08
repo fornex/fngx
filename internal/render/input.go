@@ -634,8 +634,12 @@ func (d *Domain) Validate(s *Server) error {
 			add(fmt.Errorf("address %s is not a server address", ip))
 		}
 	}
-	if d.ApacheIP.IsValid() {
-		add(checkAddr("apache address", d.ApacheIP))
+	if a := d.ApacheIP; a.IsValid() {
+		if err := checkAddr("apache address", a); err != nil {
+			add(err)
+		} else if a.IsLoopback() || a.IsMulticast() {
+			add(fmt.Errorf("apache address %s: must not be a loopback or multicast address", a))
+		}
 	}
 	if d.TLS != nil {
 		add(checkPath("certificate", d.TLS.Cert))

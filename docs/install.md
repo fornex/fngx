@@ -309,7 +309,9 @@ bandwidth and statistics), `REMOTE_ADDR` in scripts and `Require ip` or
   refused", 502). fngx reads the `Listen` lines: for such a domain it
   keeps Apache's own address, where Apache answers with its default page,
   and reports a warning that names the domain and the address
-  (`rebuild` output, the log); the same for the default server of such a
+  (`rebuild` output, the log) when the domain is passed to Apache: in
+  proxy and hybrid mode, or for its service subdomains, and for HTTPS
+  only with a certificate. The same for the default server of such a
   dedicated address. The fix is in Tweak Settings: `0.0.0.0` for the
   Apache ports.
 - The header is `X-Forwarded-For`. nginx appends the address it sees to
