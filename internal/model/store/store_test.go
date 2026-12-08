@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -538,5 +539,48 @@ func TestUserLayerRefusesState(t *testing.T) {
 	}
 	if err := s.SaveDomain("a.test", model.Settings{DomainState: model.DomainState{Blocked: &on}}); err != nil {
 		t.Errorf("SaveDomain with a state: %v", err)
+	}
+}
+
+// A renamed account's layer moves to the new name; a layer the new name
+// has already is kept, and the old one stays where it is.
+func TestRenameUser(t *testing.T) {
+	s := newStore(t)
+	hybrid, nginx := model.ModeHybrid, model.ModeNginx
+	if err := s.SaveUser("alice", model.Settings{Mode: &hybrid}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, aside, err := s.RenameUser("nobody", "carol"); moved || aside != "" || err != nil {
+		t.Errorf("no layer: %v, %q, %v", moved, aside, err)
+	}
+	if moved, aside, err := s.RenameUser("alice", "carol"); !moved || aside != "" || err != nil {
+		t.Fatalf("rename: %v, %q, %v", moved, aside, err)
+	}
+	if u, err := s.LoadUser("carol"); err != nil || u.Mode == nil || *u.Mode != hybrid {
+		t.Errorf("carol: %+v, %v", u, err)
+	}
+	if _, err := s.LoadUser("alice"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("alice: %v", err)
+	}
+	// A layer left by a removed account of the new name is moved aside;
+	// the store does not list it.
+	if err := s.SaveUser("dave", model.Settings{Mode: &nginx}); err != nil {
+		t.Fatal(err)
+	}
+	moved, aside, err := s.RenameUser("carol", "dave")
+	if !moved || err != nil || aside == "" {
+		t.Fatalf("onto an existing layer: %v, %q, %v", moved, aside, err)
+	}
+	if u, err := s.LoadUser("dave"); err != nil || u.Mode == nil || *u.Mode != hybrid {
+		t.Errorf("dave after the rename: %+v, %v", u, err)
+	}
+	if data, err := os.ReadFile(aside); err != nil || !strings.Contains(string(data), "nginx") { //nolint:gosec // test path
+		t.Errorf("aside %s: %q, %v", aside, data, err)
+	}
+	if users, err := s.ListUsers(); err != nil || !slices.Equal(users, []model.User{"dave"}) {
+		t.Errorf("users %v, %v", users, err)
+	}
+	if _, _, err := s.RenameUser("dave", "../x"); err == nil {
+		t.Error("invalid new name accepted")
 	}
 }

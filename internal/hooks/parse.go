@@ -37,6 +37,14 @@ type Entry struct {
 	// Reason says why the entry is full when the event is not of
 	// KindFull, for the journal.
 	Reason string `json:"reason,omitempty"`
+	// Rename is an account cPanel renamed (Event.Rename).
+	Rename *Rename `json:"rename,omitempty"`
+}
+
+// Rename is an account's old and new name.
+type Rename struct {
+	From model.User `json:"from"`
+	To   model.User `json:"to"`
 }
 
 type input struct {
@@ -83,6 +91,7 @@ func Parse(r io.Reader, now time.Time) (Entry, error) {
 		return e, nil
 	case ev.Kind == KindFull:
 		e.Full = true
+		e.Rename = rename(in.Data, ev.Rename)
 		return e, nil
 	}
 	if sd := ev.SubDomain; sd != nil {
@@ -137,6 +146,25 @@ func Parse(r io.Reader, now time.Time) (Entry, error) {
 	e.Domains = nil
 	e.Full, e.Reason = true, fmt.Sprintf("no valid %s in the event data", strings.Join(ev.Fields, " or "))
 	return e, nil
+}
+
+// rename returns the rename the event data name at the paths of r, or nil
+// when they are missing, invalid or the same name.
+func rename(data map[string]json.RawMessage, r *[2]string) *Rename {
+	if r == nil {
+		return nil
+	}
+	from, ok1 := field(data, r[0])
+	to, ok2 := field(data, r[1])
+	if !ok1 || !ok2 || from == to || from == "root" || to == "root" {
+		return nil
+	}
+	f, err1 := model.ParseUser(from)
+	t, err2 := model.ParseUser(to)
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	return &Rename{From: f, To: t}
 }
 
 // numbered returns the domains named by the top-level keys "<field>-<n>"

@@ -24,6 +24,8 @@ type Batch struct {
 	Events []string
 	// Reasons say why entries were full.
 	Reasons []string
+	// Renames are the accounts cPanel renamed, in the order of the events.
+	Renames []Rename
 }
 
 // Merge combines entries into one batch.
@@ -52,6 +54,9 @@ func Merge(items []Item) Batch {
 		}
 		if e.Reason != "" && !slices.Contains(b.Reasons, e.Reason) {
 			b.Reasons = append(b.Reasons, e.Reason)
+		}
+		if e.Rename != nil {
+			b.Renames = append(b.Renames, *e.Rename)
 		}
 	}
 	slices.Sort(b.Users)
@@ -112,7 +117,13 @@ type Drainer struct {
 	// removed anyway, since running the same batch again would most
 	// likely fail the same way, and the periodic reconcile retries.
 	Run func(ctx context.Context, b Batch) error
-	Log *slog.Logger
+	// Rename, when set, moves what the plugin keeps under an account's
+	// name to its new name before the batch is run, so the rebuild finds
+	// it there. Its error is logged and returned by Drain (the service
+	// fails, so the admin sees it), but does not stop the batch: the
+	// settings stay under the old name, where the admin finds them.
+	Rename func(ctx context.Context, r Rename) error
+	Log    *slog.Logger
 	// Sleep waits; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
 }
@@ -148,6 +159,14 @@ func (d *Drainer) Drain(ctx context.Context) (rounds int, err error) {
 		b := Merge(items)
 		d.Log.Info("hook batch", "entries", len(items), "events", b.Events,
 			"users", b.Users, "names", b.Names, "domains", b.Domains, "full", b.Full, "reasons", b.Reasons)
+		if d.Rename != nil {
+			for _, r := range b.Renames {
+				if err := d.Rename(ctx, r); err != nil {
+					d.Log.Error("account rename not followed", "from", string(r.From), "to", string(r.To), "error", err.Error())
+					errs = append(errs, fmt.Errorf("rename %s to %s: %w", r.From, r.To, err))
+				}
+			}
+		}
 		rerr := d.Run(ctx, b)
 		if ctx.Err() != nil {
 			return rounds, errors.Join(append(errs, rerr, ctx.Err())...)

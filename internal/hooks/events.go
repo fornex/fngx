@@ -58,6 +58,10 @@ type Event struct {
 	// SubDomain, when set, names the paths of a subdomain label and its
 	// parent domain; the subdomain is rebuilt by name, like Domains.
 	SubDomain *[2]string
+	// Rename, when set, names the paths of an account's old and new name:
+	// the account's own settings and client rules follow a rename
+	// (observed for Accounts::Modify: "user" and "newuser").
+	Rename *[2]string
 	// Numbered (KindName only): the event may instead name several values
 	// as "<field>-1", "<field>-2" and so on at the top of the data, the
 	// form of a repeated argument in cPanel's APIs (observed for
@@ -73,8 +77,11 @@ type Event struct {
 // not observed, its fields come from cPanel's documentation.
 var Events = []Event{
 	{Category: "Whostmgr", Name: "Accounts::Create", Kind: KindUser, Fields: []string{"user"}},
-	// modifyacct can rename the account and its main domain.
-	{Category: "Whostmgr", Name: "Accounts::Modify", Kind: KindFull},
+	// modifyacct can rename the account and its main domain. The data
+	// has the old name ("user"), the new one ("newuser", also when it is
+	// the same) and the new main domain ("DNS"), not the old one
+	// (observed, cPanel 134).
+	{Category: "Whostmgr", Name: "Accounts::Modify", Kind: KindFull, Rename: &[2]string{"user", "newuser"}},
 	{Category: "Whostmgr", Name: "Accounts::Remove", Kind: KindFull},
 	// "user" of these two events is the caller ("root"); the account is
 	// in "args".

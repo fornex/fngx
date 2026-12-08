@@ -77,6 +77,71 @@ func TestParseObserved(t *testing.T) {
 	}
 }
 
+// Accounts::Modify (observed): a full reconcile, and the rename when the
+// account got a new name.
+func TestParseModifyRename(t *testing.T) {
+	f, err := os.Open(filepath.Join("testdata", "whostmgr-modify.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	e, err := Parse(f, now)
+	if err != nil || !e.Full || e.Rename == nil || *e.Rename != (Rename{From: "user1", To: "user3"}) {
+		t.Fatalf("entry %+v, %v", e, err)
+	}
+	for name, data := range map[string]string{
+		"same name":   `{"user":"user1","newuser":"user1","DNS":"example.net"}`,
+		"no newuser":  `{"user":"user1"}`,
+		"bad name":    `{"user":"user1","newuser":"../x"}`,
+		"root":        `{"user":"root","newuser":"user1"}`,
+		"not strings": `{"user":1,"newuser":2}`,
+	} {
+		in := `{"context":{"category":"Whostmgr","event":"Accounts::Modify","stage":"post"},"data":` + data + `}`
+		e, err := Parse(strings.NewReader(in), now)
+		if err != nil || !e.Full || e.Rename != nil {
+			t.Errorf("%s: entry %+v, %v", name, e, err)
+		}
+	}
+	// Only the event that names a rename carries one.
+	in := `{"context":{"category":"Whostmgr","event":"Accounts::Remove","stage":"post"},"data":{"user":"user1","newuser":"user3"}}`
+	if e, _ := Parse(strings.NewReader(in), now); e.Rename != nil {
+		t.Errorf("Remove carries a rename: %+v", e)
+	}
+}
+
+// The drain moves renamed accounts, in the order of the events, before it
+// runs the batch; a failed move is logged and returned, and the batch
+// still runs.
+func TestDrainRename(t *testing.T) {
+	q := newQueue(t)
+	for i, r := range []Rename{{"a", "b"}, {"b", "c"}} {
+		if err := q.Add(Entry{Time: now.Add(time.Duration(i) * time.Second), Event: "Whostmgr::Accounts::Modify", Full: true, Rename: &r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log []string
+	d := &Drainer{
+		Queue: q, Log: slog.New(slog.DiscardHandler),
+		Rename: func(_ context.Context, r Rename) error {
+			log = append(log, "rename "+string(r.From)+">"+string(r.To))
+			if r.From == "b" {
+				return errors.New("disk full")
+			}
+			return nil
+		},
+		Run: func(_ context.Context, b Batch) error {
+			log = append(log, fmt.Sprintf("run full=%t", b.Full))
+			return nil
+		},
+	}
+	if _, err := d.Drain(context.Background()); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("drain error %v, want the failed rename", err)
+	}
+	if want := []string{"rename a>b", "rename b>c", "run full=true"}; !slices.Equal(log, want) {
+		t.Errorf("calls %v, want %v", log, want)
+	}
+}
+
 // Anything unexpected becomes a full reconcile, never a lost change.
 func TestParseFallsBackToFull(t *testing.T) {
 	tests := map[string]string{
@@ -218,6 +283,28 @@ func TestQueueFull(t *testing.T) {
 	full := slices.IndexFunc(items, func(it Item) bool { return it.Entry.Full })
 	if len(items) != MaxEntries+1 || full < 0 || !strings.HasSuffix(items[full].Name, "-full.json") {
 		t.Errorf("%d items, full entry at %d", len(items), full)
+	}
+	// A rename is kept as an entry of its own: a full reconcile could not
+	// recover the old name.
+	for _, it := range items {
+		if err := os.Remove(filepath.Join(q.Dir, it.Name)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	for i := range MaxEntries {
+		if err := os.WriteFile(filepath.Join(q.Dir, fmt.Sprintf("%05d.json", i)), []byte(`{"users":["user1"]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := Rename{From: "user1", To: "user3"}
+	if err := q.Add(Entry{Time: now, Event: "Whostmgr::Accounts::Modify", Full: true, Rename: &r}); err != nil {
+		t.Fatal(err)
+	}
+	if items, err = q.Take(); err != nil {
+		t.Fatal(err)
+	}
+	if b := Merge(items); len(b.Renames) != 1 || b.Renames[0] != r {
+		t.Errorf("renames in a full queue: %v", b.Renames)
 	}
 }
 

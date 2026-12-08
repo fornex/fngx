@@ -19,8 +19,11 @@ import (
 	"time"
 
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/hooks"
 	"github.com/fornex/fngx/internal/install"
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -290,6 +293,9 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 			// failed after every cPanel action.
 			return err
 		},
+		Rename: func(ctx context.Context, r hooks.Rename) error {
+			return renameAccount(ctx, &f.p, r, logger)
+		},
 	}
 	rounds, err := d.Drain(ctx)
 	if err != nil {
@@ -396,4 +402,41 @@ func (f *reconcileFlags) print(w io.Writer, rep *pipeline.Report) {
 		fmt.Fprintf(w, "  %-11s %s\n", "registered", d)
 	}
 	printReport(w, rep)
+}
+
+// renameAccount moves the account's settings layer and client rules to
+// its new name (docs/hooks.md), under the settings lock, so that no change
+// from WHM or cPanel lands between the checks and the moves. Data the new
+// name has already (a removed account's) is moved aside first and logged.
+func renameAccount(ctx context.Context, p *paths, r hooks.Rename, log *slog.Logger) error {
+	st, err := store.Open(p.settings)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	unlock, err := apply.Lock(ctx, filepath.Join(p.settings, pipeline.LockName))
+	if err != nil {
+		return fmt.Errorf("settings lock: %w", err)
+	}
+	defer func() { _ = unlock() }()
+	var errs []error
+	for _, m := range []struct {
+		what string
+		move func(from, to model.User) (bool, string, error)
+	}{
+		{"settings", st.RenameUser},
+		{"client rules", clientrules.Open(clientRulesRoot(p)).RenameUser},
+	} {
+		moved, aside, err := m.move(r.From, r.To)
+		if aside != "" {
+			log.Warn("account renamed: "+m.what+" of a removed account with the new name moved aside", "to", string(r.To), "aside", aside)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", m.what, err))
+			continue
+		}
+		if moved {
+			log.Info("account renamed: "+m.what+" moved", "from", string(r.From), "to", string(r.To))
+		}
+	}
+	return errors.Join(errs...)
 }
