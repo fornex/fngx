@@ -33,7 +33,10 @@ func (in *Installer) whmSteps(ctx context.Context, t *txn) error {
 		return err
 	}
 	// As for the cPanel section: an upgrade that fails after registering
-	// changed files registers the old ones again once they are back.
+	// changed files registers the old ones again once they are back. That
+	// needs the old AppConfig file; without one (removed by hand) the
+	// rollback leaves the new registration rather than fail on it.
+	hadAppConfig := exists(in.sys, in.p.WHMAppConfig)
 	reregistered := false
 	t.onRollback("register the WHM plugin again", func(ctx context.Context) error {
 		_, err := in.sys.Run(ctx, in.p.RegisterAppConfig, in.p.WHMAppConfig)
@@ -56,7 +59,7 @@ func (in *Installer) whmSteps(ctx context.Context, t *txn) error {
 		if registered && !changed {
 			return nil, nil
 		}
-		reregistered = registered
+		reregistered = registered && hadAppConfig
 		if _, err := in.sys.Run(ctx, in.p.RegisterAppConfig, in.p.WHMAppConfig); err != nil {
 			return nil, err
 		}

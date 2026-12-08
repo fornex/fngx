@@ -48,7 +48,9 @@ func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 	// An upgrade that registers the changed files again and then fails
 	// puts the old files back; this registers them again too, so cPanel
 	// keeps the item of the version left installed. It runs after the
-	// undos of the writes below.
+	// undos of the writes below. It needs the old install.json; without
+	// one (removed by hand) the new registration stays.
+	hadInstallJSON := exists(in.sys, path.Join(in.p.CPanelPlugin, "install.json"))
 	reregistered := false
 	t.onRollback("register the cPanel section again", func(ctx context.Context) error {
 		_, err := in.sys.Run(ctx, in.p.InstallPlugin, in.p.CPanelPlugin, "--theme="+plugin.Theme)
@@ -75,7 +77,7 @@ func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 			// An earlier install registered the section; the item keeps
 			// its id, page and icon. On undo the old files are registered
 			// again (above).
-			reregistered = true
+			reregistered = hadInstallJSON
 			if _, err := in.sys.Run(ctx, in.p.InstallPlugin, in.p.CPanelPlugin, "--theme="+plugin.Theme); err != nil {
 				return nil, err
 			}

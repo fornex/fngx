@@ -118,15 +118,72 @@ func TestInstallCPanelUpgradeRollbackRegistersOld(t *testing.T) {
 	}
 }
 
-// A rollback with nothing registered again does not mention it.
+// A rollback with nothing registered again does not mention it: a first
+// install, and an upgrade whose files did not change.
 func TestInstallRollbackQuietWithoutReregistration(t *testing.T) {
-	r := newRig(t)
-	r.srv.fail["install_plugin"] = -1
-	if _, err := r.installer(t).Install(ctx); err == nil {
-		t.Fatal("install succeeded")
+	quiet := func(t *testing.T, r *rig) {
+		t.Helper()
+		for _, w := range []string{"<== undo: register the cPanel section again", "<== undo: register the WHM plugin again"} {
+			if strings.Contains(r.out.String(), w) {
+				t.Errorf("%q in the output:\n%s", w, r.out)
+			}
+		}
 	}
-	if strings.Contains(r.out.String(), "again") {
-		t.Errorf("re-registration on a first install's rollback:\n%s", r.out)
+	t.Run("first install", func(t *testing.T) {
+		r := newRig(t)
+		r.srv.fail["install_plugin"] = -1
+		if _, err := r.installer(t).Install(ctx); err == nil {
+			t.Fatal("install succeeded")
+		}
+		quiet(t, r)
+	})
+	t.Run("unchanged upgrade", func(t *testing.T) {
+		r := newRig(t)
+		in := r.installer(t)
+		if _, err := in.Install(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.out.Reset()
+		r.srv.fail["iptables -w -S FNGX-APACHE"] = -1
+		if _, err := in.Install(ctx); err == nil {
+			t.Fatal("install succeeded with the firewall step failing")
+		}
+		quiet(t, r)
+	})
+}
+
+// An upgrade whose old registration file was removed by hand does not try
+// to register it again on rollback: the rollback completes and keeps the
+// new registration.
+func TestInstallUpgradeRollbackWithoutOldFiles(t *testing.T) {
+	r := newRig(t)
+	in := r.installer(t)
+	if _, err := in.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p := DefaultPaths()
+	if err := r.srv.Remove(p.WHMAppConfig); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.srv.Remove(path.Join(p.CPanelPlugin, "install.json")); err != nil {
+		t.Fatal(err)
+	}
+	r.out.Reset()
+	r.srv.fail["iptables -w -S FNGX-APACHE"] = -1
+	_, err := in.Install(ctx)
+	if err == nil {
+		t.Fatal("install succeeded with the firewall step failing")
+	}
+	if strings.Contains(err.Error(), "rollback incomplete") {
+		t.Errorf("rollback incomplete: %v\n%s", err, r.out)
+	}
+	for _, w := range []string{"<== undo: register the cPanel section again", "<== undo: register the WHM plugin again"} {
+		if strings.Contains(r.out.String(), w) {
+			t.Errorf("%q with the old file missing:\n%s", w, r.out)
+		}
+	}
+	if !r.srv.has(p.WHMRegistered) {
+		t.Error("the WHM registration was removed")
 	}
 }
 

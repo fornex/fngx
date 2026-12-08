@@ -138,3 +138,49 @@ func TestUninstallRemovesWHMPlugin(t *testing.T) {
 		t.Errorf("unregister_appconfig ran %d times after two uninstalls, want 1", n)
 	}
 }
+
+// A directory that existed before a failed first install stays, even
+// when empty.
+func TestInstallRollbackKeepsExistingDirs(t *testing.T) {
+	r := newRig(t)
+	dirs := []string{path.Dir(plugin.IconPath()), path.Dir(path.Dir(plugin.CGIPath()))}
+	for _, d := range dirs {
+		if r.srv.has(d) {
+			continue
+		}
+		if err := r.srv.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Empty them, so that only the record of what existed keeps them.
+	for _, d := range dirs {
+		entries, err := os.ReadDir(filepath.Join(r.srv.Root, d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Skipf("%s is not empty in the fake server", d)
+		}
+	}
+	r.srv.fail["register_appconfig"] = -1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded")
+	}
+	for _, d := range dirs {
+		if !r.srv.has(d) {
+			t.Errorf("existing directory %s removed by the rollback", d)
+		}
+	}
+}
+
+// A write that fails after creating the parent directories removes them.
+func TestInstallFailedWriteRemovesDirs(t *testing.T) {
+	r := newRig(t)
+	r.srv.writeFail = map[string]bool{plugin.CGIPath(): true}
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded with a write failing")
+	}
+	if d := path.Dir(plugin.CGIPath()); r.srv.has(d) {
+		t.Errorf("directory %s left behind after the failed write", d)
+	}
+}

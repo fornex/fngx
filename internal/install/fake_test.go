@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -50,6 +51,9 @@ type fakeServer struct {
 	// fail makes a command fail: key is the command line, value how many
 	// more calls fail (-1: always).
 	fail map[string]int
+	// writeFail makes WriteFile of these paths fail after it created the
+	// parent directories, as a full disk would.
+	writeFail map[string]bool
 	// skip lets that many matching calls succeed before fail applies.
 	skip  map[string]int
 	calls []string
@@ -309,6 +313,18 @@ func (s *fakeServer) restartHTTPD() error {
 // server showed it right after set_tweaksetting.
 func fakeQueue(deferred ...string) string {
 	return `["TaskQueue","3",{"nextid":5266,"waiting_queue":[],"processing_queue":[],"max_running":"10","deferral_queue":[` + strings.Join(deferred, ",") + `],"def_task_to":60}]`
+}
+
+// WriteFile fails for the paths in writeFail once the parent directories
+// exist.
+func (s *fakeServer) WriteFile(p string, data []byte, perm fs.FileMode) error {
+	if s.writeFail[p] {
+		if err := s.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		return fmt.Errorf("write %s: no space left on device", p)
+	}
+	return s.Host.WriteFile(p, data, perm)
 }
 
 // ReadFile reads queueprocd's queue as time passes: each read is a moment

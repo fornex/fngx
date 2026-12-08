@@ -1039,7 +1039,8 @@ func (in *Installer) writeFile(_ context.Context, p string, data []byte, perm fs
 		return err
 	}
 	if err := in.sys.WriteFile(p, data, perm); err != nil {
-		return nil, err
+		// The directories may have been created before the write failed.
+		return nil, errors.Join(err, in.removeEmptyDirs(created))
 	}
 	return undo, nil
 }
@@ -1281,7 +1282,7 @@ func (in *Installer) removeEmptyDirs(dirs []string) error {
 	for _, d := range dirs {
 		if err := in.sys.Remove(d); errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
 			return nil
-		} else if err != nil {
+		} else if err != nil && !isNotExist(err) {
 			return err
 		}
 	}
