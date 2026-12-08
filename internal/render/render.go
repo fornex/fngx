@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"path"
 	"slices"
 	"sort"
@@ -431,8 +432,54 @@ type Result struct {
 	// domains on the same address nginx accepts that with a "conflicting
 	// server name" warning and only one of the server blocks gets the name
 	// (assumption: the first in file order; the warning names that domain
-	// first).
+	// first). It also lists the domains and dedicated addresses whose
+	// Apache virtual host is on an address Apache does not listen on
+	// (backendAddr): they are passed to Apache's own address.
 	Warnings []string
+}
+
+// backendWarning returns a warning when d is passed to Apache, in proxy
+// or hybrid mode or for its service subdomains, and its Apache virtual
+// host is on an address Apache does not listen on, or "". A blocked
+// domain is never passed to Apache, and the HTTPS address only matters
+// with a certificate.
+func backendWarning(s *Server, d *Domain) string {
+	mode := d.Settings.Mode.Value
+	if s.Apache == nil || d.Settings.State.Blocked ||
+		mode != model.ModeProxy && mode != model.ModeHybrid && len(d.ServiceSubdomains) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, ap := range []netip.AddrPort{s.Apache.HTTP, s.Apache.HTTPS} {
+		if !ap.IsValid() || ap == s.Apache.HTTPS && d.TLS == nil {
+			continue
+		}
+		if to, _, miss := backendAddr(s, ap, vhostAddrs(d)); miss.IsValid() {
+			parts = append(parts, fmt.Sprintf("%s (passed to %s instead)", miss, to))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("domain %q: Apache does not listen on the address of its virtual host, so Apache cannot serve it: %s",
+		d.Name, strings.Join(parts, ", "))
+}
+
+// defaultWarnings returns a warning for every dedicated address Apache
+// does not listen on: requests with an unknown name there go to Apache's
+// own address.
+func defaultWarnings(s *Server) []string {
+	if s.Apache == nil {
+		return nil
+	}
+	var out []string
+	for _, ip := range sortedAddrs(s.Dedicated) {
+		if to, _, miss := backendAddr(s, s.Apache.HTTP, []netip.Addr{ip}); miss.IsValid() {
+			out = append(out, fmt.Sprintf("dedicated address %s: Apache does not listen on %s; requests for unknown names there are passed to %s instead",
+				ip, miss, to))
+		}
+	}
+	return out
 }
 
 // All renders the complete configuration: common files and every domain.
@@ -459,6 +506,7 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 	})
 
 	res := &Result{Change: apply.Change{Common: common, Units: make([]apply.Unit, 0, len(domains))}}
+	res.Warnings = defaultWarnings(s)
 	owner := make(map[model.Domain]model.Domain, len(domains)*2)
 	// hostname.conf comes before vhosts/*.conf, so nginx gives it a name
 	// both have (M-2).
@@ -499,6 +547,9 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 			continue
 		}
 		res.Change.Units = append(res.Change.Units, u)
+		if w := backendWarning(s, d); w != "" {
+			res.Warnings = append(res.Warnings, w)
+		}
 		if h != "" {
 			hashes[h] = d.Name
 		}

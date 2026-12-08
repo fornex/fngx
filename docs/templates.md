@@ -449,7 +449,10 @@ address) the main file defines a default server
 
 - HTTP: requests for unknown names go to Apache if there is one (so names
   that only Apache knows keep working), otherwise nginx closes the
-  connection (`return 444`).
+  connection (`return 444`). On a dedicated address they go to Apache on
+  that address, with `proxy_bind` to Apache's main address, when Apache
+  listens there ([install.md](install.md), "Visitor address in
+  Apache").
 - HTTPS: the handshake is rejected (`ssl_reject_handshake on`,
   [ssl module](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_reject_handshake)),
   so no domain's certificate is shown for a foreign name.
@@ -740,7 +743,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].CertVersion` | string | Hash of the certificate file, empty when unknown (HTTPS only). The `tls` helper writes it as a comment, so a renewed certificate changes the configuration and nginx reloads. A custom template that does not call `tls` should write it too. |
 | `.Servers[].Backend` | Arg or nil | Apache URL for `proxy_pass` (proxy and hybrid). |
 | `.Servers[].BackendTLS` | bool | The backend URL is `https://`; needs `proxy_ssl_server_name on` and `proxy_ssl_name $host`. |
-| `.Servers[].BackendBind` | Arg or nil | Source address for `proxy_bind`. Set when the backend is the domain's dedicated address: cPanel binds that domain's Apache virtual host to it, and Apache trusts `X-Forwarded-For` only from its main address. A block that passes requests to such a backend without `proxy_bind` to this address is refused; the `proxy` helper writes it. |
+| `.Servers[].BackendBind` | Arg or nil | Source address for `proxy_bind`. Set when the backend is the address of the domain's Apache virtual host and not Apache's main address (a dedicated address, a reseller's shared address): cPanel binds the virtual host to it, and Apache trusts `X-Forwarded-For` only from its main address. A block that passes requests to such a backend without this `proxy_bind` in effect is refused. The check follows nginx's inheritance: a `proxy_bind` in the enclosing location or at server level counts, unless a block in between sets another one (`proxy_bind off` included); a `proxy_bind` in an included file is not seen. The `proxy` helper writes it. |
 | `.Servers[].AdminRewrite` | Arg or nil | Include path of the admin rewrite file for this scheme. |
 | `.Servers[].AdminInclude` | Arg or nil | Include path of the admin include file for this scheme. |
 | `.Servers[].ClientRules` | Arg or nil | Include path of the client rules (same file for both schemes). |
@@ -802,7 +805,9 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Defaults[].TLS` | bool | HTTPS default server. |
 | `.Defaults[].Listen` | Arg | `address:port`. |
 | `.Defaults[].QUIC` | Arg or nil | Same address for `listen ... quic reuseport`. |
-| `.Apache` | Arg or nil | Apache URL for the HTTP default servers. |
+| `.Defaults[].Apache` | Arg or nil | Apache URL of an HTTP default server: `.Apache`, or for a dedicated address Apache on that address when Apache listens there. |
+| `.Defaults[].Bind` | Arg or nil | `proxy_bind` address for `.Defaults[].Apache`, set when it is a dedicated address. |
+| `.Apache` | Arg or nil | Apache URL for the HTTP default servers of the shared addresses. |
 | `.Local[]` | list of Arg | Networks of this server, Apache's addresses included (M-6). |
 | `.Cloudflare[]` | list of Arg | Cloudflare networks Apache trusts (M-6). |
 | `.ModSecModule` | Arg or nil | ModSecurity module for `load_module`, while the server allows ModSecurity and a rule set is installed (S-1, S-3). |

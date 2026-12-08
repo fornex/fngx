@@ -175,22 +175,33 @@ func checkBackendBind(out []byte, v *VhostData) error {
 	if len(bind) == 0 {
 		return nil
 	}
-	stmts, _, err := scanConf(string(out))
+	var parents []int
+	stmts, _, err := scanConfBlocks(string(out), nil, &parents)
 	if err != nil {
 		return fmt.Errorf("cannot check proxy_bind: %w", err)
 	}
 	bound := map[int]string{}
 	for _, st := range stmts {
-		if len(st.words) == 2 && st.words[0] == "proxy_bind" {
+		if len(st.words) >= 2 && st.words[0] == "proxy_bind" {
 			bound[st.owner] = st.words[1]
 		}
+	}
+	// effective is the proxy_bind of owner o as nginx inherits it: its
+	// own, or else that of the enclosing block (location, server).
+	effective := func(o int) string {
+		for ; o >= 0; o = parents[o] {
+			if a, ok := bound[o]; ok {
+				return a
+			}
+		}
+		return ""
 	}
 	for _, st := range stmts {
 		if len(st.words) != 2 || st.words[0] != "proxy_pass" {
 			continue
 		}
 		for url, addr := range bind {
-			if (st.words[1] == url || strings.HasPrefix(st.words[1], url+"/")) && bound[st.owner] != addr {
+			if (st.words[1] == url || strings.HasPrefix(st.words[1], url+"/")) && effective(st.owner) != addr {
 				return fmt.Errorf("a block passes requests to %s without \"proxy_bind %s\" (use the \"proxy\" helper, docs/templates.md)", url, addr)
 			}
 		}

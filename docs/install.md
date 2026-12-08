@@ -287,18 +287,33 @@ bandwidth and statistics), `REMOTE_ADDR` in scripts and `Require ip` or
   other host can hand Apache an address; the programs of the accounts on
   the same server are kept from it as described in "Programs on the
   server" below.
-- A domain on a dedicated address has its Apache virtual host on that
+- A domain on another address than the main one (a dedicated address,
+  or a reseller's shared address) has its Apache virtual host on that
   address, so nginx passes it there, with Apache's port. With only the
-  destination changed, the connection would leave from the dedicated
-  address, which Apache does not trust; the vhost therefore sets
-  `proxy_bind` to Apache's address, and the trusted proxy stays one
-  address whatever addresses WHM adds later. Not covered yet: the default
-  server of a dedicated address (a request by bare address or an unknown
-  name) still goes to Apache's main address; a domain on a shared
-  address other than the main one (a reseller's) is passed to the main
-  address too; and an Apache whose `apache_port` names one address rather
-  than `0.0.0.0` listens only there, so a dedicated domain would get 502
-  instead of the 404 it got before.
+  destination changed, the connection would leave from that address,
+  which Apache does not trust; the vhost therefore sets `proxy_bind` to
+  Apache's address, and the trusted proxy stays one address whatever
+  addresses WHM adds later. The default server of a dedicated address (a
+  request by bare address or an unknown name) passes to Apache on that
+  address in the same way, so the visitor gets what Apache answered there
+  before nginx: the first virtual host on it. The shared default server
+  still passes to the main address: nginx listens on every shared address
+  with one socket, and a default server for one of them would take that
+  address away from the shared domains' server blocks
+  ([request processing](https://nginx.org/en/docs/http/request_processing.html)).
+- This needs Apache to listen on the domain's address. With
+  `apache_port` set to the main address instead of `0.0.0.0`, cPanel has
+  Apache listen on that address and `127.0.0.1` only, while the virtual
+  hosts of other addresses stay bound to them, so Apache cannot serve
+  those domains at all (on the test server nginx got "connection
+  refused", 502). fngx reads the `Listen` lines: for such a domain it
+  keeps Apache's own address, where Apache answers with its default page,
+  and reports a warning that names the domain and the address
+  (`rebuild` output, the log) when the domain is passed to Apache: in
+  proxy and hybrid mode, or for its service subdomains, and for HTTPS
+  only with a certificate. The same for the default server of such a
+  dedicated address. The fix is in Tweak Settings: `0.0.0.0` for the
+  Apache ports.
 - The header is `X-Forwarded-For`. nginx appends the address it sees to
   the one the visitor sent ([templates.md](templates.md), "Requests to
   Apache"), and mod_remoteip reads the list from the right and stops at

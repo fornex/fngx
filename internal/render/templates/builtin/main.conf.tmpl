@@ -98,7 +98,7 @@ http {
     # Default servers: requests whose Host matches no domain. HTTPS
     # handshakes without a known name are rejected so that no domain's
     # certificate is shown for a foreign name.
-{{- range .Defaults}}
+{{- range $d := .Defaults}}
 {{- if .TLS}}
     server {
         listen {{.Listen}} ssl default_server;
@@ -111,9 +111,12 @@ http {
     server {
         listen {{.Listen}} default_server;
         include firewall/server.conf;
-{{- with $.Apache}}
+{{- with .Apache}}
         location / {
             proxy_pass {{.}};
+{{- with $d.Bind}}
+            proxy_bind {{.}};
+{{- end}}
             include {{"snippets/proxy.conf" | q}};
         }
 {{- else}}

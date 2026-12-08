@@ -32,7 +32,7 @@ otherwise.
 | Server's own name | `/proc/sys/kernel/hostname` | Observed (matches `ServerName` of `httpd.conf`) |
 | Certificate of the hostname | `/var/cpanel/ssl/cpanel/mycpanel.pem`, else `cpanel.pem` (key and chain in one file) | Observed in `httpd.conf` and cPanel's template `ea4_main.default`; support article ([mycpanel.pem](https://support.cpanel.net/hc/en-us/articles/8942075146007)) |
 | Service subdomains on | `proxysubdomains`, `autodiscover_proxy_subdomains` in `/var/cpanel/cpanel.config` (default on) | Keys documented ([cpanel.config](https://docs.cpanel.net/knowledge-base/cpanel-product/the-cpanel-config-file/)); which names Apache answers observed (below) |
-| IPv6 listening | `Listen` lines of `/etc/apache2/conf/httpd.conf`; `/proc/net/if_inet6` for a `Listen` without address | Observed; directive [Listen](https://httpd.apache.org/docs/2.4/mod/mpm_common.html#listen) |
+| IPv6 listening, Apache's addresses | `Listen` lines of `/etc/apache2/conf/httpd.conf`; `/proc/net/if_inet6` for a `Listen` without address | Observed; directive [Listen](https://httpd.apache.org/docs/2.4/mod/mpm_common.html#listen) |
 
 ### Domains
 
@@ -57,7 +57,33 @@ otherwise.
 ### Addresses
 
 - `Dedicated` lists the addresses `listips` marks dedicated. A domain
-  whose virtual host `ip` is one of them listens only there.
+  whose virtual host `ip` is one of them listens only there. `listips`
+  marks every address dedicated except the main one and those a reseller
+  uses as its shared address (`whmapi1 setresellermainip`, recorded in
+  `/var/cpanel/mainips/<reseller>`): on the test server two added
+  addresses were both dedicated until one became a reseller's shared
+  address (observed, 8 December 2026).
+- The virtual host `ip` is the domain's Apache address (`ApacheIP`),
+  dedicated or shared: cPanel writes `<VirtualHost <ip>:<port>>` for it
+  in `httpd.conf`, for a reseller's shared address too, and Apache on
+  that address answers every name with that site and nothing else
+  (observed). nginx passes the domain to Apache there
+  ([install.md](install.md), "Visitor address in Apache (M-6)"). An
+  address `listips` does not list (left in the userdata by a restored
+  account or a removed address) is not taken, so that no visitor is sent
+  to another host; such a domain goes to Apache's own address.
+- Apache's addresses are the `Listen` lines of `httpd.conf`, so that a
+  domain is passed to Apache on its own address only when Apache listens
+  there. With `apache_port=0.0.0.0:9080` cPanel writes `Listen
+  0.0.0.0:9080` and `Listen [::]:9080`; with `apache_port=<main
+  address>:9080` it writes `Listen <main address>:9080`, `Listen
+  127.0.0.1:9080` and `Listen [::]:9080` (observed; the same for
+  `apache_ssl_port`). A comment cPanel writes there says that with Apache
+  reserved addresses every other address gets a `Listen` line instead
+  (not tried). Only `httpd.conf` is read, not the files it includes, and
+  conditional sections are not evaluated, as for IPv6 above. A `Listen`
+  that is not `[address:]port` makes the whole list unknown, and Apache
+  is then taken to listen everywhere.
 - The shared addresses are not listed: nginx listens on every address,
   which also covers an address added later.
 - nginx listens on the same address families as Apache did (M-1). cPanel
@@ -201,10 +227,6 @@ in that search, the domain fails instead of being removed.
 - **PHP version and PHP-FPM sockets** come from the plugin's own pools
   ([php-fpm.md](php-fpm.md)); the version a domain inherits comes from WHM
   API 1 `php_get_vhost_versions`, not from these files.
-- **Domains on a dedicated address in proxy and hybrid mode.** Their Apache
-  virtual host listens on the dedicated address, while nginx connects to
-  the server-wide Apache address. The generator needs a per-domain Apache
-  address first.
 
 ## Speed
 

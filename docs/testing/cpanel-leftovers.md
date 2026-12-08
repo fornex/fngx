@@ -119,16 +119,14 @@ Times are from the command to the new configuration being live.
   and a rule already removed for the domain shows "Removed for DOMAIN" in
   place of the button (PR #63).
 - A file in `/etc/fngx/settings/users/` with a `.json` suffix makes
-  `fngx status` fail; account files have no suffix. Left as a follow-up.
+  `fngx status` fail; account files have no suffix. Fixed in PR #70 (see
+  "Dedicated and other addresses" below).
 
 ## Follow-ups
 
 - Settings of a changed main domain stay under the old domain name; the
   `Accounts::Modify` `pre` stage may give the old name (not checked).
-- Dedicated addresses (PR #66): the default server of a dedicated address
-  and domains on shared addresses other than the main one still go to
-  Apache's main address; with an Apache whose `apache_port` names one
-  address, a dedicated domain gets 502 (404 before).
+- Dedicated addresses (PR #66): closed by PR #68, see below.
 - Team Manager and limited API tokens, on a licence with `teams`.
 - `AutoSSL::installssl`, on a domain with public DNS.
 
@@ -161,3 +159,86 @@ the test files on the server were deleted.
 What a rollback cannot undo: the cPanel and EasyApache 4 update by
 `upcp` and the `httpd.conf` that came with it. The ModSecurity audit log
 keeps the entry of the part H test.
+
+## Dedicated and other addresses (8 December 2026, later)
+
+The cases left after PR #66, checked on the same server with the build
+of PR #68. For the test, two addresses were added with `whmapi1 addips`,
+and two accounts were created. One account was moved to the first
+address with `whmapi1 setsiteip`. The other was made a reseller, given
+the second address as its shared address (`whmapi1 setresellermainip`),
+and moved to that address.
+
+| Item | Result |
+| --- | --- |
+| How cPanel builds the vhost of a domain on a shared address other than the main one | Checked: bound to that address, like a dedicated one |
+| 1. Default server of a dedicated address | Fixed in PR #68, checked |
+| 2. Domain on a reseller's shared address | Fixed in PR #68, checked |
+| 3. `apache_port` with a specific address | Fixed in PR #68 (warning, no 502), checked |
+| 4. `proxy_bind` at server level in a custom template | Fixed in PR #68 (inheritance followed), unit tests |
+| Stray file in `settings/users` and `fngx status` | Fixed in PR #70, checked |
+
+- **Addresses.** `listips` marked both added addresses `dedicated: 1`.
+  Once the second became a reseller's shared address, it showed
+  `dedicated: 0`. After `setsiteip`, `httpd.conf` had both virtual hosts
+  bound to their own address (`<VirtualHost <address>:9080>` and
+  `:9443`). On either address Apache answered every name, the unknown
+  one included, with that account's site. On the main address it
+  answered unknown names with the server's default page. After a later
+  `httpd.conf` rebuild, the reseller's shared address also got a
+  default virtual host of the server's hostname before the account's.
+- **1.** With the build of PR #66, a request for an unknown name on the
+  dedicated address got the main address's default page. With PR #68 it
+  got the account's site, as Apache gives on that address.
+- **2.** With PR #66, the domain on the reseller's address got the
+  default page over HTTP and HTTPS. With PR #68 it got its own site. The
+  domain also answers on the main address, because nginx listens on
+  every shared address. Unknown names on that address still go to the
+  main address (docs/install.md says why).
+- **Visitor address.** PHP's `REMOTE_ADDR` was the real client address
+  for requests through nginx to both accounts and to the dedicated
+  default server. A spoofed `X-Forwarded-For` was ignored.
+- **3.** With `apache_port` and `apache_ssl_port` set to the main address,
+  cPanel wrote `Listen <main>:9080`, `Listen 127.0.0.1:9080` and
+  `Listen [::]:9080`, and the same for 9443. The vhosts stayed on their
+  addresses. With PR #66 the dedicated domain got 502 over HTTP and
+  HTTPS ("connection refused"). With PR #68 it got Apache's default page,
+  and `fngx rebuild all` printed one warning for the dedicated address
+  and one per domain, each naming the address Apache does not listen on.
+  Apache's graceful restart after the change of `apache_ssl_port` failed
+  with "Address already in use" for `<main>:9443` and Apache stopped. A
+  full stop and start was needed, here and when going back to `0.0.0.0`.
+- **4.** Unit tests only: a custom template with `proxy_bind` at server
+  level is accepted. One with `proxy_bind off` or another address in the
+  location, or without `proxy_bind` in a second server block, is refused.
+- **Stray file.** With a `<account>.json` file in `settings/users`, `fngx status` of
+  the main build printed a settings error. The build of PR #70 printed
+  the counts and an `ignored:` line.
+
+Not checked: Apache reserved addresses, for which cPanel's comment in
+`httpd.conf` says every other address gets its own `Listen` line; IPv6
+dedicated addresses; visitors from another host.
+
+Rollback: the state was recorded first (binary, `/etc/fngx`,
+`/var/lib/fngx`, hooks, feature lists, nginx configuration,
+`cpanel.config`, `listips`, userdata, `fngx respdiff` snapshot). Then:
+
+- the test accounts and both addresses were removed;
+- the Apache ports were set back to `0.0.0.0` and `httpd.conf` rebuilt,
+  which removed the leftover virtual host of the reseller's address;
+- Apache was restarted;
+- the previous binary and its configuration were put back.
+
+Compared with the record, these were the same:
+
+- the files of the live nginx configuration;
+- the plugin's hook registrations (22, same entries);
+- the feature lists, the account list, `userdomains`;
+- `cpanel.config` and `listips`;
+- the binary (SHA-256);
+- `fngx respdiff compare`: 4 of 4 answers identical.
+
+`httpd.conf` has the same `Listen` lines and virtual hosts on the same
+lines as before, but its MD5 differs. Its content before the test was
+not saved, so the difference was not found. cPanel's userdata caches and
+the ModSecurity hit database keep traces of the test.

@@ -4,6 +4,7 @@ package render
 
 import (
 	"net/netip"
+	"strconv"
 	"testing"
 
 	"github.com/fornex/fngx/internal/model"
@@ -252,6 +253,38 @@ var cases = []renderCase{
 		d.ServiceSubdomains = []model.Domain{"cpanel.addon.example"}
 		return s, d
 	}},
+	// A shared address other than the main one (a reseller's shared
+	// address): nginx listens on every address, Apache gets the domain on
+	// the address of its virtual host.
+	{"proxy-shared-other-address", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		main := netip.MustParseAddr("203.0.113.5")
+		s.Apache = &Apache{
+			HTTP: netip.AddrPortFrom(main, e.apache.Port()), HTTPS: netip.AddrPortFrom(main, e.apacheTLS.Port()),
+			Listen: []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:" + strconv.Itoa(int(e.apache.Port()))), netip.MustParseAddrPort("0.0.0.0:" + strconv.Itoa(int(e.apacheTLS.Port())))},
+		}
+		d := e.domain("example.com", model.ModeProxy)
+		d.ApacheIP = netip.MustParseAddr("198.51.100.7")
+		d.TLS = e.tls("example.com")
+		d.ServiceSubdomains = []model.Domain{"cpanel.example.com"}
+		return s, d
+	}},
+	// Apache listens on the main address only (Tweak Settings apache_port
+	// with an address): the dedicated address does not reach Apache, so
+	// the domain stays on the main address.
+	{"proxy-dedicated-apache-not-listening", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		main := netip.MustParseAddr("203.0.113.5")
+		s.Apache = &Apache{
+			HTTP: netip.AddrPortFrom(main, e.apache.Port()), HTTPS: netip.AddrPortFrom(main, e.apacheTLS.Port()),
+			Listen: []netip.AddrPort{netip.AddrPortFrom(main, e.apache.Port()), netip.AddrPortFrom(main, e.apacheTLS.Port())},
+		}
+		d := e.domain("example.com", model.ModeProxy)
+		d.IPs = []netip.Addr{e.dedicated4}
+		d.ApacheIP = e.dedicated4
+		d.TLS = e.tls("example.com")
+		return s, d
+	}},
 	{"proxy-blocked-services", func(_ testing.TB, e *env) (Server, Domain) {
 		d := e.domain("example.net", model.ModeProxy)
 		d.TLS = e.tls("example.net")
@@ -451,6 +484,21 @@ var mainCases = []mainCase{
 		s.TempDir = "/var/tmp/nginx"
 		s.AppTemplates = nil
 		s.HTTP3 = false
+		return s
+	}},
+	// Apache on the main address, as cPanel has it: the default server of
+	// a dedicated address passes to Apache on that address; the IPv6 one
+	// has no IPv6 Apache and keeps the main address.
+	{"main-dedicated-main-apache", func(e *env) Server {
+		s := e.baseServer()
+		s.Apache = &Apache{HTTP: netip.AddrPortFrom(netip.MustParseAddr("203.0.113.5"), e.apache.Port())}
+		return s
+	}},
+	// Apache does not listen on the dedicated address: the main one.
+	{"main-dedicated-apache-not-listening", func(e *env) Server {
+		s := e.baseServer()
+		ap := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.5"), e.apache.Port())
+		s.Apache = &Apache{HTTP: ap, Listen: []netip.AddrPort{ap}}
 		return s
 	}},
 	{"main-local-cloudflare", func(e *env) Server { // M-6

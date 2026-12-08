@@ -85,7 +85,7 @@ func (s *Source) Account(ctx context.Context, u model.User) (pipeline.Account, e
 	if err != nil {
 		return a, fmt.Errorf("account %q: /%s: main domain: %w", u, mainPath, err)
 	}
-	ded, err := s.dedicatedAddrs(ctx)
+	ded, all, err := s.dedicatedAddrs(ctx)
 	if err != nil {
 		return a, fmt.Errorf("account %q: %w", u, err)
 	}
@@ -143,7 +143,7 @@ func (s *Source) Account(ctx context.Context, u model.User) (pipeline.Account, e
 			d = pipeline.Domain{Name: displayName(e.name), Kind: e.kind,
 				Err: fmt.Errorf("/%s: addon domain served by the main domain's virtual host", mainPath)}
 		} else {
-			d = s.domain(u, e.name, e.kind, e.vhost, ded)
+			d = s.domain(u, e.name, e.kind, e.vhost, ded, all)
 		}
 		if seen[d.Name] {
 			// The pipeline would silently keep the first; fail the name
@@ -180,7 +180,7 @@ func displayName(raw string) model.Domain {
 // the address or the certificate could not be, they stay set next to Err:
 // the pipeline can still block such a domain (U-16), which needs only its
 // names.
-func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost string, dedicated []netip.Addr) pipeline.Domain {
+func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost string, dedicated, all []netip.Addr) pipeline.Domain {
 	d := pipeline.Domain{Name: displayName(rawName), Kind: kind}
 	fail := func(err error) pipeline.Domain {
 		return pipeline.Domain{Name: d.Name, Kind: kind, Err: err}
@@ -248,8 +248,17 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 			d.Err = fmt.Errorf("%s: ip: %w", where, err)
 			return d
 		}
-		if ip = ip.Unmap(); slices.Contains(dedicated, ip) {
+		ip = ip.Unmap()
+		if slices.Contains(dedicated, ip) {
 			d.IPs = []netip.Addr{ip}
+		}
+		// cPanel binds the virtual host to this address, dedicated or
+		// shared (observed for a reseller's shared address). Only an
+		// address of this server is taken: one left in the userdata by a
+		// restored account or a removed address would send the visitors
+		// elsewhere; such a domain stays on Apache's own address.
+		if slices.Contains(all, ip) && !ip.IsLoopback() {
+			d.ApacheIP = ip
 		}
 	}
 
