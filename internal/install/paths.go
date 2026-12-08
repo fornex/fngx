@@ -115,7 +115,10 @@ type Paths struct {
 	RebuildHTTPDConf string
 	RestartHTTPD     string
 	RestartChkservd  string
-	ManageHooks      string
+	// ServersQueue is the queue of queueprocd, where cPanel puts the
+	// Apache restart of a Tweak Settings change (apacheQueued).
+	ServersQueue string
+	ManageHooks  string
 	// AppConfig registration of the WHM plugin.
 	RegisterAppConfig   string
 	UnregisterAppConfig string
@@ -185,7 +188,9 @@ func DefaultPaths() Paths {
 		RebuildHTTPDConf: "/usr/local/cpanel/scripts/rebuildhttpdconf",
 		RestartHTTPD:     "/usr/local/cpanel/scripts/restartsrv_httpd",
 		RestartChkservd:  "/usr/local/cpanel/scripts/restartsrv_chkservd",
-		ManageHooks:      hooks.DefaultManageHooks,
+		// Observed on the test server (cPanel 134).
+		ServersQueue: "/var/cpanel/taskqueue/servers_queue.json",
+		ManageHooks:  hooks.DefaultManageHooks,
 		// cPanel's AppConfig commands (docs/discovery/cpanel.md, section 3).
 		InstallPlugin:       cpplugin.InstallPlugin,
 		UninstallPlugin:     cpplugin.UninstallPlugin,

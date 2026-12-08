@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -481,10 +482,12 @@ func (in *Installer) moveApache(ctx context.Context, from, to ApachePorts, resta
 			return err
 		}
 		if *restarted {
-			_, err := in.sys.Run(ctx, in.p.RestartHTTPD)
-			return err
+			return in.settleApache(ctx, from)
 		}
-		return nil
+		// Apache was not restarted by us, but cPanel has queued its own
+		// restart since the first set_tweaksetting; a restart of the
+		// steps undone after this one must not run at the same time.
+		return in.waitApacheQueue(ctx)
 	}
 	if err := setApachePorts(ctx, in.sys, in.p, to); err != nil {
 		return undo, err
@@ -524,6 +527,135 @@ func (in *Installer) restartApache(ctx context.Context, want ApachePorts, notOn 
 // apacheWaitTries is how many seconds restartApache waits for the ports.
 const apacheWaitTries = 15
 
+// settleApache brings Apache to want after a Tweak Settings change of its
+// ports. cPanel queues its own rebuild of httpd.conf and forced restart of
+// Apache on that change (build_apache_conf and apache_restart in
+// queueprocd's queue, observed on the test server). A restart of ours at
+// the same time races with it: on a server with 400 domains both waited
+// about two minutes, with no web server on ports 80 and 443 meanwhile
+// (docs/scale.md). So settleApache waits for cPanel's restart and restarts
+// Apache itself only if Apache does not listen on want once the queue
+// holds no Apache task, if the queue cannot be read, or if the task is
+// still queued after apacheQueueWaitTries seconds.
+func (in *Installer) settleApache(ctx context.Context, want ApachePorts, notOn ...uint16) error {
+	idle := 0 // seconds with no Apache task queued and Apache not on want
+	for i := 0; ; i++ {
+		q, err := in.apacheQueued()
+		if err != nil {
+			in.cfg.Log.Info("restarting Apache without waiting for cPanel's queue", "error", err.Error())
+			return in.restartApache(ctx, want, notOn...)
+		}
+		if !q.restart {
+			// A rebuild queued after the restart does not restart Apache
+			// again; one queued before it means the restart is still to
+			// come unless Apache already listens on want.
+			ok, err := in.apacheListens(ctx, want, notOn...)
+			if err != nil {
+				return err
+			}
+			if ok {
+				return nil
+			}
+			if !q.rebuild {
+				// cPanel's task may leave the queue a moment before
+				// Apache has bound its ports: give it apacheWaitTries
+				// seconds, as after a restart of ours.
+				if idle == apacheWaitTries {
+					return in.restartApache(ctx, want, notOn...)
+				}
+				idle++
+			}
+		}
+		if i == apacheQueueWaitTries {
+			in.cfg.Log.Info("cPanel's Apache task is still queued; restarting Apache", "waited_s", i)
+			return in.restartApache(ctx, want, notOn...)
+		}
+		if i == apacheWaitNotice {
+			fmt.Fprintf(in.cfg.Out, "    waiting for cPanel to restart Apache (queueprocd)\n")
+		}
+		if err := in.cfg.Sleep(ctx, time.Second); err != nil {
+			return err
+		}
+	}
+}
+
+// waitApacheQueue waits, for at most apacheQueueWaitTries seconds, while
+// cPanel's Apache restart is queued, so that a restart of ours does not
+// run at the same time. A queue that cannot be read is not waited for.
+func (in *Installer) waitApacheQueue(ctx context.Context) error {
+	for i := 0; i < apacheQueueWaitTries; i++ {
+		q, err := in.apacheQueued()
+		if err != nil || !q.restart {
+			return nil
+		}
+		if err := in.cfg.Sleep(ctx, time.Second); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// apacheWaitNotice is after how many seconds of waiting settleApache says
+// so on the terminal.
+const apacheWaitNotice = 5
+
+// apacheQueueWaitTries is how many seconds settleApache waits for cPanel's
+// Apache tasks. On the test server they were done within about 15 s of
+// the Tweak Settings change; a stuck queue still ends in a restart of ours.
+const apacheQueueWaitTries = 300
+
+// apacheTasks are cPanel's Apache tasks in queueprocd's queue, waiting,
+// running or deferred.
+type apacheTasks struct{ restart, rebuild bool }
+
+// apacheQueued reads queueprocd's queue. The file is cPanel's TaskQueue
+// (["TaskQueue", version, {...}]); its format is not documented, so any
+// other content is an error and the caller restarts Apache itself.
+func (in *Installer) apacheQueued() (apacheTasks, error) {
+	data, err := in.sys.ReadFile(in.p.ServersQueue)
+	if err != nil {
+		return apacheTasks{}, err
+	}
+	return parseApacheTasks(data)
+}
+
+func parseApacheTasks(data []byte) (apacheTasks, error) {
+	var top []json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return apacheTasks{}, fmt.Errorf("cPanel's task queue: %w", err)
+	}
+	var kind string
+	if len(top) != 3 || json.Unmarshal(top[0], &kind) != nil || kind != "TaskQueue" {
+		return apacheTasks{}, errors.New("cPanel's task queue: unknown format")
+	}
+	type task struct {
+		Command string `json:"_command"`
+	}
+	var q struct {
+		Waiting    *[]task `json:"waiting_queue"`
+		Processing *[]task `json:"processing_queue"`
+		Deferral   *[]task `json:"deferral_queue"`
+	}
+	if err := json.Unmarshal(top[2], &q); err != nil {
+		return apacheTasks{}, fmt.Errorf("cPanel's task queue: %w", err)
+	}
+	if q.Waiting == nil || q.Processing == nil || q.Deferral == nil {
+		return apacheTasks{}, errors.New("cPanel's task queue: unknown format")
+	}
+	var a apacheTasks
+	for _, l := range [][]task{*q.Waiting, *q.Processing, *q.Deferral} {
+		for _, t := range l {
+			switch t.Command {
+			case "apache_restart":
+				a.restart = true
+			case "build_apache_conf":
+				a.rebuild = true
+			}
+		}
+	}
+	return a, nil
+}
+
 // restoreApache sets Apache back to orig and restarts it. It is the way
 // back to "sites on Apache" when nginx cannot serve them.
 func (in *Installer) restoreApache(ctx context.Context, orig ApachePorts) error {
@@ -533,7 +665,7 @@ func (in *Installer) restoreApache(ctx context.Context, orig ApachePorts) error 
 	if _, err := in.sys.Run(ctx, in.p.RebuildHTTPDConf); err != nil {
 		return err
 	}
-	return in.restartApache(ctx, orig)
+	return in.settleApache(ctx, orig)
 }
 
 func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitChanged bool) error {
@@ -580,8 +712,8 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 		return err
 	}
 	// The configuration is built first, before Apache is touched: on a
-	// large server it takes long, and Apache serves the sites meanwhile
-	// even if a Tweak Settings change restarted it (not verified).
+	// large server it takes long, and Apache serves the sites meanwhile:
+	// the Tweak Settings change below restarts it (settleApache).
 	if err := t.step(ctx, "rebuild the nginx configuration of all sites", func(ctx context.Context) (undoFunc, error) {
 		return noUndo, in.firstRebuild(ctx, internal)
 	}); err != nil {
@@ -589,6 +721,9 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 	}
 	restarted := false
 	remoteIPChanged := false
+	// tweaked: the Tweak Settings changed, so cPanel restarts Apache
+	// (settleApache).
+	tweaked := false
 	if err := t.step(ctx, "let Apache take the visitor address from nginx (mod_remoteip)", func(ctx context.Context) (undoFunc, error) {
 		undo, err := in.writeRemoteIP(ctx, st, &restarted)
 		remoteIPChanged = undo != nil || st.ApacheRestartPending
@@ -613,6 +748,7 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 		if cur == internal {
 			from = *st.ApacheOriginal
 		}
+		tweaked = true
 		return in.moveApache(ctx, from, internal, &restarted)
 	}); err != nil {
 		return err
@@ -622,6 +758,9 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 			return nil, nil
 		}
 		restarted = true // even a failed restart may have changed the ports
+		if tweaked {
+			return noUndo, in.settleApache(ctx, internal, 80, 443)
+		}
 		return noUndo, in.restartApache(ctx, internal, 80, 443)
 	}); err != nil {
 		return err
@@ -1024,9 +1163,9 @@ func (in *Installer) disable(ctx context.Context) error {
 			}
 			notOn = []uint16{ih, is}
 		}
-		// nginx stops before the Tweak Settings change: if cPanel restarted
-		// Apache on that change, Apache could not take ports 80 and 443
-		// from a running nginx. The undo order follows: Apache leaves the
+		// nginx stops before the Tweak Settings change: cPanel restarts
+		// Apache on that change (settleApache), and Apache could not take
+		// ports 80 and 443 from a running nginx. The undo order follows: Apache leaves the
 		// ports before nginx starts again.
 		if err := t.step(ctx, "stop "+UnitName, func(ctx context.Context) (undoFunc, error) {
 			u, err := showUnit(ctx, in.sys, UnitName)
@@ -1064,6 +1203,7 @@ func (in *Installer) disable(ctx context.Context) error {
 		}
 		restarted := false
 		remoteIPRemoved := false
+		tweaked := false // as in enableSteps
 		if err := t.step(ctx, "remove "+in.p.RemoteIP, func(context.Context) (undoFunc, error) {
 			undo, err := in.removeRemoteIP(&st, &restarted)
 			remoteIPRemoved = undo != nil || st.ApacheRestartPending
@@ -1079,6 +1219,7 @@ func (in *Installer) disable(ctx context.Context) error {
 			if cur == orig && st.ApacheInternal != nil {
 				from = *st.ApacheInternal
 			}
+			tweaked = true
 			return in.moveApache(ctx, from, orig, &restarted)
 		}); err != nil {
 			return err
@@ -1088,6 +1229,9 @@ func (in *Installer) disable(ctx context.Context) error {
 				return nil, nil
 			}
 			restarted = true
+			if tweaked {
+				return noUndo, in.settleApache(ctx, orig, notOn...)
+			}
 			return noUndo, in.restartApache(ctx, orig, notOn...)
 		}); err != nil {
 			return err

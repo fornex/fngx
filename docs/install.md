@@ -221,9 +221,19 @@ unit if it changed and restarts nginx if its program changed.
 4. sets Apache's ports in WHM's Tweak Settings to the internal ports
    (`apache_port`, `apache_ssl_port`) with `whmapi1 set_tweaksetting` and
    rebuilds `httpd.conf` with `/usr/local/cpanel/scripts/rebuildhttpdconf`.
-   Apache keeps running on 80 and 443: that script does not restart it;
-5. restarts Apache with `/usr/local/cpanel/scripts/restartsrv_httpd`; it now
-   listens on the internal ports;
+   cPanel answers the change by queueing its own rebuild of `httpd.conf`
+   and a forced restart of Apache (`build_apache_conf` and
+   `apache_restart` in queueprocd's queue,
+   `/var/cpanel/taskqueue/servers_queue.json`);
+5. waits for that restart, until the queue holds no `apache_restart` and
+   Apache listens on the internal ports. It restarts Apache itself with
+   `/usr/local/cpanel/scripts/restartsrv_httpd` only when the queue cannot
+   be read, when the queue is done but Apache is not on the internal
+   ports 15 s later, or when the task is still queued after 5 minutes. A
+   rollback waits for a queued restart in the same way. A restart of
+   its own at the same time as cPanel's raced with it: with 401 domains,
+   2 of 6 moves took more than 2 minutes, and in one of them ports 80 and
+   443 had no web server all that time (docs/scale.md);
 6. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
 7. adds the firewall rule that lets only nginx and root connect to Apache's
    internal ports, and with CSF a block in `csfpost.sh` that puts it back
@@ -233,12 +243,13 @@ unit if it changed and restarts nginx if its program changed.
 Between steps 5 and 6 the sites do not answer for a moment: Apache's
 restart stops it before it starts on the new ports, then nginx starts. On
 the test server (one site, CloudLinux 9) this took 7.6 seconds, measured
-with a request every 0.2 s; `disable` took 10 s in all.
+with a request every 0.2 s; `disable` took 10 s in all. With 401 domains
+port 80 had no web server for 11–14 s at each move (docs/scale.md).
 
 `fngx disable` does the reverse: removes nginx from the monitor, stops and
 disables `fngx-nginx.service`, removes the block of `csfpost.sh`, the
 firewall rule and `fngx-remoteip.conf`, sets Apache's
-original ports back and restarts Apache. The sites are then served by Apache alone, as without the
+original ports back and lets cPanel restart Apache, as in step 5. The sites are then served by Apache alone, as without the
 plugin. Settings and generated configuration stay, so `enable` brings
 everything back. The cPanel hooks stay too: new domains still get their
 settings and configuration, which `enable` puts in front. `enable` uses the internal ports of the last enable unless
@@ -601,8 +612,13 @@ cPanel 134):
 Observed on the test server (install, disable, enable, uninstall and
 install again, 28 November 2026):
 
-- `set_tweaksetting` and `rebuildhttpdconf` do not restart Apache: the
-  systemd journal shows only the restart by `restartsrv_httpd`;
+- `rebuildhttpdconf` does not restart Apache. `set_tweaksetting` of
+  `apache_port` does, through queueprocd: right after the call,
+  `servers_queue.json` holds `build_apache_conf` and
+  `apache_restart --force`; queueprocd started the restart about 6 s
+  later, and Apache listened on the new ports about 13 s after the change
+  (8 December 2026, with 401 domains). The note of 28 November said that
+  it did not;
 - after `restartsrv_chkservd`, chkservd lists `fngx-nginx` and its process
   check passes (`fngx-nginx [[check command:+]...]` in
   `/var/log/chkservd.log`);

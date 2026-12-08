@@ -54,9 +54,24 @@ type fakeServer struct {
 	skip  map[string]int
 	calls []string
 	// tweakRestarts: set_tweaksetting rebuilds httpd.conf and restarts
-	// Apache by itself (not verified on cPanel; the installer must work
-	// either way).
+	// Apache at once, before it returns. cPanel queues the restart instead
+	// (tweakQueues); the installer must work either way.
 	tweakRestarts bool
+	// tweakQueues: set_tweaksetting queues cPanel's Apache restart in
+	// queueprocd's queue (observed on the test server); it runs after
+	// queueTicks reads of the queue. queueStuck keeps it queued;
+	// queueNoMove lets it finish without restarting Apache.
+	tweakQueues bool
+	queueStuck  bool
+	queueNoMove bool
+	// queueTrailing leaves a rebuild queued after the restart, as the
+	// test server showed for a few seconds.
+	queueTrailing bool
+	queueTicks    int
+	queueRestarts int
+	// racedRestarts counts restarts of the installer while cPanel's
+	// Apache task was still queued.
+	racedRestarts int
 	// rebuildAt records the call count at each rebuild, for order checks.
 	rebuildAt []int
 	// remoteIPAtRestart records, at each Apache restart, whether the
@@ -193,6 +208,9 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		s.httpdConf = ApachePorts{HTTP: s.tweaks[keyApachePort], HTTPS: s.tweaks[keyApacheSSLPort]}
 		return nil, nil
 	case filepath.Base(p.RestartHTTPD):
+		if s.queueTicks > 0 {
+			s.racedRestarts++
+		}
 		s.remoteIPAtRestart = append(s.remoteIPAtRestart, s.has(p.RemoteIP))
 		return nil, s.restartHTTPD()
 	case "ufw":
@@ -281,6 +299,38 @@ func (s *fakeServer) restartHTTPD() error {
 	return nil
 }
 
+// fakeQueue is queueprocd's queue file with tasks deferred, as the test
+// server showed it right after set_tweaksetting.
+func fakeQueue(deferred ...string) string {
+	return `["TaskQueue","3",{"nextid":5266,"waiting_queue":[],"processing_queue":[],"max_running":"10","deferral_queue":[` + strings.Join(deferred, ",") + `],"def_task_to":60}]`
+}
+
+// ReadFile reads queueprocd's queue as time passes: each read is a moment
+// later, and the queued Apache task runs after queueTicks of them.
+func (s *fakeServer) ReadFile(p string) ([]byte, error) {
+	if p == DefaultPaths().ServersQueue {
+		s.mu.Lock()
+		if s.queueTicks > 0 && !s.queueStuck {
+			s.queueTicks--
+			if s.queueTicks == 0 {
+				if !s.queueNoMove {
+					s.httpdConf = ApachePorts{HTTP: s.tweaks[keyApachePort], HTTPS: s.tweaks[keyApacheSSLPort]}
+					s.remoteIPAtRestart = append(s.remoteIPAtRestart, s.has(DefaultPaths().RemoteIP))
+					_ = s.restartHTTPD() // a failed start leaves Apache down
+					s.queueRestarts++
+				}
+				if s.queueTrailing {
+					s.write(p, fakeQueue(`{"_command":"build_apache_conf","_args":[]}`))
+				} else {
+					s.write(p, fakeQueue())
+				}
+			}
+		}
+		s.mu.Unlock()
+	}
+	return s.Host.ReadFile(p)
+}
+
 func (s *fakeServer) portUsedByOther(port uint16) bool {
 	if _, ok := s.others[port]; ok {
 		return true
@@ -306,6 +356,10 @@ func (s *fakeServer) whmapi(args []string) ([]byte, error) {
 		return ok(map[string]any{"tweaksetting": map[string]any{"key": kv["key"], "value": s.tweaks[kv["key"]]}})
 	case "set_tweaksetting":
 		s.tweaks[kv["key"]] = kv["value"]
+		if s.tweakQueues {
+			s.write(DefaultPaths().ServersQueue, fakeQueue(`{"_command":"build_apache_conf","_args":[]}`, `{"_command":"apache_restart","_args":["--force"]}`))
+			s.queueTicks = 3
+		}
 		if s.tweakRestarts {
 			s.httpdConf = ApachePorts{HTTP: s.tweaks[keyApachePort], HTTPS: s.tweaks[keyApacheSSLPort]}
 			if err := s.restartHTTPD(); err != nil {
