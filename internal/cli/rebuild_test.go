@@ -238,6 +238,44 @@ func TestStatusBrokenLive(t *testing.T) {
 	}
 }
 
+// A file in the users or domains directory whose name is no account or
+// domain name (a copy with a suffix) holds no settings: status lists it
+// and still succeeds. An unreadable directory stays an error.
+func TestStatusStraySettingsFile(t *testing.T) {
+	e := newCLIEnv(t, strings.Replace(cliFixture, "%s", "", 1))
+	if code, out, errOut := e.run("rebuild", "all"); code != ExitOK {
+		t.Fatalf("rebuild: %d\n%s%s", code, out, errOut)
+	}
+	settings := filepath.Join(e.dir, "settings")
+	for _, f := range []string{"users/alice.json", "domains/a.test.conf~bak", "domains/Not Valid"} {
+		if err := os.WriteFile(filepath.Join(settings, f), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, _ := e.run("status")
+	if code != ExitOK || !strings.Contains(out, "(0 users, 2 domains with settings)") ||
+		strings.Count(out, "ignored: ") != 3 || !strings.Contains(out, "alice.json") || strings.Contains(out, "error") {
+		t.Errorf("status: %d\n%s", code, out)
+	}
+	code, out, _ = e.run("status", "-json")
+	var st statusReport
+	if code != ExitOK || json.Unmarshal([]byte(out), &st) != nil || len(st.SettingsStray) != 3 || st.SettingsError != "" || st.Domains != 2 {
+		t.Errorf("status -json: %d %+v\n%s", code, st, out)
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any directory")
+	}
+	users := filepath.Join(settings, "users")
+	if err := os.Chmod(users, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(users, 0o700) }) //nolint:gosec // a directory needs the x bit; restores what store.Open made
+	if code, out, _ = e.run("status"); code != ExitError || !strings.Contains(out, "error:") {
+		t.Errorf("unreadable users directory: %d\n%s", code, out)
+	}
+}
+
 // Without -source, rebuild reads the cPanel data (A-1).
 func TestRebuildReadsCPanelA1(t *testing.T) {
 	e := newCLIEnv(t, "{}")

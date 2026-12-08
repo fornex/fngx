@@ -485,6 +485,37 @@ func TestUpdateDomainAsClient_U8(t *testing.T) {
 	}
 }
 
+func TestScanStray(t *testing.T) {
+	s := newStore(t)
+	if err := s.SaveUser("alice", model.Settings{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveDomain("a.test", model.Settings{}); err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, filepath.Join(s.users, "alice.json"), "{}")
+	writeRaw(t, filepath.Join(s.domains, "A Test"), "{}")
+	writeRaw(t, filepath.Join(s.users, ".hidden"), "{}")
+	users, stray, err := s.ScanUsers()
+	if err != nil || !slices.Equal(users, []model.User{"alice"}) || len(stray) != 1 || !strings.Contains(stray[0].Error(), "alice.json") {
+		t.Errorf("ScanUsers = %v %v %v", users, stray, err)
+	}
+	domains, stray, err := s.ScanDomains()
+	if err != nil || !slices.Equal(domains, []model.Domain{"a.test"}) || len(stray) != 1 {
+		t.Errorf("ScanDomains = %v %v %v", domains, stray, err)
+	}
+	// ListUsers still reports the stray name, as before.
+	if users, err := s.ListUsers(); err == nil || !strings.Contains(err.Error(), "alice.json") || len(users) != 1 {
+		t.Errorf("ListUsers = %v %v", users, err)
+	}
+	if err := os.RemoveAll(s.domains); err != nil {
+		t.Fatal(err)
+	}
+	if _, stray, err := s.ScanDomains(); err == nil || len(stray) != 0 {
+		t.Errorf("missing directory: %v %v", stray, err)
+	}
+}
+
 func TestListErrorsEscapeNames(t *testing.T) {
 	s := newStore(t)
 	writeRaw(t, filepath.Join(s.domains, "x\nFAKE LOG LINE"), "{}")

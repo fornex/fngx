@@ -349,41 +349,46 @@ func (s *Store) InitExistingSites(srv model.Server, domains []model.Domain) (wri
 // ListUsers returns the users that have a layer file, sorted. Entries
 // with invalid names are reported in the error and skipped.
 func (s *Store) ListUsers() ([]model.User, error) {
+	users, stray, err := s.ScanUsers()
+	return users, errors.Join(append([]error{err}, stray...)...)
+}
+
+// ScanUsers is ListUsers that returns the entries with invalid names in
+// stray, one error each, instead of in err. No user can have such a
+// file, so nothing reads it: it is a stray file, such as a copy with a
+// suffix, not a broken layer.
+func (s *Store) ScanUsers() (users []model.User, stray []error, err error) {
 	names, err := listDir(s.users)
-	var out []model.User
-	var errs []error
-	if err != nil {
-		errs = append(errs, err)
-	}
 	for _, n := range names {
 		u := model.User(n)
-		if err := u.Validate(); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", s.users, err)) // err quotes the name
+		if verr := u.Validate(); verr != nil {
+			stray = append(stray, fmt.Errorf("%s: %w", s.users, verr)) // verr quotes the name
 			continue
 		}
-		out = append(out, u)
+		users = append(users, u)
 	}
-	return out, errors.Join(errs...)
+	return users, stray, err
 }
 
 // ListDomains returns the domains that have a layer file, sorted. Entries
 // with invalid names are reported in the error and skipped.
 func (s *Store) ListDomains() ([]model.Domain, error) {
+	domains, stray, err := s.ScanDomains()
+	return domains, errors.Join(append([]error{err}, stray...)...)
+}
+
+// ScanDomains is ScanUsers for the domain layers.
+func (s *Store) ScanDomains() (domains []model.Domain, stray []error, err error) {
 	names, err := listDir(s.domains)
-	var out []model.Domain
-	var errs []error
-	if err != nil {
-		errs = append(errs, err)
-	}
 	for _, n := range names {
 		d := model.Domain(n)
-		if err := d.Validate(); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", s.domains, err)) // err quotes the name
+		if verr := d.Validate(); verr != nil {
+			stray = append(stray, fmt.Errorf("%s: %w", s.domains, verr)) // verr quotes the name
 			continue
 		}
-		out = append(out, d)
+		domains = append(domains, d)
 	}
-	return out, errors.Join(errs...)
+	return domains, stray, err
 }
 
 // LoadAllUsers reads every user layer. A broken file does not stop the
