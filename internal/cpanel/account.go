@@ -248,8 +248,14 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 			d.Err = fmt.Errorf("%s: ip: %w", where, err)
 			return d
 		}
-		if ip = ip.Unmap(); slices.Contains(dedicated, ip) {
+		ip = ip.Unmap()
+		if slices.Contains(dedicated, ip) {
 			d.IPs = []netip.Addr{ip}
+		}
+		// cPanel binds the virtual host to this address, dedicated or
+		// shared (observed for a reseller's shared address).
+		if !ip.IsUnspecified() && !ip.IsLoopback() && !ip.IsMulticast() && ip.Zone() == "" {
+			d.ApacheIP = ip
 		}
 	}
 

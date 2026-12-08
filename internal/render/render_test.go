@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -618,29 +619,78 @@ func BenchmarkAll10000(b *testing.B) { // N-1, N-2
 func TestBackendAddr(t *testing.T) { // M-6: dedicated domains on cPanel
 	main := netip.MustParseAddrPort("203.0.113.5:9080")
 	d4, d6 := netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("2001:db8::10")
-	nginx := []uint16{80, 443}
+	all := []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:9080"), netip.MustParseAddrPort("[::]:9080")}
+	only := []netip.AddrPort{main, netip.MustParseAddrPort("127.0.0.1:9080"), netip.MustParseAddrPort("[::]:9080")}
 	for name, c := range map[string]struct {
-		ap   netip.AddrPort
-		ips  []netip.Addr
-		want string
-		bind string
+		ap     netip.AddrPort
+		listen []netip.AddrPort
+		ips    []netip.Addr
+		want   string
+		bind   string
+		miss   string
 	}{
-		"shared":         {main, nil, "203.0.113.5:9080", ""},
-		"dedicated":      {main, []netip.Addr{d4}, "192.0.2.10:9080", "203.0.113.5"},
-		"family":         {main, []netip.Addr{d6, d4}, "192.0.2.10:9080", "203.0.113.5"},
-		"only other fam": {main, []netip.Addr{d6}, "203.0.113.5:9080", ""},
-		"same address":   {main, []netip.Addr{main.Addr()}, "203.0.113.5:9080", ""},
-		"loopback":       {netip.MustParseAddrPort("127.0.0.1:9080"), []netip.Addr{d4}, "127.0.0.1:9080", ""},
-		"nginx port":     {netip.MustParseAddrPort("203.0.113.5:80"), []netip.Addr{d4}, "203.0.113.5:80", ""},
-		"mapped":         {main, []netip.Addr{netip.AddrFrom16(d4.As16())}, "192.0.2.10:9080", "203.0.113.5"},
+		"shared":         {main, all, nil, "203.0.113.5:9080", "", ""},
+		"dedicated":      {main, all, []netip.Addr{d4}, "192.0.2.10:9080", "203.0.113.5", ""},
+		"listen unknown": {main, nil, []netip.Addr{d4}, "192.0.2.10:9080", "203.0.113.5", ""},
+		"listen exact":   {main, []netip.AddrPort{main, netip.MustParseAddrPort("192.0.2.10:9080")}, []netip.Addr{d4}, "192.0.2.10:9080", "203.0.113.5", ""},
+		"not listening":  {main, only, []netip.Addr{d4}, "203.0.113.5:9080", "", "192.0.2.10:9080"},
+		"other port":     {main, []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:8080")}, []netip.Addr{d4}, "203.0.113.5:9080", "", "192.0.2.10:9080"},
+		"v6 any only":    {main, []netip.AddrPort{main, netip.MustParseAddrPort("[::]:9080")}, []netip.Addr{d4}, "203.0.113.5:9080", "", "192.0.2.10:9080"},
+		"family":         {main, all, []netip.Addr{d6, d4}, "192.0.2.10:9080", "203.0.113.5", ""},
+		"only other fam": {main, all, []netip.Addr{d6}, "203.0.113.5:9080", "", ""},
+		"same address":   {main, only, []netip.Addr{main.Addr()}, "203.0.113.5:9080", "", ""},
+		"loopback":       {netip.MustParseAddrPort("127.0.0.1:9080"), only, []netip.Addr{d4}, "127.0.0.1:9080", "", ""},
+		"nginx port":     {netip.MustParseAddrPort("203.0.113.5:80"), all, []netip.Addr{d4}, "203.0.113.5:80", "", ""},
+		"mapped":         {main, all, []netip.Addr{netip.AddrFrom16(d4.As16())}, "192.0.2.10:9080", "203.0.113.5", ""},
 	} {
-		got, bind := backendAddr(c.ap, c.ips, nginx)
-		b := ""
+		s := &Server{HTTPPort: 80, HTTPSPort: 443, Apache: &Apache{HTTP: c.ap, Listen: c.listen}}
+		got, bind, miss := backendAddr(s, c.ap, c.ips)
+		b, m := "", ""
 		if bind != nil {
 			b = bind.String()
 		}
-		if got.String() != c.want || b != c.bind {
-			t.Errorf("%s: %s bind %q, want %s bind %q", name, got, b, c.want, c.bind)
+		if miss.IsValid() {
+			m = miss.String()
 		}
+		if got.String() != c.want || b != c.bind || m != c.miss {
+			t.Errorf("%s: %s bind %q miss %q, want %s bind %q miss %q", name, got, b, m, c.want, c.bind, c.miss)
+		}
+	}
+}
+
+func TestBackendWarnings(t *testing.T) { // A-1: Apache does not listen on the vhost's address
+	r := newRenderer(t)
+	e := goldenEnv()
+	s := e.baseServer()
+	main := netip.MustParseAddr("203.0.113.5")
+	http, https := netip.AddrPortFrom(main, e.apache.Port()), netip.AddrPortFrom(main, e.apacheTLS.Port())
+	s.Apache = &Apache{HTTP: http, HTTPS: https, Listen: []netip.AddrPort{http, https}}
+	ded := e.domain("dedicated.example", model.ModeProxy)
+	ded.IPs = []netip.Addr{e.dedicated4}
+	ded.ApacheIP = e.dedicated4
+	other := e.domain("other.example", model.ModeNginx)
+	other.ApacheIP = netip.MustParseAddr("198.51.100.7")
+	onMain := e.domain("main.example", model.ModeProxy)
+	onMain.ApacheIP = main
+	blocked := e.domain("blocked.example", model.ModeProxy)
+	blocked.ApacheIP = netip.MustParseAddr("198.51.100.7")
+	blocked.Settings.State.Blocked = true
+	res, err := r.All(&s, []Domain{ded, other, onMain, blocked})
+	if err != nil || len(res.Failed) > 0 {
+		t.Fatal(err, res.Failed)
+	}
+	want := []string{
+		fmt.Sprintf("dedicated address 192.0.2.10: Apache does not listen on 192.0.2.10:%d; requests for unknown names there are passed to %s instead", e.apache.Port(), http),
+		fmt.Sprintf(`domain "dedicated.example": Apache does not listen on the address of its virtual host, so Apache cannot serve it: 192.0.2.10:%d (passed to %s instead), 192.0.2.10:%d (passed to %s instead)`,
+			e.apache.Port(), http, e.apacheTLS.Port(), https),
+		fmt.Sprintf(`domain "other.example": Apache does not listen on the address of its virtual host, so Apache cannot serve it: 198.51.100.7:%d (passed to %s instead), 198.51.100.7:%d (passed to %s instead)`,
+			e.apache.Port(), http, e.apacheTLS.Port(), https),
+	}
+	if !slices.Equal(res.Warnings, want) {
+		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(res.Warnings, "\n"), strings.Join(want, "\n"))
+	}
+	s.Apache.Listen = nil
+	if res, err = r.All(&s, []Domain{ded, other}); err != nil || len(res.Warnings) > 0 {
+		t.Errorf("Listen unknown: %v %q", err, res.Warnings)
 	}
 }

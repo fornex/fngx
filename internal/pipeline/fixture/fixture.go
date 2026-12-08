@@ -10,7 +10,7 @@
 //	    "addresses": ["192.0.2.1"],
 //	    "ipv6": false,
 //	    "dedicated": ["192.0.2.10"],
-//	    "apache": {"http": "127.0.0.1:8080", "https": "127.0.0.1:8443"},
+//	    "apache": {"http": "127.0.0.1:8080", "https": "127.0.0.1:8443", "listen": ["0.0.0.0:8080"]},
 //	    "app_templates": {"wordpress": "location = /xmlrpc.php { deny all; }"}
 //	  },
 //	  "accounts": [{
@@ -23,6 +23,7 @@
 //	      "docroot": "/home/alice/public_html",
 //	      "homedir": "/home/alice",
 //	      "ips": [],
+//	      "apache_ip": "192.0.2.1",
 //	      "tls": {"cert": "/path/cert.pem", "key": "/path/key.pem"},
 //	      "service_name": "example.main.example",
 //	      "php_socket": "/path/php.sock",
@@ -71,6 +72,8 @@ type fileServer struct {
 type fileApache struct {
 	HTTP  netip.AddrPort `json:"http"`
 	HTTPS string         `json:"https"`
+	// Listen are Apache's Listen addresses (render.Apache.Listen).
+	Listen []netip.AddrPort `json:"listen"`
 }
 
 type fileAccount struct {
@@ -87,6 +90,7 @@ type fileDomain struct {
 	DocRoot     string       `json:"docroot"`
 	HomeDir     string       `json:"homedir"`
 	IPs         []netip.Addr `json:"ips"`
+	ApacheIP    netip.Addr   `json:"apache_ip"`
 	TLS         *render.TLS  `json:"tls"`
 	ServiceName string       `json:"service_name"`
 	// cPanel service subdomains (M-2): served, and blocked only.
@@ -177,7 +181,7 @@ func Parse(data []byte) (*Source, error) {
 		extras:   map[ownedDomain]pipeline.DomainExtras{},
 	}
 	if a := in.Server.Apache; a != nil {
-		s.server.Apache = &render.Apache{HTTP: a.HTTP}
+		s.server.Apache = &render.Apache{HTTP: a.HTTP, Listen: a.Listen}
 		if a.HTTPS != "" {
 			ap, err := netip.ParseAddrPort(a.HTTPS)
 			if err != nil {
@@ -209,12 +213,13 @@ func Parse(data []byte) (*Source, error) {
 			// it some. Only the client rules are parsed here, because
 			// that is how they reach the pipeline in production.
 			d := pipeline.Domain{
-				Name:    model.Domain(fd.Name),
-				Kind:    render.Kind(fd.Kind),
-				DocRoot: fd.DocRoot,
-				HomeDir: fd.HomeDir,
-				IPs:     fd.IPs,
-				TLS:     fd.TLS,
+				Name:     model.Domain(fd.Name),
+				Kind:     render.Kind(fd.Kind),
+				DocRoot:  fd.DocRoot,
+				HomeDir:  fd.HomeDir,
+				IPs:      fd.IPs,
+				ApacheIP: fd.ApacheIP,
+				TLS:      fd.TLS,
 				// The cPanel service name (U-16).
 				ServiceName:       model.Domain(fd.ServiceName),
 				ServiceSubdomains: fd.ServiceSubdomains,

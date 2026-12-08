@@ -105,10 +105,11 @@ type HostnameData struct {
 // apacheServer fills the fields of a server block that only passes
 // requests to Apache: the backend of its scheme and the common firewall
 // file, which every server block includes (row 26, U-3).
-// ips are the dedicated addresses of the domain, if any.
-func apacheServer(s *Server, sd ServerData, ips []netip.Addr) ServerData {
+// vhost holds the address of the domain's Apache virtual host
+// (vhostAddrs).
+func apacheServer(s *Server, sd ServerData, vhost []netip.Addr) ServerData {
 	sd.Firewall = []Arg{mustArg("include", fwServerFile)}
-	apacheData(s, ips).backend(&sd)
+	apacheData(s, vhost).backend(&sd)
 	return sd
 }
 
@@ -149,7 +150,7 @@ func buildServices(s *Server, d *Domain, v *VhostData) *ServicesData {
 		if srv.TLS {
 			b = tlsServer(s, srv.Listen, d.TLS)
 		}
-		sd.Servers = append(sd.Servers, apacheServer(s, b, d.IPs))
+		sd.Servers = append(sd.Servers, apacheServer(s, b, vhostAddrs(d)))
 	}
 	return sd
 }

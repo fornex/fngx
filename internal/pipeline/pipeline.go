@@ -841,6 +841,7 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		DocRoot:  sd.DocRoot,
 		UserDir:  userDir(sd.HomeDir),
 		IPs:      sd.IPs,
+		ApacheIP: sd.ApacheIP,
 		TLS:      sd.TLS,
 		Settings: eff,
 		// cPanel's service subdomains go to Apache in every mode (M-2).

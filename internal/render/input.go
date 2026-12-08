@@ -145,6 +145,30 @@ type Apache struct {
 	// When it is the zero value, HTTPS requests go to HTTP as well and the
 	// backend learns the original scheme only from X-Forwarded-Proto.
 	HTTPS netip.AddrPort
+	// Listen lists the addresses and ports Apache accepts connections on
+	// (its "Listen" directives). An unspecified address stands for every
+	// address of its family. Empty means unknown: Apache is taken to
+	// accept connections on every address. A domain whose virtual host is
+	// on another address than HTTP's or HTTPS's is passed to Apache on
+	// that address only when Apache listens there (Domain.ApacheIP).
+	Listen []netip.AddrPort
+}
+
+// listens reports whether Apache accepts connections on ap.
+func (a *Apache) listens(ap netip.AddrPort) bool {
+	if len(a.Listen) == 0 {
+		return true
+	}
+	for _, l := range a.Listen {
+		if l.Port() != ap.Port() {
+			continue
+		}
+		la := l.Addr().Unmap()
+		if la == ap.Addr() || la.IsUnspecified() && la.Is4() == ap.Addr().Is4() {
+			return true
+		}
+	}
+	return false
 }
 
 // The account and group of nginx's worker processes in production (M-6).
@@ -221,6 +245,12 @@ type Domain struct {
 	// domain then listens only on them. Each must be in Server.Dedicated
 	// or Server.Addresses.
 	IPs []netip.Addr
+	// ApacheIP, when valid, is the address of the domain's Apache virtual
+	// host: a dedicated address, a shared address other than Apache's
+	// own, or Apache's own. cPanel binds the virtual host to that address,
+	// so nginx passes the domain to Apache there (see backendAddr). When
+	// it is not valid, the first of IPs of Apache's family is taken.
+	ApacheIP netip.Addr
 	// TLS enables the HTTPS server; nil means HTTP only (M-2).
 	TLS *TLS
 	// Settings are the effective settings from model.Resolve.
@@ -292,6 +322,9 @@ const (
 	maxExtLen      = 16
 	maxExtensions  = 200
 	maxIPsPerVhost = 16
+	// maxApacheListen bounds Apache.Listen: cPanel writes one or two
+	// lines per port, or one per address with Apache reserved addresses.
+	maxApacheListen = 1024
 )
 
 var validProtocols = []string{"TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"}
@@ -444,6 +477,14 @@ func (s *Server) Validate() error {
 				add(s.checkNotListened("apache https", a.HTTPS))
 			}
 		}
+		if len(a.Listen) > maxApacheListen {
+			add(fmt.Errorf("apache listen: more than %d addresses", maxApacheListen))
+		}
+		for _, l := range a.Listen {
+			if !l.IsValid() || l.Addr().Zone() != "" || l.Addr().Is4In6() || l.Port() == 0 {
+				add(fmt.Errorf("apache listen address %q: must be an address without zone and a port", l))
+			}
+		}
 	}
 	if len(s.StaticExtensions) > maxExtensions {
 		add(fmt.Errorf("static extensions: more than %d", maxExtensions))
@@ -525,7 +566,7 @@ func appLocations(s *Server, d *Domain) [][]string {
 		return nil
 	}
 	var heads [][]string
-	if _, _, err := scanConfBlocks(s.AppTemplates[app], &heads); err != nil {
+	if _, _, err := scanConfBlocks(s.AppTemplates[app], &heads, nil); err != nil {
 		return nil // nginx -t reports the template's own error
 	}
 	var out [][]string
@@ -592,6 +633,9 @@ func (d *Domain) Validate(s *Server) error {
 		if !slices.Contains(s.Dedicated, ip) && !slices.Contains(s.Addresses, ip) {
 			add(fmt.Errorf("address %s is not a server address", ip))
 		}
+	}
+	if d.ApacheIP.IsValid() {
+		add(checkAddr("apache address", d.ApacheIP))
 	}
 	if d.TLS != nil {
 		add(checkPath("certificate", d.TLS.Cert))

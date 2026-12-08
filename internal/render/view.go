@@ -120,15 +120,23 @@ type ApacheData struct {
 	HTTPBind, HTTPSBind *Arg
 }
 
-// apacheData returns the backend of a domain on the dedicated addresses
-// ips (none for a shared domain).
-func apacheData(s *Server, ips []netip.Addr) *ApacheData {
+// vhostAddrs returns the addresses backendAddr picks the address of d's
+// Apache virtual host from: ApacheIP, or else the dedicated addresses.
+func vhostAddrs(d *Domain) []netip.Addr {
+	if d.ApacheIP.IsValid() {
+		return []netip.Addr{d.ApacheIP}
+	}
+	return d.IPs
+}
+
+// apacheData returns the backend of a domain whose Apache virtual host is
+// on the first address of vhost of Apache's family (none: Apache's own).
+func apacheData(s *Server, vhost []netip.Addr) *ApacheData {
 	a := s.Apache
-	nginx := []uint16{uint16(s.HTTPPort), uint16(s.HTTPSPort)} //nolint:gosec // ports are checked by Validate
-	ap, bind := backendAddr(a.HTTP, ips, nginx)
+	ap, bind, _ := backendAddr(s, a.HTTP, vhost)
 	v := &ApacheData{HTTP: mustArg("apache", "http://"+ap.String()), HTTPBind: bind}
 	if a.HTTPS.IsValid() {
-		ap, bind := backendAddr(a.HTTPS, ips, nginx)
+		ap, bind, _ := backendAddr(s, a.HTTPS, vhost)
 		v.HTTPS = argPtr(mustArg("apache", "https://"+ap.String()))
 		v.HTTPSBind = bind
 	}
@@ -145,35 +153,46 @@ func (a *ApacheData) backend(sd *ServerData) {
 }
 
 // backendAddr returns the address nginx connects to for Apache's address
-// ap and a domain on the dedicated addresses ips, and the "proxy_bind"
-// address, or nil.
+// ap and a virtual host on the first address of vhost of ap's family, and
+// the "proxy_bind" address, or nil. miss is valid when the virtual host's
+// address is one Apache does not listen on.
 //
-// cPanel binds the virtual host of a domain on a dedicated address to
-// that address and Apache's port (observed: after "setsiteip" the vhost
-// was "<VirtualHost 10.x.x.x:9080>", and a request to the main address
-// got the server's default page). So nginx passes such a domain to its
-// own address with Apache's port, from the first dedicated address of
-// the same family as ap. The source is pinned to ap's address, the one
-// Apache trusts as a proxy. A loopback Apache listens only there, and a
-// domain without an address of ap's family keeps ap. So does an Apache on
-// one of nginx's ports (nginx), which on the dedicated address would be
+// cPanel binds the virtual host of a domain to the domain's address and
+// Apache's port, whether the address is dedicated or a shared one other
+// than the main address (observed: after "setsiteip" the vhosts were
+// "<VirtualHost 10.x.x.x:9080>", and a request to the main address got
+// the server's default page). So nginx passes such a domain to its own
+// address with Apache's port. The source is pinned to ap's address, the
+// one Apache trusts as a proxy. A loopback Apache listens only there, and
+// a virtual host without an address of ap's family keeps ap. So does an
+// Apache on one of nginx's ports, which on the other address would be
 // nginx itself.
-func backendAddr(ap netip.AddrPort, ips []netip.Addr, nginx []uint16) (netip.AddrPort, *Arg) {
+//
+// When Apache does not listen on the virtual host's address (Tweak
+// Settings "apache_port" with a specific address makes Apache listen on
+// that address and the loopback one only, observed), no address reaches
+// the virtual host. Then ap is kept, where Apache answers with its
+// default virtual host, and miss is that address, for a warning.
+func backendAddr(s *Server, ap netip.AddrPort, vhost []netip.Addr) (to netip.AddrPort, bind *Arg, miss netip.AddrPort) {
 	a := ap.Addr().Unmap()
-	if a.IsLoopback() || a.IsUnspecified() || slices.Contains(nginx, ap.Port()) {
-		return ap, nil
+	if a.IsLoopback() || a.IsUnspecified() || int(ap.Port()) == s.HTTPPort || int(ap.Port()) == s.HTTPSPort {
+		return ap, nil, netip.AddrPort{}
 	}
-	for _, ip := range ips {
+	for _, ip := range vhost {
 		ip = ip.Unmap()
 		if ip.Is4() != a.Is4() {
 			continue
 		}
 		if ip == a {
-			return ap, nil
+			break
 		}
-		return netip.AddrPortFrom(ip, ap.Port()), argPtr(mustArg("proxy bind", a.String()))
+		to := netip.AddrPortFrom(ip, ap.Port())
+		if !s.Apache.listens(to) {
+			return ap, nil, to
+		}
+		return to, argPtr(mustArg("proxy bind", a.String())), netip.AddrPort{}
 	}
-	return ap, nil
+	return ap, nil, netip.AddrPort{}
 }
 
 // StaticData lists the extensions nginx serves itself in hybrid mode (M-7).
@@ -239,6 +258,10 @@ type DefaultData struct {
 	TLS    bool
 	Listen Arg
 	QUIC   *Arg
+	// Apache is the backend URL of an HTTP default server, nil without
+	// Apache: requests with an unknown name go where Apache would send
+	// them on that address. Bind is its "proxy_bind" address, or nil.
+	Apache, Bind *Arg
 }
 
 func listenAddr(a netip.Addr, port int) string {
@@ -255,14 +278,19 @@ func listenSet(addrs []netip.Addr, ipv6 bool, port int) []Arg {
 		}
 		return out
 	}
-	sorted := slices.Clone(addrs)
-	slices.SortFunc(sorted, func(a, b netip.Addr) int { return a.Compare(b) })
-	sorted = slices.Compact(sorted)
+	sorted := sortedAddrs(addrs)
 	out := make([]Arg, len(sorted))
 	for i, a := range sorted {
 		out[i] = mustArg("listen", listenAddr(a, port))
 	}
 	return out
+}
+
+// sortedAddrs returns addrs sorted, without duplicates.
+func sortedAddrs(addrs []netip.Addr) []netip.Addr {
+	sorted := slices.Clone(addrs)
+	slices.SortFunc(sorted, func(a, b netip.Addr) int { return a.Compare(b) })
+	return slices.Compact(sorted)
 }
 
 func altSvc(port int) *Arg {
@@ -330,7 +358,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		Root:    mustArg("document root", d.DocRoot),
 	}
 	if mode == model.ModeProxy || mode == model.ModeHybrid {
-		v.Apache = apacheData(s, d.IPs)
+		v.Apache = apacheData(s, vhostAddrs(d))
 	}
 	if mode == model.ModeHybrid && len(s.StaticExtensions) > 0 {
 		exts := normExtensions(s.StaticExtensions)
@@ -520,16 +548,23 @@ func buildMain(s *Server) *MainData {
 		m.Hostname = argPtr(mustArg("include", hostnameFile))
 	}
 	// One default server per address nginx listens on: the shared set and
-	// every dedicated address.
-	sets := [][]Arg{listenSet(s.Addresses, s.IPv6, s.HTTPPort), listenSet(s.Dedicated, false, s.HTTPPort)}
+	// every dedicated address. An HTTP default server on a dedicated
+	// address passes requests to Apache on that address, which answers
+	// with its first virtual host there, as it did before nginx (A-1).
+	for _, a := range listenSet(s.Addresses, s.IPv6, s.HTTPPort) {
+		m.Defaults = append(m.Defaults, DefaultData{Listen: a, Apache: m.Apache})
+	}
+	for _, ip := range sortedAddrs(s.Dedicated) {
+		dd := DefaultData{Listen: mustArg("listen", listenAddr(ip, s.HTTPPort))}
+		if s.Apache != nil {
+			ap, bind, _ := backendAddr(s, s.Apache.HTTP, []netip.Addr{ip})
+			dd.Apache, dd.Bind = argPtr(mustArg("apache", "http://"+ap.String())), bind
+		}
+		m.Defaults = append(m.Defaults, dd)
+	}
 	tlsSets := [][]Arg{listenSet(s.Addresses, s.IPv6, s.HTTPSPort), listenSet(s.Dedicated, false, s.HTTPSPort)}
 	if len(s.Dedicated) == 0 {
-		sets, tlsSets = sets[:1], tlsSets[:1]
-	}
-	for _, set := range sets {
-		for _, a := range set {
-			m.Defaults = append(m.Defaults, DefaultData{Listen: a})
-		}
+		tlsSets = tlsSets[:1]
 	}
 	for _, set := range tlsSets {
 		for _, a := range set {

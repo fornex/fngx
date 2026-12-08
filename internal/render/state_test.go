@@ -166,36 +166,54 @@ func TestLimitRefusesAppTemplateWithPass(t *testing.T) {
 // the connection and would log the dedicated address for every visitor.
 func TestBackendBindNeeded(t *testing.T) {
 	e := goldenEnv()
-	tmpl := func(extra string) fstest.MapFS {
+	// server is inserted at server level, loc in the location, nested in
+	// a location inside it that passes requests too.
+	tmpl := func(server, loc, nested string) fstest.MapFS {
 		return fstest.MapFS{"proxy.conf.tmpl": {Data: []byte(`server {
     listen 80;
     server_name {{.Domain}};
-{{- template "firewall" (index .Servers 0)}}
+{{- template "firewall" (index .Servers 0)}}` + server + `
     location / {
-        proxy_pass {{(index .Servers 0).Backend}};` + extra + `
+        proxy_pass {{(index .Servers 0).Backend}};` + loc + `
+        location /in/ {
+            proxy_pass {{(index .Servers 0).Backend}};` + nested + `
+        }
     }
 }
 `)}}
 	}
+	const bind = "\n        proxy_bind {{(index .Servers 0).BackendBind}};"
 	s := e.baseServer()
 	main := netip.MustParseAddr("203.0.113.5")
 	s.Apache = &Apache{HTTP: netip.AddrPortFrom(main, e.apache.Port())}
-	d := e.domain("example.com", model.ModeProxy)
-	r, err := New(Config{Custom: tmpl("")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Domain(&s, &d); err != nil {
-		t.Fatalf("shared domain: %v", err)
-	}
-	d.IPs = []netip.Addr{e.dedicated4}
-	if _, err := r.Domain(&s, &d); err == nil || !strings.Contains(err.Error(), "proxy_bind 203.0.113.5") {
-		t.Fatalf("dedicated domain without proxy_bind: %v", err)
-	}
-	if r, err = New(Config{Custom: tmpl("\n        proxy_bind {{(index .Servers 0).BackendBind}};")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Domain(&s, &d); err != nil {
-		t.Fatalf("with proxy_bind: %v", err)
+	shared := e.domain("example.com", model.ModeProxy)
+	ded := shared
+	ded.IPs = []netip.Addr{e.dedicated4}
+	other := shared
+	other.ApacheIP = netip.MustParseAddr("198.51.100.7")
+	for _, c := range []struct {
+		name                string
+		server, loc, nested string
+		d                   *Domain
+		ok                  bool
+	}{
+		{"shared domain", "", "", "", &shared, true},
+		{"dedicated without proxy_bind", "", "", "", &ded, false},
+		{"other shared address without proxy_bind", "", "", "", &other, false},
+		{"in the location, not the nested one", "", bind, "", &ded, true},
+		{"server level", bind, "", "", &ded, true},
+		{"server level, other shared address", bind, "", "", &other, true},
+		{"nested only", "", "", bind, &ded, false},
+		{"turned off in the location", bind, "\n        proxy_bind off;", "", &ded, false},
+		{"wrong address", "\n    proxy_bind 192.0.2.99;", "", "", &ded, false},
+	} {
+		r, err := New(Config{Custom: tmpl(c.server, c.loc, c.nested)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.Domain(&s, c.d)
+		if c.ok && err != nil || !c.ok && (err == nil || !strings.Contains(err.Error(), "proxy_bind 203.0.113.5")) {
+			t.Errorf("%s: %v", c.name, err)
+		}
 	}
 }

@@ -125,22 +125,26 @@ func TestAccountA1(t *testing.T) {
 		sum := sha256.Sum256(data)
 		return &render.TLS{Cert: cert(vhost), Key: cert(vhost), Version: hex.EncodeToString(sum[:16])}
 	}
+	main := netip.MustParseAddr("192.0.2.10")
 	want := pipeline.Account{User: "user1", Domains: []pipeline.Domain{
 		{
 			Name: "example.com", Kind: render.KindMain, DocRoot: "/home/user1/public_html", HomeDir: "/home/user1",
-			Aliases: doms("example.net", "mail.example.net", "mail.example.com", "www.example.net", "www.example.com"),
-			TLS:     tls("example.com"),
+			Aliases:  doms("example.net", "mail.example.net", "mail.example.com", "www.example.net", "www.example.com"),
+			ApacheIP: main,
+			TLS:      tls("example.com"),
 		},
 		{
 			Name: "example.org", Kind: render.KindAddon, DocRoot: "/home/user1/public_html/example.org", HomeDir: "/home/user1",
 			Aliases:     doms("mail.example.org", "www.example.org", "www.addon.example.com"),
 			ServiceName: "addon.example.com",
+			ApacheIP:    main,
 			TLS:         tls("addon.example.com"),
 		},
 		{
 			Name: "shop.example.com", Kind: render.KindSub, DocRoot: "/home/user1/public_html/shop", HomeDir: "/home/user1",
-			Aliases: doms("www.shop.example.com"),
-			TLS:     tls("shop.example.com"),
+			Aliases:  doms("www.shop.example.com"),
+			ApacheIP: main,
+			TLS:      tls("shop.example.com"),
 		},
 	}}
 	if !reflect.DeepEqual(a, want) {
@@ -155,8 +159,9 @@ func TestAccountA1(t *testing.T) {
 	// behind by unsuspending, does not (user1 has it).
 	want = pipeline.Account{User: "user2", Suspended: true, Domains: []pipeline.Domain{{
 		Name: "example.info", Kind: render.KindMain, DocRoot: "/home/user2/public_html",
-		Aliases: doms("mail.example.info", "www.example.info"),
-		IPs:     []netip.Addr{netip.MustParseAddr("192.0.2.20")},
+		Aliases:  doms("mail.example.info", "www.example.info"),
+		IPs:      []netip.Addr{netip.MustParseAddr("192.0.2.20")},
+		ApacheIP: netip.MustParseAddr("192.0.2.20"),
 	}}}
 	if !reflect.DeepEqual(a, want) {
 		t.Errorf("Account(user2) =\n%+v\nwant\n%+v", a, want)
@@ -217,6 +222,10 @@ func TestServerA1(t *testing.T) {
 		Apache: &render.Apache{
 			HTTP:  netip.MustParseAddrPort("192.0.2.10:81"),
 			HTTPS: netip.MustParseAddrPort("192.0.2.10:444"),
+			Listen: []netip.AddrPort{
+				netip.MustParseAddrPort("0.0.0.0:81"), netip.MustParseAddrPort("[::]:81"),
+				netip.MustParseAddrPort("0.0.0.0:444"), netip.MustParseAddrPort("[::]:444"),
+			},
 		},
 		// M-6: loopback, every listips address and Apache's address.
 		Local: []netip.Prefix{

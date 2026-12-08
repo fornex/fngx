@@ -65,6 +65,9 @@ func (s *Source) Server(ctx context.Context) (pipeline.ServerData, error) {
 	if sd.IPv6, err = s.apacheIPv6(); err != nil {
 		return sd, err
 	}
+	if a.Listen, err = s.apacheListen(); err != nil {
+		return sd, err
+	}
 	s.dedMu.Lock()
 	sd.Local = local(s.addrs, a)
 	s.dedMu.Unlock()
@@ -127,6 +130,48 @@ func listenFamilies(conf []byte) (ipv6, bare, found bool) {
 		}
 	}
 	return ipv6, bare, found
+}
+
+// apacheListen returns the addresses Apache listens on, from the Listen
+// directives of httpd.conf (render.Apache.Listen), or nil when one of
+// them cannot be read as an address: then render takes Apache to listen
+// everywhere, as before Listen was read. cPanel writes them from Tweak
+// Settings "apache_port" and "apache_ssl_port": with "0.0.0.0:9080" on
+// the test server "Listen 0.0.0.0:9080" and "Listen [::]:9080"; with
+// "<main address>:9080" "Listen <main address>:9080", "Listen
+// 127.0.0.1:9080" and "Listen [::]:9080" (observed, cPanel 134). Its
+// comment in httpd.conf says that with Apache reserved addresses every
+// other address gets a Listen line instead.
+func (s *Source) apacheListen() ([]netip.AddrPort, error) {
+	data, err := s.readFile(httpdConf)
+	if err != nil {
+		return nil, fmt.Errorf("cpanel: Apache's addresses: %w", err)
+	}
+	return listenAddrs(data), nil
+}
+
+// listenAddrs reads the Listen directives like listenFamilies. A bare
+// port stands for every IPv4 and IPv6 address. It returns nil when there
+// is none or one is not "[address:]port".
+func listenAddrs(conf []byte) []netip.AddrPort {
+	var out []netip.AddrPort
+	for line := range bytes.Lines(conf) {
+		f := strings.Fields(string(line))
+		if len(f) < 2 || !strings.EqualFold(f[0], "Listen") {
+			continue
+		}
+		arg := strings.Trim(f[1], `"'`)
+		if p, err := strconv.ParseUint(arg, 10, 16); err == nil && p > 0 {
+			out = append(out, netip.AddrPortFrom(netip.IPv4Unspecified(), uint16(p)), netip.AddrPortFrom(netip.IPv6Unspecified(), uint16(p)))
+			continue
+		}
+		ap, err := netip.ParseAddrPort(arg)
+		if err != nil || ap.Port() == 0 || ap.Addr().Zone() != "" {
+			return nil
+		}
+		out = append(out, netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()))
+	}
+	return out
 }
 
 // kernelIPv6 reports whether the kernel has an IPv6 address (any scope,

@@ -91,6 +91,9 @@ type Domain struct {
 	HomeDir string
 	// IPs are the dedicated addresses of the domain, if any.
 	IPs []netip.Addr
+	// ApacheIP is the address of the domain's Apache virtual host, if
+	// known (render.Domain.ApacheIP).
+	ApacheIP netip.Addr
 	// TLS is the installed certificate, nil if there is none.
 	TLS *render.TLS
 	// ServiceName is the cPanel service name of the domain, empty if it has

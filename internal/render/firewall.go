@@ -322,13 +322,16 @@ type confStmt struct {
 // enough for checkFirewallIncluded: words, quoted strings with backslash
 // escapes, '#' comments, ';' and braces. Unbalanced text is an error.
 func scanConf(text string) (stmts []confStmt, servers int, err error) {
-	return scanConfBlocks(text, nil)
+	return scanConfBlocks(text, nil, nil)
 }
 
 // scanConfBlocks is scanConf that also appends the words before each
 // top-level "{" (the block headers, such as "location", "=", "/x") to
-// heads when heads is not nil.
-func scanConfBlocks(text string, heads *[][]string) (stmts []confStmt, servers int, err error) {
+// heads when heads is not nil, and when parents is not nil sets
+// (*parents)[o] to the owner of the block that encloses owner o (-1 at
+// top level), so that a directive can be looked up the way nginx
+// inherits it.
+func scanConfBlocks(text string, heads *[][]string, parents *[]int) (stmts []confStmt, servers int, err error) {
 	var words []string
 	var word strings.Builder
 	inWord := false
@@ -384,6 +387,9 @@ func scanConfBlocks(text string, heads *[][]string) (stmts []confStmt, servers i
 			if len(words) > 0 && words[0] == "if" {
 				owners = append(owners, owners[len(owners)-1])
 			} else {
+				if parents != nil {
+					*parents = append(*parents, owners[len(owners)-1])
+				}
 				owners = append(owners, nextOwner)
 				nextOwner++
 			}
