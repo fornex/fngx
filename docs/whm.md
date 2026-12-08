@@ -262,7 +262,8 @@ change. A domain without a list of its own starts from the one it
 inherits, and the list is then the domain's own: later changes of the
 inherited list no longer reach it. A rule removed already, alone or in a
 range, for the domain or for every domain, changes nothing and is shown
-as "Removed for DOMAIN" instead of the button. Not offered:
+as "Removed for DOMAIN" instead of the button (not for a rule ID that may
+come from the request itself). Not offered:
 
 - while the server locks the removed rules of domains;
 - for the rules that decide the blocking (the anomaly evaluation rules

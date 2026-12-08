@@ -100,8 +100,10 @@ server older entries of a quiet domain may not be in it.
 Each rule of an entry has a "Remove for DOMAIN" button while the admin
 leaves the removed rules to clients (access level "client"); protected
 rules (decision 43) and rule IDs that may come from the request itself
-have none; a rule removed for the domain already (alone, in a range, or
-for every domain) shows "Removed for DOMAIN" instead. The removal goes through the same checks as the ModSecurity
+have none; a rule the domain's own list removes already (alone or in a
+range) shows "Removed for DOMAIN" instead. A rule the admin removed for
+every domain is not marked: the page does not tell clients the server's
+list. The removal goes through the same checks as the ModSecurity
 tab and rebuilds the domain at once. A domain without its own list starts
 from the list it inherits (the account's or the defaults'), as on the WHM
 page; from then on the domain keeps its own list.

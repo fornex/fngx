@@ -59,14 +59,9 @@ func DisableRule(ctx context.Context, c Core, d model.Domain, id model.RuleID, l
 	return ChangeDomain(ctx, c, d, state.Version, []Edit{{Key: string(model.FieldModSecRemoveRule), Value: v}}, lockWait)
 }
 
-// RuleRemoved returns a check of whether a rule is removed for d
-// already, for the domain or for every domain, as DisableRule decides it:
-// the audit log pages offer no "remove" for such a rule.
-func RuleRemoved(ctx context.Context, c Core, d model.Domain) (func(model.RuleID) bool, error) {
-	state, err := LoadDomain(ctx, c, d)
-	if err != nil {
-		return nil, err
-	}
+// ServerRemovedRules returns the rules removed for every domain by the
+// server's own list (not a domain default), nil when there is none.
+func ServerRemovedRules(c Core) ([]model.RuleID, error) {
 	st, err := c.Store()
 	if err != nil {
 		return nil, err
@@ -75,9 +70,20 @@ func RuleRemoved(ctx context.Context, c Core, d model.Domain) (func(model.RuleID
 	if err != nil {
 		return nil, err
 	}
-	var server []model.RuleID
-	if srv.ModSecurity.RemovedRules != nil {
-		server = *srv.ModSecurity.RemovedRules
+	if srv.ModSecurity.RemovedRules == nil {
+		return nil, nil
+	}
+	return *srv.ModSecurity.RemovedRules, nil
+}
+
+// RuleRemoved returns a check of whether a rule is removed for d
+// already, as DisableRule decides it: by d's effective list, or by server,
+// the list of ServerRemovedRules (nil leaves it out). The audit log pages
+// offer no "remove" for such a rule.
+func RuleRemoved(ctx context.Context, c Core, d model.Domain, server []model.RuleID) (func(model.RuleID) bool, error) {
+	state, err := LoadDomain(ctx, c, d)
+	if err != nil {
+		return nil, err
 	}
 	list := state.Effective.ModSecurity.RemovedRules.Value
 	return func(id model.RuleID) bool { return ruleCovered(server, id) || ruleCovered(list, id) }, nil

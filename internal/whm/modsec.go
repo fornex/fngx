@@ -223,7 +223,9 @@ func (h *Handler) auditPage(w http.ResponseWriter, r *http.Request, p *page) {
 		for _, ru := range e.Rules {
 			protected := model.ClientMayRemove(ru.ID) != nil
 			rule := auditRule{AuditRule: ru, Protected: protected}
-			if d != "" && removed(d, ru.ID) {
+			// An unsure ID may come from the request itself: say
+			// nothing about it.
+			if d != "" && !ru.Unsure && removed(d, ru.ID) {
 				rule.Removed = true
 			} else {
 				rule.Removable = d != "" && !v.Locked && !protected && !ru.Unsure
@@ -286,16 +288,26 @@ func (h *Handler) disableRule(r *http.Request, p *page, v *auditView) int {
 }
 
 // removedRules returns a check of whether a rule is removed for a domain
-// already, reading each domain's settings once. A domain whose settings
-// cannot be read counts as not removed: the page then offers the button,
-// and removing the rule reports what happened.
+// already, by the domain's list or the server's, reading the server's list
+// once and each domain's settings once. A domain whose settings cannot be
+// read counts as not removed: the page then offers the button, and
+// removing the rule reports what happened.
 func removedRules(ctx context.Context, c ops.Core, log *slog.Logger) func(model.Domain, model.RuleID) bool {
 	checks := map[model.Domain]func(model.RuleID) bool{}
+	var server []model.RuleID
+	serverRead := false
 	return func(d model.Domain, id model.RuleID) bool {
+		if !serverRead {
+			serverRead = true
+			var err error
+			if server, err = ops.ServerRemovedRules(c); err != nil {
+				log.Warn("audit log: removed rules of the server not read", "error", err.Error())
+			}
+		}
 		check, ok := checks[d]
 		if !ok {
 			var err error
-			if check, err = ops.RuleRemoved(ctx, c, d); err != nil {
+			if check, err = ops.RuleRemoved(ctx, c, d, server); err != nil {
 				log.Warn("audit log: removed rules not read", "domain", string(d), "error", err.Error())
 				check = func(model.RuleID) bool { return false }
 			}

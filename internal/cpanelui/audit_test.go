@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/ops"
 )
 
@@ -196,5 +197,26 @@ func TestAuditPageLimit(t *testing.T) {
 	resp := r.serve("alice", get("page=audit"))
 	if n := strings.Count(resp.Body, "<tr>") - 1; n != AuditPageSize || !strings.Contains(resp.Body, "5 older entries are not shown.") || strings.Contains(resp.Body, "GET /n4 ") {
 		t.Errorf("rows %d", n)
+	}
+}
+
+// The client page says "Removed" only for the domain's own list: not for
+// the server's list for every domain, and not for an unsure ID.
+func TestAuditRemovedOnlyOwnList(t *testing.T) {
+	r := newRig(t)
+	r.withAudit(auditEntry(1, "alice.example", "GET / HTTP/1.1", sqli) + auditEntry(2, "alice.example", "GET /x HTTP/1.1", unsure))
+	r.setServer(ops.Edit{Key: "modsecurity.enabled", Value: json.RawMessage("true")}, ops.Edit{Key: "modsecurity.disabled_rules", Value: json.RawMessage(`["942100"]`)})
+	layer, _ := r.core.st.LoadDomain("alice.example")
+	own := []model.RuleID{"941100"}
+	layer.ModSecRemovedRules = &own
+	if err := r.core.st.SaveDomain("alice.example", layer); err != nil {
+		t.Fatal(err)
+	}
+	body := r.serve("alice", get("page=audit")).Body
+	if strings.Contains(body, "Removed for alice.example.") {
+		t.Errorf("server list or unsure ID shown as removed:\n%s", body)
+	}
+	if !strings.Contains(body, `name="rule" value="942100"`) {
+		t.Errorf("rule of the server's list not offered:\n%s", body)
 	}
 }
