@@ -3,6 +3,7 @@
 package render
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -157,5 +158,44 @@ func TestLimitRefusesAppTemplateWithPass(t *testing.T) {
 	d.Settings.AppTemplate.Value = "generic-php" // try_files only
 	if _, err := r.Domain(&s, &d); err != nil {
 		t.Errorf("limited with generic-php: %v", err)
+	}
+}
+
+// A custom template that passes a dedicated-address domain to Apache with
+// its own proxy_pass and no proxy_bind is refused: Apache would not trust
+// the connection and would log the dedicated address for every visitor.
+func TestBackendBindNeeded(t *testing.T) {
+	e := goldenEnv()
+	tmpl := func(extra string) fstest.MapFS {
+		return fstest.MapFS{"proxy.conf.tmpl": {Data: []byte(`server {
+    listen 80;
+    server_name {{.Domain}};
+{{- template "firewall" (index .Servers 0)}}
+    location / {
+        proxy_pass {{(index .Servers 0).Backend}};` + extra + `
+    }
+}
+`)}}
+	}
+	s := e.baseServer()
+	main := netip.MustParseAddr("203.0.113.5")
+	s.Apache = &Apache{HTTP: netip.AddrPortFrom(main, e.apache.Port())}
+	d := e.domain("example.com", model.ModeProxy)
+	r, err := New(Config{Custom: tmpl("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Domain(&s, &d); err != nil {
+		t.Fatalf("shared domain: %v", err)
+	}
+	d.IPs = []netip.Addr{e.dedicated4}
+	if _, err := r.Domain(&s, &d); err == nil || !strings.Contains(err.Error(), "proxy_bind 203.0.113.5") {
+		t.Fatalf("dedicated domain without proxy_bind: %v", err)
+	}
+	if r, err = New(Config{Custom: tmpl("\n        proxy_bind {{(index .Servers 0).BackendBind}};")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Domain(&s, &d); err != nil {
+		t.Fatalf("with proxy_bind: %v", err)
 	}
 }

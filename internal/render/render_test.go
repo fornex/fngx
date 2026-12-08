@@ -614,3 +614,33 @@ func BenchmarkAll10000(b *testing.B) { // N-1, N-2
 		}
 	}
 }
+
+func TestBackendAddr(t *testing.T) { // M-6: dedicated domains on cPanel
+	main := netip.MustParseAddrPort("203.0.113.5:9080")
+	d4, d6 := netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("2001:db8::10")
+	nginx := []uint16{80, 443}
+	for name, c := range map[string]struct {
+		ap   netip.AddrPort
+		ips  []netip.Addr
+		want string
+		bind string
+	}{
+		"shared":         {main, nil, "203.0.113.5:9080", ""},
+		"dedicated":      {main, []netip.Addr{d4}, "192.0.2.10:9080", "203.0.113.5"},
+		"family":         {main, []netip.Addr{d6, d4}, "192.0.2.10:9080", "203.0.113.5"},
+		"only other fam": {main, []netip.Addr{d6}, "203.0.113.5:9080", ""},
+		"same address":   {main, []netip.Addr{main.Addr()}, "203.0.113.5:9080", ""},
+		"loopback":       {netip.MustParseAddrPort("127.0.0.1:9080"), []netip.Addr{d4}, "127.0.0.1:9080", ""},
+		"nginx port":     {netip.MustParseAddrPort("203.0.113.5:80"), []netip.Addr{d4}, "203.0.113.5:80", ""},
+		"mapped":         {main, []netip.Addr{netip.AddrFrom16(d4.As16())}, "192.0.2.10:9080", "203.0.113.5"},
+	} {
+		got, bind := backendAddr(c.ap, c.ips, nginx)
+		b := ""
+		if bind != nil {
+			b = bind.String()
+		}
+		if got.String() != c.want || b != c.bind {
+			t.Errorf("%s: %s bind %q, want %s bind %q", name, got, b, c.want, c.bind)
+		}
+	}
+}

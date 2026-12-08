@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 
 	"github.com/fornex/fngx/internal/model"
@@ -104,12 +105,10 @@ type HostnameData struct {
 // apacheServer fills the fields of a server block that only passes
 // requests to Apache: the backend of its scheme and the common firewall
 // file, which every server block includes (row 26, U-3).
-func apacheServer(s *Server, sd ServerData) ServerData {
+// ips are the dedicated addresses of the domain, if any.
+func apacheServer(s *Server, sd ServerData, ips []netip.Addr) ServerData {
 	sd.Firewall = []Arg{mustArg("include", fwServerFile)}
-	sd.Backend = argPtr(mustArg("apache", "http://"+s.Apache.HTTP.String()))
-	if sd.TLS && s.Apache.HTTPS.IsValid() {
-		sd.Backend, sd.BackendTLS = argPtr(mustArg("apache", "https://"+s.Apache.HTTPS.String())), true
-	}
+	apacheData(s, ips).backend(&sd)
 	return sd
 }
 
@@ -150,7 +149,7 @@ func buildServices(s *Server, d *Domain, v *VhostData) *ServicesData {
 		if srv.TLS {
 			b = tlsServer(s, srv.Listen, d.TLS)
 		}
-		sd.Servers = append(sd.Servers, apacheServer(s, b))
+		sd.Servers = append(sd.Servers, apacheServer(s, b, d.IPs))
 	}
 	return sd
 }
@@ -179,9 +178,9 @@ func buildHostname(s *Server) *HostnameData {
 	all := func(port int) []Arg {
 		return append(listenSet(s.Addresses, s.IPv6, port), dedicatedListen(s, port)...)
 	}
-	hd.Servers = append(hd.Servers, apacheServer(s, ServerData{Scheme: mustArg("scheme", "http"), Listen: all(s.HTTPPort)}))
+	hd.Servers = append(hd.Servers, apacheServer(s, ServerData{Scheme: mustArg("scheme", "http"), Listen: all(s.HTTPPort)}, nil))
 	if h.TLS != nil {
-		hd.Servers = append(hd.Servers, apacheServer(s, tlsServer(s, all(s.HTTPSPort), h.TLS)))
+		hd.Servers = append(hd.Servers, apacheServer(s, tlsServer(s, all(s.HTTPSPort), h.TLS), nil))
 	}
 	return hd
 }

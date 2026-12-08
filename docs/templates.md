@@ -740,6 +740,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].CertVersion` | string | Hash of the certificate file, empty when unknown (HTTPS only). The `tls` helper writes it as a comment, so a renewed certificate changes the configuration and nginx reloads. A custom template that does not call `tls` should write it too. |
 | `.Servers[].Backend` | Arg or nil | Apache URL for `proxy_pass` (proxy and hybrid). |
 | `.Servers[].BackendTLS` | bool | The backend URL is `https://`; needs `proxy_ssl_server_name on` and `proxy_ssl_name $host`. |
+| `.Servers[].BackendBind` | Arg or nil | Source address for `proxy_bind`. Set when the backend is the domain's dedicated address: cPanel binds that domain's Apache virtual host to it, and Apache trusts `X-Forwarded-For` only from its main address. A block that passes requests to such a backend without `proxy_bind` to this address is refused; the `proxy` helper writes it. |
 | `.Servers[].AdminRewrite` | Arg or nil | Include path of the admin rewrite file for this scheme. |
 | `.Servers[].AdminInclude` | Arg or nil | Include path of the admin include file for this scheme. |
 | `.Servers[].ClientRules` | Arg or nil | Include path of the client rules (same file for both schemes). |
@@ -753,6 +754,7 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |
+| `.Apache.HTTPBind`, `.Apache.HTTPSBind` | Arg or nil | `proxy_bind` address for each URL (see `.Servers[].BackendBind`). |
 | `.Static` | object or nil | Hybrid mode with a non-empty extension list. |
 | `.Static.Extensions[]` | list of Arg | Extensions nginx serves itself, sorted. |
 | `.Static.Regex` | Arg | Case-insensitive regex for them, for `location ~* {{.Static.Regex}}`. |
