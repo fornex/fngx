@@ -155,6 +155,49 @@ func checkLimitIncluded(out []byte, v *VhostData) error {
 	return nil
 }
 
+// checkBackendBind refuses the vhost of a domain passed to Apache on its
+// dedicated address when a block passes requests there without
+// "proxy_bind" to Apache's own address: Apache would take the connection
+// as coming from the dedicated address, which it does not trust, and log
+// that address for every visitor (ServerData.BackendBind). A custom
+// template written before BackendBind existed is caught here.
+func checkBackendBind(out []byte, v *VhostData) error {
+	if v.Apache == nil {
+		return nil
+	}
+	bind := map[string]string{} // backend URL -> address
+	if v.Apache.HTTPBind != nil {
+		bind[v.Apache.HTTP.String()] = v.Apache.HTTPBind.String()
+	}
+	if v.Apache.HTTPS != nil && v.Apache.HTTPSBind != nil {
+		bind[v.Apache.HTTPS.String()] = v.Apache.HTTPSBind.String()
+	}
+	if len(bind) == 0 {
+		return nil
+	}
+	stmts, _, err := scanConf(string(out))
+	if err != nil {
+		return fmt.Errorf("cannot check proxy_bind: %w", err)
+	}
+	bound := map[int]string{}
+	for _, st := range stmts {
+		if len(st.words) == 2 && st.words[0] == "proxy_bind" {
+			bound[st.owner] = st.words[1]
+		}
+	}
+	for _, st := range stmts {
+		if len(st.words) != 2 || st.words[0] != "proxy_pass" {
+			continue
+		}
+		for url, addr := range bind {
+			if (st.words[1] == url || strings.HasPrefix(st.words[1], url+"/")) && bound[st.owner] != addr {
+				return fmt.Errorf("a block passes requests to %s without \"proxy_bind %s\" (use the \"proxy\" helper, docs/templates.md)", url, addr)
+			}
+		}
+	}
+	return nil
+}
+
 // blockedNames returns every name of a blocked domain: the primary name,
 // then the aliases and service names sorted, without duplicates.
 func blockedNames(d *Domain) []Arg {

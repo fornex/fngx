@@ -292,7 +292,13 @@ bandwidth and statistics), `REMOTE_ADDR` in scripts and `Require ip` or
   destination changed, the connection would leave from the dedicated
   address, which Apache does not trust; the vhost therefore sets
   `proxy_bind` to Apache's address, and the trusted proxy stays one
-  address whatever addresses WHM adds later.
+  address whatever addresses WHM adds later. Not covered yet: the default
+  server of a dedicated address (a request by bare address or an unknown
+  name) still goes to Apache's main address; a domain on a shared
+  address other than the main one (a reseller's) is passed to the main
+  address too; and an Apache whose `apache_port` names one address rather
+  than `0.0.0.0` listens only there, so a dedicated domain would get 502
+  instead of the 404 it got before.
 - The header is `X-Forwarded-For`. nginx appends the address it sees to
   the one the visitor sent ([templates.md](templates.md), "Requests to
   Apache"), and mod_remoteip reads the list from the right and stops at
