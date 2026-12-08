@@ -75,9 +75,11 @@ takes `-json`. `-settings` and `-root` must differ: each holds a `.lock`.
 `status` exits with an error when the settings, the live configuration or
 nginx cannot be read, or an operation is pending. A file in
 `settings/users` or `settings/domains` whose name is no account or domain
-name (`alice.json`, an editor's backup) holds no settings and nothing
-reads it: `status` lists it as "ignored" and does not fail. Names starting
-with a dot are skipped silently.
+name (`alice.json`, an editor's backup) holds no settings, and `rebuild`
+never reads it: `status` lists it as "ignored" and does not fail.
+`migrate`, which reads every domain file before it writes any, still
+refuses to run until such a file in `settings/domains` is removed. Names
+starting with a dot are skipped silently.
 
 All default paths are proposals awaiting a decision.
 

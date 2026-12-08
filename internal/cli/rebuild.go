@@ -448,8 +448,9 @@ type statusReport struct {
 	SettingsEmpty bool `json:"settings_empty,omitempty"`
 	Users         int  `json:"users"`
 	Domains       int  `json:"domains"`
-	// SettingsStray lists the files in the users and domains directories
-	// whose names are no account or domain name; nothing reads them.
+	// SettingsStray lists, one error message each (directory and quoted
+	// name), the files in the users and domains directories whose names
+	// are no account or domain name; rebuild never reads them.
 	SettingsStray []string `json:"settings_stray,omitempty"`
 	Root          string   `json:"root"`
 	// RootMissing: nothing was ever applied.

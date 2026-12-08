@@ -246,6 +246,9 @@ func TestStatusStraySettingsFile(t *testing.T) {
 	if code, out, errOut := e.run("rebuild", "all"); code != ExitOK {
 		t.Fatalf("rebuild: %d\n%s%s", code, out, errOut)
 	}
+	if code, out, _ := e.run("status", "-json"); code != ExitOK || strings.Contains(out, "settings_stray") {
+		t.Errorf("status -json without stray files: %d\n%s", code, out)
+	}
 	settings := filepath.Join(e.dir, "settings")
 	for _, f := range []string{"users/alice.json", "domains/a.test.conf~bak", "domains/Not Valid"} {
 		if err := os.WriteFile(filepath.Join(settings, f), []byte("{}"), 0o600); err != nil {
