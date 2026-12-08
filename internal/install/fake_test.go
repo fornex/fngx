@@ -54,8 +54,8 @@ type fakeServer struct {
 	skip  map[string]int
 	calls []string
 	// tweakRestarts: set_tweaksetting rebuilds httpd.conf and restarts
-	// Apache by itself (not verified on cPanel; the installer must work
-	// either way).
+	// Apache at once, before it returns. cPanel queues the restart instead
+	// (tweakQueues); the installer must work either way.
 	tweakRestarts bool
 	// tweakQueues: set_tweaksetting queues cPanel's Apache restart in
 	// queueprocd's queue (observed on the test server); it runs after

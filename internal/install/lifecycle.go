@@ -484,7 +484,10 @@ func (in *Installer) moveApache(ctx context.Context, from, to ApachePorts, resta
 		if *restarted {
 			return in.settleApache(ctx, from)
 		}
-		return nil
+		// Apache was not restarted by us, but cPanel has queued its own
+		// restart since the first set_tweaksetting; a restart of the
+		// steps undone after this one must not run at the same time.
+		return in.waitApacheQueue(ctx)
 	}
 	if err := setApachePorts(ctx, in.sys, in.p, to); err != nil {
 		return undo, err
@@ -535,6 +538,7 @@ const apacheWaitTries = 15
 // holds no Apache task, if the queue cannot be read, or if the task is
 // still queued after apacheQueueWaitTries seconds.
 func (in *Installer) settleApache(ctx context.Context, want ApachePorts, notOn ...uint16) error {
+	idle := 0 // seconds with no Apache task queued and Apache not on want
 	for i := 0; ; i++ {
 		q, err := in.apacheQueued()
 		if err != nil {
@@ -553,12 +557,21 @@ func (in *Installer) settleApache(ctx context.Context, want ApachePorts, notOn .
 				return nil
 			}
 			if !q.rebuild {
-				return in.restartApache(ctx, want, notOn...)
+				// cPanel's task may leave the queue a moment before
+				// Apache has bound its ports: give it apacheWaitTries
+				// seconds, as after a restart of ours.
+				if idle == apacheWaitTries {
+					return in.restartApache(ctx, want, notOn...)
+				}
+				idle++
 			}
 		}
 		if i == apacheQueueWaitTries {
 			in.cfg.Log.Info("cPanel's Apache task is still queued; restarting Apache", "waited_s", i)
 			return in.restartApache(ctx, want, notOn...)
+		}
+		if i == apacheWaitNotice {
+			fmt.Fprintf(in.cfg.Out, "    waiting for cPanel to restart Apache (queueprocd)\n")
 		}
 		if err := in.cfg.Sleep(ctx, time.Second); err != nil {
 			return err
@@ -566,9 +579,29 @@ func (in *Installer) settleApache(ctx context.Context, want ApachePorts, notOn .
 	}
 }
 
+// waitApacheQueue waits, for at most apacheQueueWaitTries seconds, while
+// cPanel's Apache restart is queued, so that a restart of ours does not
+// run at the same time. A queue that cannot be read is not waited for.
+func (in *Installer) waitApacheQueue(ctx context.Context) error {
+	for i := 0; i < apacheQueueWaitTries; i++ {
+		q, err := in.apacheQueued()
+		if err != nil || !q.restart {
+			return nil
+		}
+		if err := in.cfg.Sleep(ctx, time.Second); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// apacheWaitNotice is after how many seconds of waiting settleApache says
+// so on the terminal.
+const apacheWaitNotice = 5
+
 // apacheQueueWaitTries is how many seconds settleApache waits for cPanel's
-// Apache tasks. On the test server they were done within 20 s; a stuck
-// queue still ends in a restart of ours.
+// Apache tasks. On the test server they were done within about 15 s of
+// the Tweak Settings change; a stuck queue still ends in a restart of ours.
 const apacheQueueWaitTries = 300
 
 // apacheTasks are cPanel's Apache tasks in queueprocd's queue, waiting,
@@ -679,8 +712,8 @@ func (in *Installer) enableSteps(ctx context.Context, t *txn, st *State, unitCha
 		return err
 	}
 	// The configuration is built first, before Apache is touched: on a
-	// large server it takes long, and Apache serves the sites meanwhile
-	// even if a Tweak Settings change restarted it (not verified).
+	// large server it takes long, and Apache serves the sites meanwhile:
+	// the Tweak Settings change below restarts it (settleApache).
 	if err := t.step(ctx, "rebuild the nginx configuration of all sites", func(ctx context.Context) (undoFunc, error) {
 		return noUndo, in.firstRebuild(ctx, internal)
 	}); err != nil {
@@ -1130,9 +1163,9 @@ func (in *Installer) disable(ctx context.Context) error {
 			}
 			notOn = []uint16{ih, is}
 		}
-		// nginx stops before the Tweak Settings change: if cPanel restarted
-		// Apache on that change, Apache could not take ports 80 and 443
-		// from a running nginx. The undo order follows: Apache leaves the
+		// nginx stops before the Tweak Settings change: cPanel restarts
+		// Apache on that change (settleApache), and Apache could not take
+		// ports 80 and 443 from a running nginx. The undo order follows: Apache leaves the
 		// ports before nginx starts again.
 		if err := t.step(ctx, "stop "+UnitName, func(ctx context.Context) (undoFunc, error) {
 			u, err := showUnit(ctx, in.sys, UnitName)

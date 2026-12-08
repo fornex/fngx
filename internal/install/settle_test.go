@@ -4,6 +4,7 @@ package install
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -77,7 +78,8 @@ func TestQueuedApacheRestartFallback(t *testing.T) {
 		sleeps        int
 	}{
 		{name: "stuck", stuck: true, sleeps: apacheQueueWaitTries},
-		{name: "no move", noMove: true, sleeps: 2},
+		// After the queue is done, only the grace for Apache's ports.
+		{name: "no move", noMove: true, sleeps: apacheWaitTries},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
@@ -95,8 +97,8 @@ func TestQueuedApacheRestartFallback(t *testing.T) {
 			if tc.noMove && r.srv.racedRestarts != 0 {
 				t.Errorf("restarted Apache while cPanel's task was queued")
 			}
-			if slept < tc.sleeps {
-				t.Errorf("slept %d s, want at least %d", slept, tc.sleeps)
+			if slept < tc.sleeps || slept > tc.sleeps+5 {
+				t.Errorf("slept %d s, want %d to %d", slept, tc.sleeps, tc.sleeps+5)
 			}
 		})
 	}
@@ -116,6 +118,58 @@ func TestQueuedApacheRestartRollback(t *testing.T) {
 	// cPanel's task: never at the same time.
 	if r.srv.racedRestarts != 0 || r.srv.queueRestarts != 2 {
 		t.Errorf("restarts during a queued task = %d, queue restarts = %d", r.srv.racedRestarts, r.srv.queueRestarts)
+	}
+}
+
+// The way back to Apache when a new nginx does not start (restoreApache)
+// waits for cPanel's restart as well.
+func TestQueuedApacheRestartUpgradeFallback(t *testing.T) {
+	r := newRig(t)
+	r.srv.tweakQueues = true
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.write(DefaultPaths().Nginx, "nginx binary v2")
+	r.srv.units[UnitName].startFails = true
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("upgrade succeeded")
+	}
+	assertApache(t, r.srv, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
+	if r.srv.racedRestarts != 0 || r.srv.queueRestarts != 2 {
+		t.Errorf("restarts during a queued task = %d, queue restarts = %d", r.srv.racedRestarts, r.srv.queueRestarts)
+	}
+}
+
+// A move that failed halfway is undone, and the rollback waits for the
+// restart cPanel queued meanwhile before it returns.
+func TestPartialMoveWaitsForQueue(t *testing.T) {
+	r := newRig(t)
+	r.srv.tweakQueues = true
+	r.srv.fail["whmapi1 --output=json set_tweaksetting key="+keyApacheSSLPort] = 1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded")
+	}
+	if r.srv.queueTicks != 0 || r.srv.racedRestarts != 0 {
+		t.Errorf("queue ticks left = %d, restarts during a queued task = %d", r.srv.queueTicks, r.srv.racedRestarts)
+	}
+	assertApache(t, r.srv, "0.0.0.0:80", "0.0.0.0:443", 80, 443)
+}
+
+// Cancelling during the wait stops it; the rollback still runs.
+func TestQueuedApacheRestartCancel(t *testing.T) {
+	r := newRig(t)
+	r.srv.tweakQueues, r.srv.queueStuck = true, true
+	c, cancel := context.WithCancel(ctx)
+	r.cfg.Sleep = func(ctx context.Context, _ time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+	_, err := r.installer(t).Install(c)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if r.srv.tweaks[keyApachePort] != "0.0.0.0:80" {
+		t.Errorf("tweak settings not rolled back: %v", r.srv.tweaks)
 	}
 }
 

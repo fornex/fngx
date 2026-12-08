@@ -229,8 +229,9 @@ unit if it changed and restarts nginx if its program changed.
    Apache listens on the internal ports. It restarts Apache itself with
    `/usr/local/cpanel/scripts/restartsrv_httpd` only when the queue cannot
    be read, when the queue is done but Apache is not on the internal
-   ports, or when the task is still queued after 5 minutes. A restart of
-   its own at the same time as cPanel's raced with it: with 400 domains,
+   ports 15 s later, or when the task is still queued after 5 minutes. A
+   rollback waits for a queued restart in the same way. A restart of
+   its own at the same time as cPanel's raced with it: with 401 domains,
    2 of 6 moves took more than 2 minutes, and in one of them ports 80 and
    443 had no web server all that time (docs/scale.md);
 6. starts `fngx-nginx.service` on ports 80 and 443 and enables it at boot;
@@ -614,8 +615,9 @@ install again, 28 November 2026):
 - `rebuildhttpdconf` does not restart Apache. `set_tweaksetting` of
   `apache_port` does, through queueprocd: right after the call,
   `servers_queue.json` holds `build_apache_conf` and
-  `apache_restart --force`, and queueprocd runs them within about 10 s
-  (8 December 2026, with 400 domains). The note of 28 November said that
+  `apache_restart --force`; queueprocd started the restart about 6 s
+  later, and Apache listened on the new ports about 13 s after the change
+  (8 December 2026, with 401 domains). The note of 28 November said that
   it did not;
 - after `restartsrv_chkservd`, chkservd lists `fngx-nginx` and its process
   check passes (`fngx-nginx [[check command:+]...]` in
