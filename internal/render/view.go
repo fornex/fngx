@@ -72,6 +72,11 @@ type ServerData struct {
 	// hybrid mode), BackendTLS whether it is an https:// URL.
 	Backend    *Arg
 	BackendTLS bool
+	// BackendBind is the source address for "proxy_bind", or nil. It is
+	// set when Backend is a dedicated address of the domain: Apache
+	// trusts X-Forwarded-For only from its own address (mod_remoteip,
+	// internal/install/remoteip.go), so nginx connects from that one.
+	BackendBind *Arg
 
 	// Include files, relative to the main file, or nil when empty (T-6,
 	// T-7). See docs/templates.md for the positions the built-in templates
@@ -110,6 +115,65 @@ type ServerData struct {
 type ApacheData struct {
 	HTTP  Arg  // http://address:port
 	HTTPS *Arg // https://address:port, or nil when HTTPS goes to HTTP
+	// HTTPBind and HTTPSBind are the "proxy_bind" addresses for HTTP and
+	// HTTPS, or nil (ServerData.BackendBind).
+	HTTPBind, HTTPSBind *Arg
+}
+
+// apacheData returns the backend of a domain on the dedicated addresses
+// ips (none for a shared domain).
+func apacheData(s *Server, ips []netip.Addr) *ApacheData {
+	a := s.Apache
+	nginx := []uint16{uint16(s.HTTPPort), uint16(s.HTTPSPort)} //nolint:gosec // ports are checked by Validate
+	ap, bind := backendAddr(a.HTTP, ips, nginx)
+	v := &ApacheData{HTTP: mustArg("apache", "http://"+ap.String()), HTTPBind: bind}
+	if a.HTTPS.IsValid() {
+		ap, bind := backendAddr(a.HTTPS, ips, nginx)
+		v.HTTPS = argPtr(mustArg("apache", "https://"+ap.String()))
+		v.HTTPSBind = bind
+	}
+	return v
+}
+
+// backend sets the backend of the server block sd: HTTPS when sd is the
+// HTTPS block and Apache has a TLS port, HTTP otherwise.
+func (a *ApacheData) backend(sd *ServerData) {
+	sd.Backend, sd.BackendTLS, sd.BackendBind = &a.HTTP, false, a.HTTPBind
+	if sd.TLS && a.HTTPS != nil {
+		sd.Backend, sd.BackendTLS, sd.BackendBind = a.HTTPS, true, a.HTTPSBind
+	}
+}
+
+// backendAddr returns the address nginx connects to for Apache's address
+// ap and a domain on the dedicated addresses ips, and the "proxy_bind"
+// address, or nil.
+//
+// cPanel binds the virtual host of a domain on a dedicated address to
+// that address and Apache's port (observed: after "setsiteip" the vhost
+// was "<VirtualHost 10.x.x.x:9080>", and a request to the main address
+// got the server's default page). So nginx passes such a domain to its
+// own address with Apache's port, from the first dedicated address of
+// the same family as ap. The source is pinned to ap's address, the one
+// Apache trusts as a proxy. A loopback Apache listens only there, and a
+// domain without an address of ap's family keeps ap. So does an Apache on
+// one of nginx's ports (nginx), which on the dedicated address would be
+// nginx itself.
+func backendAddr(ap netip.AddrPort, ips []netip.Addr, nginx []uint16) (netip.AddrPort, *Arg) {
+	a := ap.Addr().Unmap()
+	if a.IsLoopback() || a.IsUnspecified() || slices.Contains(nginx, ap.Port()) {
+		return ap, nil
+	}
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if ip.Is4() != a.Is4() {
+			continue
+		}
+		if ip == a {
+			return ap, nil
+		}
+		return netip.AddrPortFrom(ip, ap.Port()), argPtr(mustArg("proxy bind", a.String()))
+	}
+	return ap, nil
 }
 
 // StaticData lists the extensions nginx serves itself in hybrid mode (M-7).
@@ -266,10 +330,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		Root:    mustArg("document root", d.DocRoot),
 	}
 	if mode == model.ModeProxy || mode == model.ModeHybrid {
-		v.Apache = &ApacheData{HTTP: mustArg("apache", "http://"+s.Apache.HTTP.String())}
-		if s.Apache.HTTPS.IsValid() {
-			v.Apache.HTTPS = argPtr(mustArg("apache", "https://"+s.Apache.HTTPS.String()))
-		}
+		v.Apache = apacheData(s, d.IPs)
 	}
 	if mode == model.ModeHybrid && len(s.StaticExtensions) > 0 {
 		exts := normExtensions(s.StaticExtensions)
@@ -369,7 +430,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		ModSecurity:  msInc,
 	}
 	if v.Apache != nil {
-		httpSrv.Backend = &v.Apache.HTTP
+		v.Apache.backend(&httpSrv)
 	}
 	v.Servers = append(v.Servers, httpSrv)
 
@@ -398,10 +459,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			tlsSrv.AltSvc = altSvc(s.HTTPSPort)
 		}
 		if v.Apache != nil {
-			tlsSrv.Backend = &v.Apache.HTTP
-			if v.Apache.HTTPS != nil {
-				tlsSrv.Backend, tlsSrv.BackendTLS = v.Apache.HTTPS, true
-			}
+			v.Apache.backend(&tlsSrv)
 		}
 		v.Servers = append(v.Servers, tlsSrv)
 	}

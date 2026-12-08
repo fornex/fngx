@@ -239,6 +239,19 @@ var cases = []renderCase{
 		d.ServiceSubdomains = []model.Domain{"cpanel.addon.example", "autodiscover.addon.example"}
 		return e.baseServer(), d
 	}},
+	// Apache on the main address, as cPanel has it: a dedicated domain
+	// goes to its own address with Apache's ports, bound to the main one.
+	{"proxy-dedicated-main-apache", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		main := netip.MustParseAddr("203.0.113.5")
+		s.Apache = &Apache{HTTP: netip.AddrPortFrom(main, e.apache.Port()), HTTPS: netip.AddrPortFrom(main, e.apacheTLS.Port())}
+		d := e.domain("addon.example", model.ModeProxy)
+		d.Kind = KindAddon
+		d.IPs = []netip.Addr{e.dedicated6, e.dedicated4}
+		d.TLS = e.tls("addon.example")
+		d.ServiceSubdomains = []model.Domain{"cpanel.addon.example"}
+		return s, d
+	}},
 	{"proxy-blocked-services", func(_ testing.TB, e *env) (Server, Domain) {
 		d := e.domain("example.net", model.ModeProxy)
 		d.TLS = e.tls("example.net")

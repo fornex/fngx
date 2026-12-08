@@ -179,6 +179,9 @@ regex locations are checked in order of appearance.
 {{- /* Body of a location that passes the request to Apache (M-6). */ -}}
 {{- define "proxy"}}
         proxy_pass {{.Backend}};
+{{- with .BackendBind}}
+        proxy_bind {{.}};
+{{- end}}
         include snippets/proxy.conf;
 {{- if .BackendTLS}}
         proxy_ssl_server_name on;
