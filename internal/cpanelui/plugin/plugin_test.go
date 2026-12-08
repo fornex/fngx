@@ -199,6 +199,8 @@ func TestUAPIModule(t *testing.T) {
 		team := ""
 		if strings.HasPrefix(features, "team:") {
 			team, features = `$ENV{'TEAM_USER'} = 'bob';`, strings.TrimPrefix(features, "team:")
+		} else if strings.HasPrefix(features, "teamdomain:") {
+			team, features = `$ENV{'TEAM_LOGIN_DOMAIN'} = 'alice.example';`, strings.TrimPrefix(features, "teamdomain:")
 		}
 		return run(team + `package main; my %f = (` + features + `); sub hasfeature { $f{$_[0]} }
 package main; use Result; use Cpanel::API::Fngx; $Cpanel::CPDATA{'DEMO'} = ` + demo + `;
@@ -222,8 +224,10 @@ print $ok ? "OK:$res->{data}{response}:" . join(',', @{$Cpanel::AdminBin::Call::
 			t.Errorf("%s: %q, %v", name, out, err)
 		}
 	}
-	if out, _ := call(`team:fngx => 1`, `0`, `'e30='`); out != "ERR:The fngx section is available to the account owner only.:0" {
-		t.Errorf("team user refusal: %q", out)
+	for _, team := range []string{`team:fngx => 1`, `teamdomain:fngx => 1`} {
+		if out, _ := call(team, `0`, `'e30='`); out != "ERR:The fngx section is available to the account owner only.:0" {
+			t.Errorf("%s: team user refusal: %q", team, out)
+		}
 	}
 }
 

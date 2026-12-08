@@ -224,13 +224,16 @@ index.live.cgi          as the client, in Jupiter (LiveAPI)
   a UAPI function, `/usr/local/cpanel/Cpanel/API/Fngx.pm` (mode 0644),
   which calls the module, as cPanel's own modules do.
 - The UAPI function refuses Team Manager users first: cPanel marks the
-  process of a team user's session with `TEAM_USER`, and its own UAPI
-  modules check that variable (`Cpanel/API/Tokens.pm`, cPanel 134).
+  process of a team user's session with `TEAM_USER` and
+  `TEAM_LOGIN_DOMAIN`, and its own code treats either as a team session
+  (`Cpanel/Admin/Base.pm`, `Cpanel/API/Tokens.pm`, cPanel 134).
 - The account name comes from cPanel's session (`get_caller_username`),
   never from the request. The module refuses every request while the item
   is not registered, then Team Manager users (customer decision 76; cPanel
-  takes the team user from the server-side session when `TEAM_USER` is
-  set, `Cpanel/Admin/Base.pm`),
+  takes the team user from the server-side session, but only when
+  `TEAM_USER` or `TEAM_LOGIN_DOMAIN` is set, `Cpanel/Admin/Base.pm`; so
+  both refusals rest on cpsrvd setting those variables, which could not
+  be seen on the test server, see "Other ways into cPanel"),
   accounts without the feature and demo accounts, checks the
   request's size and shape, and runs the program with a fixed list of
   arguments and an environment with nothing but `PATH`.
@@ -314,9 +317,11 @@ Checked on cPanel 134.0.86 (8 December 2026):
 - **API tokens** of the account (`Authorization: cpanel USER:TOKEN`) reach
   `Fngx::request` with the owner's rights, as the owner's session does;
   with the feature off the call is refused ("The fngx feature is not
-  enabled for this account."). cPanel 134 gives accounts only full-access
-  tokens (`Tokens::create_full_access`), so a token cannot be limited to
-  other features. A token holder can ask for any page with any session
+  enabled for this account."). UAPI in cPanel 134 creates only
+  full-access tokens (`Tokens::create_full_access`); cPanel still stores
+  per-token feature lists, and whether a limited token made another way
+  (or carried over from an older server) is held to its list here was not
+  checked. A token holder can ask for any page with any session
   string, so the form token does not stop them; it is not meant to: the
   token is the owner's credential.
 - **Webmail**: cPanel refuses the call itself ("Execution of Fngx::request
@@ -336,7 +341,9 @@ Checked on cPanel 134.0.86 (8 December 2026):
 - whether accounts without a package have the feature;
 - cpsrvd honours the `Location:` header a `live.cgi` prints (the pages do
   not redirect yet);
-- Team Manager sessions (see above);
+- Team Manager sessions (see above), including whether cpsrvd always
+  sets `TEAM_USER` or `TEAM_LOGIN_DOMAIN` for them;
+- API tokens with a limited feature list;
 - which of the two feature checks refuses first: the page shows the same
   text for both.
 

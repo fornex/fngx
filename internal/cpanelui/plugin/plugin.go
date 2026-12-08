@@ -206,10 +206,12 @@ sub {{.Function}} {
     my ( $args, $result ) = @_;
 
     # cPanel marks the process of a Team Manager user's session with
-    # TEAM_USER and its own UAPI modules check it (Cpanel/API/Tokens.pm,
-    # cPanel 134). The section is the account owner's only (customer
-    # decision 76); the admin module checks the session again.
-    if ( $ENV{'TEAM_USER'} ) {
+    # TEAM_USER and TEAM_LOGIN_DOMAIN; its own code treats either as a
+    # team session (Cpanel/Admin/Base.pm, cPanel 134). The section is the
+    # account owner's only (customer decision 76). The admin module looks
+    # the team user up in the session too, but only when one of these is
+    # set: both checks rest on cpsrvd setting them.
+    if ( $ENV{'TEAM_USER'} || $ENV{'TEAM_LOGIN_DOMAIN'} ) {
         $result->raw_error('{{index .Refuse "team"}}');
         return 0;
     }
