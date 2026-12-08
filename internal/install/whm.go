@@ -32,6 +32,13 @@ func (in *Installer) whmSteps(ctx context.Context, t *txn) error {
 	if err != nil {
 		return err
 	}
+	// As for the cPanel section: an upgrade that fails after registering
+	// changed files registers the old ones again once they are back.
+	reregistered := false
+	t.onRollback("register the WHM plugin again", func(ctx context.Context) error {
+		_, err := in.sys.Run(ctx, in.p.RegisterAppConfig, in.p.WHMAppConfig)
+		return err
+	}, func() bool { return !reregistered })
 	changed := false
 	for _, f := range files {
 		if err := t.step(ctx, "write "+f.Path, func(ctx context.Context) (undoFunc, error) {
@@ -49,12 +56,14 @@ func (in *Installer) whmSteps(ctx context.Context, t *txn) error {
 		if registered && !changed {
 			return nil, nil
 		}
+		reregistered = registered
 		if _, err := in.sys.Run(ctx, in.p.RegisterAppConfig, in.p.WHMAppConfig); err != nil {
 			return nil, err
 		}
 		if registered {
-			// An earlier install registered it; the registration stays
-			// on undo, with the same name, CGI and icon.
+			// An earlier install registered it, with the same name, CGI
+			// and icon; on undo the old files are registered again
+			// (above).
 			return noUndo, nil
 		}
 		return func(ctx context.Context) error {

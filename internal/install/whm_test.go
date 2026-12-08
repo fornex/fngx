@@ -89,7 +89,7 @@ func TestInstallWHMFailureRollsBack(t *testing.T) {
 	if _, err := r.installer(t).Install(ctx); err == nil {
 		t.Fatal("install succeeded with register_appconfig failing")
 	}
-	for _, f := range []string{plugin.CGIPath(), plugin.TemplatePath(), plugin.IconPath()} {
+	for _, f := range []string{plugin.CGIPath(), plugin.TemplatePath(), plugin.IconPath(), path.Dir(plugin.CGIPath()), path.Dir(plugin.TemplatePath())} {
 		if r.srv.has(f) {
 			t.Errorf("%s left behind after the rollback", f)
 		}

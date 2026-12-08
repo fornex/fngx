@@ -45,6 +45,15 @@ func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 	if err != nil {
 		return err
 	}
+	// An upgrade that registers the changed files again and then fails
+	// puts the old files back; this registers them again too, so cPanel
+	// keeps the item of the version left installed. It runs after the
+	// undos of the writes below.
+	reregistered := false
+	t.onRollback("register the cPanel section again", func(ctx context.Context) error {
+		_, err := in.sys.Run(ctx, in.p.InstallPlugin, in.p.CPanelPlugin, "--theme="+plugin.Theme)
+		return err
+	}, func() bool { return !reregistered })
 	changed := false
 	for _, f := range files {
 		if err := t.step(ctx, "write "+f.Path, func(ctx context.Context) (undoFunc, error) {
@@ -64,7 +73,9 @@ func (in *Installer) cpanelSteps(ctx context.Context, t *txn) error {
 		}
 		if registered {
 			// An earlier install registered the section; the item keeps
-			// its id, page and icon, so the registration stays on undo.
+			// its id, page and icon. On undo the old files are registered
+			// again (above).
+			reregistered = true
 			if _, err := in.sys.Run(ctx, in.p.InstallPlugin, in.p.CPanelPlugin, "--theme="+plugin.Theme); err != nil {
 				return nil, err
 			}

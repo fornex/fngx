@@ -97,6 +97,16 @@ type txn struct {
 type namedUndo struct {
 	name string
 	fn   undoFunc
+	// skip, when set and true at rollback, leaves the undo out.
+	skip func() bool
+}
+
+// onRollback adds an undo without a step: it runs after the undos of the
+// steps that follow, unless skip says it has nothing to do. A step that
+// must act once later steps are undone, such as registering again the
+// files those undos put back, reserves its place this way.
+func (t *txn) onRollback(name string, fn undoFunc, skip func() bool) {
+	t.undos = append(t.undos, namedUndo{name: name, fn: fn, skip: skip})
 }
 
 // step runs do. A nil undo means the step changed nothing (already in the
@@ -108,7 +118,7 @@ func (t *txn) step(ctx context.Context, name string, do func(ctx context.Context
 	undo, err := do(ctx)
 	if err != nil {
 		if undo != nil {
-			t.undos = append(t.undos, namedUndo{name, undo})
+			t.undos = append(t.undos, namedUndo{name: name, fn: undo})
 		}
 		t.log.Error("step failed", "op", t.op, "step", name, "error", err.Error())
 		fmt.Fprintf(t.out, "    failed: %v\n", err)
@@ -120,7 +130,7 @@ func (t *txn) step(ctx context.Context, name string, do func(ctx context.Context
 		return nil
 	}
 	t.log.Info("step done", "op", t.op, "step", name)
-	t.undos = append(t.undos, namedUndo{name, undo})
+	t.undos = append(t.undos, namedUndo{name: name, fn: undo})
 	return nil
 }
 
@@ -131,6 +141,9 @@ func (t *txn) rollback(ctx context.Context) error {
 	var errs []error
 	for i := len(t.undos) - 1; i >= 0; i-- {
 		u := t.undos[i]
+		if u.skip != nil && u.skip() {
+			continue
+		}
 		fmt.Fprintf(t.out, "<== undo: %s\n", u.name)
 		if err := u.fn(ctx); err != nil {
 			t.keepState = true

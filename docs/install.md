@@ -534,7 +534,11 @@ system directory or an account's home can never become one. The PID file stays i
 
 Every operation is a list of steps. When a step fails, the steps already
 done are undone in reverse order: Apache gets its ports back, files written
-are restored or removed, nginx is stopped. The output shows each step
+are restored or removed (with the directories the run created for them,
+while they are empty), nginx is stopped. When an upgrade registered the
+changed files of the WHM plugin or of the cPanel section again, the undo
+puts the old files back and registers them again, so WHM and cPanel keep
+the plugin of the version left installed. The output shows each step
 (`==>`), each undo (`<==`) and the error. If an undo fails too, the message
 says so; fix the cause and run the same command again.
 

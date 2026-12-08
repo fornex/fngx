@@ -273,7 +273,13 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 			if s.noPluginRecord {
 				return nil, nil
 			}
-			s.write(plugin.DynamicUIPath(), "id=fngx\n")
+			// The record follows the registered item: here a copy of
+			// install.json, so tests can tell which one was registered.
+			data, err := os.ReadFile(filepath.Join(s.Root, args[0], "install.json"))
+			if err != nil {
+				return nil, err
+			}
+			s.write(plugin.DynamicUIPath(), string(data))
 		} else if err := os.Remove(filepath.Join(s.Root, plugin.DynamicUIPath())); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}

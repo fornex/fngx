@@ -71,6 +71,63 @@ func TestInstallCPanelFailureRollsBack(t *testing.T) {
 	if n := r.srv.called("uninstall_plugin "); n != 1 {
 		t.Errorf("uninstall_plugin ran %d times after a failed install_plugin, want 1", n)
 	}
+	// The directories the first install created go too.
+	for _, d := range []string{path.Dir(plugin.PagePath(plugin.ScriptName)), path.Dir(plugin.AdminModulePath()), p.CPanelPlugin} {
+		if r.srv.has(d) {
+			t.Errorf("directory %s left behind after the rollback", d)
+		}
+	}
+}
+
+// An upgrade that registers changed files and then fails puts the old
+// files back and registers them again: cPanel keeps the item of the
+// version left installed.
+func TestInstallCPanelUpgradeRollbackRegistersOld(t *testing.T) {
+	r := newRig(t)
+	in := r.installer(t)
+	if _, err := in.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reg := path.Join(DefaultPaths().CPanelPlugin, "install.json")
+	r.srv.write(reg, "[{\"id\":\"fngx\",\"old\":true}]\n")
+	if _, err := r.srv.Run(ctx, DefaultPaths().InstallPlugin, DefaultPaths().CPanelPlugin, "--theme="+plugin.Theme); err != nil {
+		t.Fatal(err)
+	}
+	old := r.srv.read(reg)
+	whmOld := "old whm\n"
+	r.srv.write(DefaultPaths().WHMAppConfig, whmOld)
+	if _, err := r.srv.Run(ctx, DefaultPaths().RegisterAppConfig, DefaultPaths().WHMAppConfig); err != nil {
+		t.Fatal(err)
+	}
+	// A step after the registrations fails: the firewall rule.
+	r.srv.fail["iptables -w -S FNGX-APACHE"] = -1
+	if _, err := in.Install(ctx); err == nil {
+		t.Fatalf("install succeeded with the firewall step failing\n%s", r.out)
+	}
+	if got := r.srv.read(reg); got != old {
+		t.Fatalf("install.json after the rollback = %q, want the old one", got)
+	}
+	if got := r.srv.read(plugin.DynamicUIPath()); got != old {
+		t.Errorf("cPanel's record after the rollback = %q, want the old item", got)
+	}
+	if got := r.srv.read(DefaultPaths().WHMRegistered); got != whmOld {
+		t.Errorf("WHM registration after the rollback = %q, want the old one", got)
+	}
+	if !strings.Contains(r.out.String(), "<== undo: register the cPanel section again") {
+		t.Errorf("no re-registration in the output:\n%s", r.out)
+	}
+}
+
+// A rollback with nothing registered again does not mention it.
+func TestInstallRollbackQuietWithoutReregistration(t *testing.T) {
+	r := newRig(t)
+	r.srv.fail["install_plugin"] = -1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded")
+	}
+	if strings.Contains(r.out.String(), "again") {
+		t.Errorf("re-registration on a first install's rollback:\n%s", r.out)
+	}
 }
 
 // An upgrade with changed files registers again; a later uninstall
