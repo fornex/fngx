@@ -1,7 +1,7 @@
 # cPanel integration: remaining checks (8 December 2026)
 
 The open items of the cPanel integration, checked on the test server
-(cPanel 11.134, AlmaLinux, Apache on its internal ports behind nginx, the
+(cPanel 11.134, CloudLinux 9, Apache on its internal ports behind nginx, the
 plugin built from main at 83cfedd, later with the fixes below). The server
 was put back afterwards (see "Rollback"). Test accounts, domains and
 addresses are left out on purpose.
@@ -29,9 +29,10 @@ addresses are left out on purpose.
 `/usr/local/cpanel/scripts/upcp --force` moved cPanel from 11.134.0.78 to
 11.134.0.86 and updated 224 EasyApache 4 packages in about 7 minutes.
 
-- All ten files of the WHM plugin and the cPanel section (including
-  `Cpanel/API/Fngx.pm`, `dynamicui_fngx.conf`, the AdminBin module, the
-  WHM CGI and template) kept their MD5 sums and modes.
+- The ten files the installer writes kept their MD5 sums and modes: for
+  WHM the CGI, the template, the icon and the AppConfig; for cPanel the
+  admin module, `Cpanel/API/Fngx.pm`, `index.live.cgi`, `app.css`,
+  `install.json` and the icon.
 - The 24 hook registrations, the AppConfig of the WHM page and the
   dynamicui record of the Jupiter section were kept.
 - The `System::upcp` hook fired at the end; the reconcile it started left
@@ -55,7 +56,9 @@ addresses are left out on purpose.
   `TEAM_USER` set dies during initialisation. The refusal could therefore
   not be seen through cPanel. The admin module already refused team
   sessions; PR #64 adds the same refusal to the UAPI module, before it
-  calls the admin module, tested with the variable set.
+  calls the admin module. That is tested by the module's unit tests, which
+  run it under Perl with `TEAM_USER` or `TEAM_LOGIN_DOMAIN` set, not
+  through cPanel.
 - A feature list made with `create_featurelist` has every feature at 0,
   `fngx` included.
 
@@ -69,8 +72,8 @@ Times are from the command to the new configuration being live.
   settings and client rules stayed under the old name and no longer
   applied: fixed in PR #65 (the drain moves them before the rebuild). The
   settings of a changed main domain still stay under the old domain name;
-  carrying them over would need the `pre` stage, which is left as a
-  proposal.
+  carrying them over would need the old name, which the `pre` stage may
+  give (not checked); left as a proposal.
 - `Accounts::SiteIP::set` (observed). Data: `user`, `original_address`,
   `new_address`. The configuration was rebuilt in about 2 seconds and nginx
   listened on the new address, but it still passed the site to Apache on
@@ -96,8 +99,10 @@ Times are from the command to the new configuration being live.
 
 - `fngx=0` lines after `uninstall_plugin`: cPanel writes them into every
   feature list when the plugin is registered and leaves them after it is
-  unregistered; harmless and documented. `upcp` drops them from "Mail
-  Only".
+  unregistered; harmless and documented (they keep the admin's choices
+  for a reinstall). Not observed: whether a `upcp` while the plugin is
+  unregistered drops them; with the plugin registered, `upcp` rewrote
+  "Mail Only" and wrote `fngx=0` there.
 - The previous version and the new hook events: the previous version's
   `fngx install` removes hook registrations of events it does not know
   (seen at the rollback below). Replacing only the binary keeps them until
@@ -119,10 +124,11 @@ Times are from the command to the new configuration being live.
 ## Follow-ups
 
 - Settings of a changed main domain stay under the old domain name; the
-  `Accounts::Modify` `pre` stage would give the old name.
-- Dedicated addresses (PR #66): the default server of a dedicated address,
-  domains on shared addresses other than the main one, and an Apache
-  bound to one address still go to the main address.
+  `Accounts::Modify` `pre` stage may give the old name (not checked).
+- Dedicated addresses (PR #66): the default server of a dedicated address
+  and domains on shared addresses other than the main one still go to
+  Apache's main address; with an Apache whose `apache_port` names one
+  address, a dedicated domain gets 502 (404 before).
 - Team Manager and limited API tokens, on a licence with `teams`.
 - `AutoSSL::installssl`, on a domain with public DNS.
 

@@ -260,8 +260,9 @@ With the account's domains in proxy mode: after the last of three cPanel
 calls (subdomain, addon domain, parked domain) the new configuration was
 live within 2 seconds; a certificate installed with `uapi SSL install_ssl`
 was served by nginx within 6 seconds (the first check). On 8 December
-2026 the same held for a dedicated address set with `whmapi1 setsiteip`
-(about 2 seconds), a parked domain added and removed (2 to 3 seconds), a
+2026 the configuration followed a dedicated address set with `whmapi1
+setsiteip` in about 2 seconds (the site itself answered through nginx
+only after PR #66), a parked domain added and removed (2 to 3 seconds), a
 main domain changed with `whmapi1 modifyacct` (about 3 seconds) and a
 certificate installed with `uapi SSL install_ssl` (about 2 seconds). The
 registrations, like the plugin's files, survived `upcp --force` from
