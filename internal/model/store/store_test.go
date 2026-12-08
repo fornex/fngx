@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -545,15 +546,15 @@ func TestUserLayerRefusesState(t *testing.T) {
 // has already is kept, and the old one stays where it is.
 func TestRenameUser(t *testing.T) {
 	s := newStore(t)
-	hybrid := model.ModeHybrid
+	hybrid, nginx := model.ModeHybrid, model.ModeNginx
 	if err := s.SaveUser("alice", model.Settings{Mode: &hybrid}); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := s.RenameUser("nobody", "carol"); moved || err != nil {
-		t.Errorf("no layer: %v, %v", moved, err)
+	if moved, aside, err := s.RenameUser("nobody", "carol"); moved || aside != "" || err != nil {
+		t.Errorf("no layer: %v, %q, %v", moved, aside, err)
 	}
-	if moved, err := s.RenameUser("alice", "carol"); !moved || err != nil {
-		t.Fatalf("rename: %v, %v", moved, err)
+	if moved, aside, err := s.RenameUser("alice", "carol"); !moved || aside != "" || err != nil {
+		t.Fatalf("rename: %v, %q, %v", moved, aside, err)
 	}
 	if u, err := s.LoadUser("carol"); err != nil || u.Mode == nil || *u.Mode != hybrid {
 		t.Errorf("carol: %+v, %v", u, err)
@@ -561,16 +562,25 @@ func TestRenameUser(t *testing.T) {
 	if _, err := s.LoadUser("alice"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("alice: %v", err)
 	}
-	if err := s.SaveUser("dave", model.Settings{}); err != nil {
+	// A layer left by a removed account of the new name is moved aside;
+	// the store does not list it.
+	if err := s.SaveUser("dave", model.Settings{Mode: &nginx}); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := s.RenameUser("carol", "dave"); moved || !errors.Is(err, ErrUserExists) {
-		t.Errorf("onto an existing layer: %v, %v", moved, err)
+	moved, aside, err := s.RenameUser("carol", "dave")
+	if !moved || err != nil || aside == "" {
+		t.Fatalf("onto an existing layer: %v, %q, %v", moved, aside, err)
 	}
-	if _, err := s.LoadUser("carol"); err != nil {
-		t.Errorf("carol's layer not kept: %v", err)
+	if u, err := s.LoadUser("dave"); err != nil || u.Mode == nil || *u.Mode != hybrid {
+		t.Errorf("dave after the rename: %+v, %v", u, err)
 	}
-	if _, err := s.RenameUser("carol", "../x"); err == nil {
+	if data, err := os.ReadFile(aside); err != nil || !strings.Contains(string(data), "nginx") { //nolint:gosec // test path
+		t.Errorf("aside %s: %q, %v", aside, data, err)
+	}
+	if users, err := s.ListUsers(); err != nil || !slices.Equal(users, []model.User{"dave"}) {
+		t.Errorf("users %v, %v", users, err)
+	}
+	if _, _, err := s.RenameUser("dave", "../x"); err == nil {
 		t.Error("invalid new name accepted")
 	}
 }

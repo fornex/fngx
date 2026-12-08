@@ -293,8 +293,8 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 			// failed after every cPanel action.
 			return err
 		},
-		Rename: func(r hooks.Rename) error {
-			return renameAccount(&f.p, r, logger)
+		Rename: func(ctx context.Context, r hooks.Rename) error {
+			return renameAccount(ctx, &f.p, r, logger)
 		},
 	}
 	rounds, err := d.Drain(ctx)
@@ -405,23 +405,31 @@ func (f *reconcileFlags) print(w io.Writer, rep *pipeline.Report) {
 }
 
 // renameAccount moves the account's settings layer and client rules to
-// its new name (docs/hooks.md). Both are tried; their errors are joined.
-func renameAccount(p *paths, r hooks.Rename, log *slog.Logger) error {
-	var errs []error
-	movers := []struct {
-		what string
-		move func(from, to model.User) (bool, error)
-	}{{"client rules", clientrules.Open(clientRulesRoot(p)).RenameUser}}
-	if st, err := store.Open(p.settings); err != nil {
-		errs = append(errs, fmt.Errorf("settings: %w", err))
-	} else {
-		movers = append([]struct {
-			what string
-			move func(from, to model.User) (bool, error)
-		}{{"settings", st.RenameUser}}, movers...)
+// its new name (docs/hooks.md), under the settings lock, so that no change
+// from WHM or cPanel lands between the checks and the moves. Data the new
+// name has already (a removed account's) is moved aside first and logged.
+func renameAccount(ctx context.Context, p *paths, r hooks.Rename, log *slog.Logger) error {
+	st, err := store.Open(p.settings)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
 	}
-	for _, m := range movers {
-		moved, err := m.move(r.From, r.To)
+	unlock, err := apply.Lock(ctx, filepath.Join(p.settings, pipeline.LockName))
+	if err != nil {
+		return fmt.Errorf("settings lock: %w", err)
+	}
+	defer func() { _ = unlock() }()
+	var errs []error
+	for _, m := range []struct {
+		what string
+		move func(from, to model.User) (bool, string, error)
+	}{
+		{"settings", st.RenameUser},
+		{"client rules", clientrules.Open(clientRulesRoot(p)).RenameUser},
+	} {
+		moved, aside, err := m.move(r.From, r.To)
+		if aside != "" {
+			log.Warn("account renamed: "+m.what+" of a removed account with the new name moved aside", "to", string(r.To), "aside", aside)
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", m.what, err))
 			continue

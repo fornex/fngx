@@ -150,14 +150,14 @@ func TestExtras(t *testing.T) {
 // already are kept, and the old ones stay where they are.
 func TestRenameUser(t *testing.T) {
 	s := Open(filepath.Join(t.TempDir(), "client-rules"))
-	if moved, err := s.RenameUser("alice", "carol"); moved || err != nil {
-		t.Errorf("no rules: %v, %v", moved, err)
+	if moved, aside, err := s.RenameUser("alice", "carol"); moved || aside != "" || err != nil {
+		t.Errorf("no rules: %v, %q, %v", moved, aside, err)
 	}
 	if err := s.Save("alice", "example.com", "expires 1h;\n"); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := s.RenameUser("alice", "carol"); !moved || err != nil {
-		t.Fatalf("rename: %v, %v", moved, err)
+	if moved, aside, err := s.RenameUser("alice", "carol"); !moved || aside != "" || err != nil {
+		t.Fatalf("rename: %v, %q, %v", moved, aside, err)
 	}
 	if got, _ := s.Load("carol", "example.com"); got != "expires 1h;\n" {
 		t.Errorf("carol: %q", got)
@@ -165,13 +165,24 @@ func TestRenameUser(t *testing.T) {
 	if got, _ := s.Load("alice", "example.com"); got != "" {
 		t.Errorf("alice: %q", got)
 	}
+	// Rules left by a removed account of the new name are moved aside.
 	if err := s.Save("dave", "example.org", "expires 2h;\n"); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := s.RenameUser("carol", "dave"); moved || !errors.Is(err, ErrUserExists) {
-		t.Errorf("onto existing rules: %v, %v", moved, err)
+	moved, aside, err := s.RenameUser("carol", "dave")
+	if !moved || aside == "" || err != nil {
+		t.Fatalf("onto existing rules: %v, %q, %v", moved, aside, err)
 	}
-	if _, err := s.RenameUser("carol", "../x"); err == nil {
+	if got, _ := s.Load("dave", "example.com"); got != "expires 1h;\n" {
+		t.Errorf("dave: %q", got)
+	}
+	if got, _ := s.Load("dave", "example.org"); got != "" {
+		t.Errorf("the removed account's rules still apply: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(aside, "example.org.conf")); err != nil {
+		t.Errorf("aside: %v", err)
+	}
+	if _, _, err := s.RenameUser("dave", "../x"); err == nil {
 		t.Error("invalid new name accepted")
 	}
 }

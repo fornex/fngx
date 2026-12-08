@@ -110,7 +110,8 @@ func TestParseModifyRename(t *testing.T) {
 }
 
 // The drain moves renamed accounts, in the order of the events, before it
-// runs the batch; a failed move is logged and the batch still runs.
+// runs the batch; a failed move is logged and returned, and the batch
+// still runs.
 func TestDrainRename(t *testing.T) {
 	q := newQueue(t)
 	for i, r := range []Rename{{"a", "b"}, {"b", "c"}} {
@@ -121,7 +122,7 @@ func TestDrainRename(t *testing.T) {
 	var log []string
 	d := &Drainer{
 		Queue: q, Log: slog.New(slog.DiscardHandler),
-		Rename: func(r Rename) error {
+		Rename: func(_ context.Context, r Rename) error {
 			log = append(log, "rename "+string(r.From)+">"+string(r.To))
 			if r.From == "b" {
 				return errors.New("disk full")
@@ -133,8 +134,8 @@ func TestDrainRename(t *testing.T) {
 			return nil
 		},
 	}
-	if _, err := d.Drain(context.Background()); err != nil {
-		t.Fatal(err)
+	if _, err := d.Drain(context.Background()); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("drain error %v, want the failed rename", err)
 	}
 	if want := []string{"rename a>b", "rename b>c", "run full=true"}; !slices.Equal(log, want) {
 		t.Errorf("calls %v, want %v", log, want)
@@ -282,6 +283,28 @@ func TestQueueFull(t *testing.T) {
 	full := slices.IndexFunc(items, func(it Item) bool { return it.Entry.Full })
 	if len(items) != MaxEntries+1 || full < 0 || !strings.HasSuffix(items[full].Name, "-full.json") {
 		t.Errorf("%d items, full entry at %d", len(items), full)
+	}
+	// A rename is kept as an entry of its own: a full reconcile could not
+	// recover the old name.
+	for _, it := range items {
+		if err := os.Remove(filepath.Join(q.Dir, it.Name)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	for i := range MaxEntries {
+		if err := os.WriteFile(filepath.Join(q.Dir, fmt.Sprintf("%05d.json", i)), []byte(`{"users":["user1"]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := Rename{From: "user1", To: "user3"}
+	if err := q.Add(Entry{Time: now, Event: "Whostmgr::Accounts::Modify", Full: true, Rename: &r}); err != nil {
+		t.Fatal(err)
+	}
+	if items, err = q.Take(); err != nil {
+		t.Fatal(err)
+	}
+	if b := Merge(items); len(b.Renames) != 1 || b.Renames[0] != r {
+		t.Errorf("renames in a full queue: %v", b.Renames)
 	}
 }
 

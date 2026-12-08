@@ -45,9 +45,11 @@ func (q *Queue) Add(e Entry) error {
 		}
 	}
 	name := fmt.Sprintf("%020d-%s.json", e.Time.UnixNano(), randHex())
+	// A rename is never folded into the full entry: a full reconcile
+	// cannot recover the old name. Renames are rare and the admin's.
 	if n, err := q.count(); err != nil {
 		return err
-	} else if n >= MaxEntries {
+	} else if n >= MaxEntries && e.Rename == nil {
 		name = fullName
 		e = Entry{Time: e.Time, Event: e.Event, Full: true, Reason: "queue full"}
 	}

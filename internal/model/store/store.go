@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/fornex/fngx/internal/model"
 )
@@ -202,36 +203,51 @@ func (s *Store) DeleteUser(u model.User) error {
 
 // RenameUser moves the layer of account from to account to, when cPanel
 // renamed the account: the layer is the account's, whatever its name.
-// moved is false when from has no layer. A layer that to has already (left
-// by a removed account of that name) is kept and from's is left in place:
-// ErrUserExists.
-func (s *Store) RenameUser(from, to model.User) (moved bool, err error) {
+// moved is false when from has no layer. cPanel renames only to a name no
+// account has, so a layer that to has already was left by a removed
+// account of that name: it is moved aside to a dot file in the same
+// directory, which the store never reads, and its path is returned as
+// aside ("" when there was none).
+func (s *Store) RenameUser(from, to model.User) (moved bool, aside string, err error) {
 	src, err := s.userPath(from)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	dst, err := s.userPath(to)
 	if err != nil {
-		return false, err
+		return false, "", err
+	}
+	if from == to {
+		return false, "", nil
 	}
 	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return false, "", nil
 	} else if err != nil {
-		return false, err
+		return false, "", err
 	}
-	if _, err := os.Lstat(dst); err == nil {
-		return false, fmt.Errorf("%w: %s", ErrUserExists, dst)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, err
+	if aside, err = moveAside(dst); err != nil {
+		return false, "", err
 	}
 	if err := os.Rename(src, dst); err != nil {
-		return false, err
+		return false, aside, err
 	}
-	return true, syncDir(filepath.Dir(dst))
+	return true, aside, syncDir(filepath.Dir(dst))
 }
 
-// ErrUserExists means the new name of a renamed account has a layer already.
-var ErrUserExists = errors.New("the account's new name has settings already")
+// moveAside renames p, when it exists, to ".NAME.replaced-UNIXNANO" in its
+// directory and returns the new path.
+func moveAside(p string) (string, error) {
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	aside := filepath.Join(filepath.Dir(p), fmt.Sprintf(".%s.replaced-%d", filepath.Base(p), time.Now().UnixNano()))
+	if err := os.Rename(p, aside); err != nil {
+		return "", err
+	}
+	return aside, nil
+}
 
 // LoadDomain reads a domain layer. A missing file wraps fs.ErrNotExist:
 // a domain without a file has not been registered (see CreateDomain and

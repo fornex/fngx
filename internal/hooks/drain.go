@@ -119,9 +119,10 @@ type Drainer struct {
 	Run func(ctx context.Context, b Batch) error
 	// Rename, when set, moves what the plugin keeps under an account's
 	// name to its new name before the batch is run, so the rebuild finds
-	// it there. Its error is logged and does not stop the batch: the
+	// it there. Its error is logged and returned by Drain (the service
+	// fails, so the admin sees it), but does not stop the batch: the
 	// settings stay under the old name, where the admin finds them.
-	Rename func(r Rename) error
+	Rename func(ctx context.Context, r Rename) error
 	Log    *slog.Logger
 	// Sleep waits; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -160,8 +161,9 @@ func (d *Drainer) Drain(ctx context.Context) (rounds int, err error) {
 			"users", b.Users, "names", b.Names, "domains", b.Domains, "full", b.Full, "reasons", b.Reasons)
 		if d.Rename != nil {
 			for _, r := range b.Renames {
-				if err := d.Rename(r); err != nil {
+				if err := d.Rename(ctx, r); err != nil {
 					d.Log.Error("account rename not followed", "from", string(r.From), "to", string(r.To), "error", err.Error())
+					errs = append(errs, fmt.Errorf("rename %s to %s: %w", r.From, r.To, err))
 				}
 			}
 		}

@@ -72,7 +72,7 @@ fngx-queue.service` and `journalctl -u fngx-reconcile.service`.
 | Account suspended | Every domain of the account is passed to Apache, uncached, whatever its mode; Apache answers with cPanel's suspension page. The domain's admin and client rules are left out with the mode, so that no rule serves the site past the suspension page. A blocked domain (U-16) stays blocked. |
 | Account unsuspended | The domains are served in their own modes again. |
 | Account, subdomain or addon domain removed | The domain's configuration is removed. Its settings file is kept: a domain created again under the same name gets back its mode and states. |
-| Account renamed (WHM » Modify an Account, `whmapi1 modifyacct newuser=`) | The account's own settings (`/etc/fngx/settings/users/NAME`) and its clients' nginx rules (`/etc/fngx/settings/client-rules/NAME/`) move to the new name before the rebuild. When the new name has settings or rules already (left by a removed account of that name), nothing moves and the journal says so. |
+| Account renamed (WHM » Modify an Account, `whmapi1 modifyacct newuser=`) | The account's own settings (`/etc/fngx/settings/users/NAME`) and its clients' nginx rules (`/etc/fngx/settings/client-rules/NAME/`) move to the new name before the rebuild, under the settings lock. Settings or rules the new name has already were left by a removed account of that name (cPanel renames only to a free name): they are moved aside to `.NAME.replaced-TIME` in the same directory, which the plugin never reads, and the journal says so. A move that fails is logged and fails the queue service. |
 | Main domain of an account changed (`modifyacct DNS=`) | The new name is served, with the default mode for new domains (M-4); the old name is removed from nginx. The settings of the old name stay in its file and do not follow: the event does not say which domain was the main one, and cPanel no longer has it when the event runs. |
 
 Decisions of the customer (28 November 2026): suspended accounts go to
@@ -275,7 +275,8 @@ handful of domains says nothing about 10 000 (N-1).
 | `/etc/systemd/system/fngx-reconcile.timer`, `fngx-reconcile.service` | the periodic reconcile |
 
 The queue holds at most 1 000 events; beyond that, events are folded into
-one entry that asks for a reconcile of every account (an account rename
-folded this way is not followed: its settings stay under the old name). The 15-minute
+one entry that asks for a reconcile of every account. An account rename
+is never folded: it is written as an entry of its own, since a reconcile
+could not find the old name. The 15-minute
 interval, the two-second wait, the queue limit and the paths are
 proposals of the developer.

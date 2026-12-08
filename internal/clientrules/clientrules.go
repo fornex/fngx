@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/pipeline"
@@ -96,32 +97,52 @@ func (s *Store) Save(u model.User, d model.Domain, text string) error {
 
 // RenameUser moves the rules of account from to account to, when cPanel
 // renamed the account: they belong to the account, whatever its name.
-// moved is false when from has none. Rules that to has already (left by a
-// removed account of that name) are kept and from's are left in place:
-// ErrUserExists.
-func (s *Store) RenameUser(from, to model.User) (moved bool, err error) {
+// moved is false when from has none. Rules that to has already were left
+// by a removed account of that name (cPanel renames only to a free name):
+// they are moved aside to a dot directory, ".NAME.replaced-UNIXNANO",
+// whose path is returned as aside ("" when there were none).
+func (s *Store) RenameUser(from, to model.User) (moved bool, aside string, err error) {
 	if err := from.Validate(); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if err := to.Validate(); err != nil {
-		return false, err
+		return false, "", err
+	}
+	if from == to {
+		return false, "", nil
 	}
 	src, dst := filepath.Join(s.root, string(from)), filepath.Join(s.root, string(to))
 	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return false, "", nil
 	} else if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if _, err := os.Lstat(dst); err == nil {
-		return false, fmt.Errorf("%w: %s", ErrUserExists, dst)
+		aside = filepath.Join(s.root, fmt.Sprintf(".%s.replaced-%d", to, time.Now().UnixNano()))
+		if err := os.Rename(dst, aside); err != nil {
+			return false, "", err
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, err
+		return false, "", err
 	}
-	return true, os.Rename(src, dst)
+	if err := os.Rename(src, dst); err != nil {
+		return false, aside, err
+	}
+	return true, aside, syncDir(s.root)
 }
 
-// ErrUserExists means the new name of a renamed account has rules already.
-var ErrUserExists = errors.New("the account's new name has client rules already")
+// syncDir makes the entries of dir durable.
+func syncDir(dir string) error {
+	f, err := os.Open(dir) //nolint:gosec // the store's own directory
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
 
 func writeAtomic(name string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(name), ".tmp-*")
