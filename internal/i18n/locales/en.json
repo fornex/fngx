@@ -480,6 +480,7 @@
   "audit.request": "Request",
   "audit.status": "Status",
   "audit.rules": "Rules",
+  "audit.removed": "Removed for %s.",
   "audit.disable": "Remove for %s",
   "audit.more": "%d older entries are not shown.",
   "audit.disabled": "Rule %s is removed for %s.",

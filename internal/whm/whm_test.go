@@ -216,7 +216,14 @@ func TestServerPage(t *testing.T) {
 		`<option value="ea-php83">ea-php83</option>`,
 		`name="tls.protocols" value="TLSv1.3"`,
 		`aria-describedby="h-mode"`,
+		// Server-only fields show their built-in value; a long list is
+		// cut short with its length.
+		`placeholder="Not set (built-in: 1)"`,
+		`>Not set (built-in: Off)</option>`,
+		`placeholder="Not set (built-in: 60m)"`,
 	)
+	n := len(model.BuiltinStaticExtensions())
+	mustContain(t, body, fmt.Sprintf(", … (%d)", n))
 	if w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("Cache-Control = %q", w.Header().Get("Cache-Control"))
 	}

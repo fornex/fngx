@@ -161,6 +161,10 @@ func TestAuditPage_S4(t *testing.T) {
 	if layer.ModSecRemovedRules == nil || len(*layer.ModSecRemovedRules) != 1 || (*layer.ModSecRemovedRules)[0] != "942100" {
 		t.Errorf("layer %+v", layer.ModSecRemovedRules)
 	}
+	// The page shows the rule as removed, without the button.
+	if body := w.Body.String(); strings.Contains(body, `name="rule" value="942100"`) || !strings.Contains(body, "Removed for alice.example.") {
+		t.Errorf("removed rule still offered:\n%s", body)
+	}
 	w = r.post("page=audit", url.Values{"csrf": {r.csrf()}, "for": {"alice.example"}, "rule": {"942100"}})
 	mustContain(t, w.Body.String(), "Rule 942100 is already removed for alice.example.")
 	// One domain's entries, with a search.

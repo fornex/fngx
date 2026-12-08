@@ -117,7 +117,11 @@ For each per-domain setting it shows:
 
 Values that exist only on the server (the cache kinds the server allows,
 cache sizes, the session cookies, the static extensions of hybrid mode,
-the hotlink extensions, the SSL protocols) have no access level.
+the hotlink extensions, the SSL protocols) have no access level. While
+one is not set, its field shows the built-in value in brackets (a long
+list: its first entries and its length); the timeouts and keep-alive
+values that nginx's own defaults decide, and the lists that are empty
+unless set, show "Not set (built-in)" without a value.
 
 The group **Clients' own nginx rules** (T-7, customer decision 72) switches
 the cPanel **Rules** tab on or off and sets its limits: at most 16 KiB,
@@ -257,7 +261,8 @@ removed rules at once and rebuilds the domain, like a domain page
 change. A domain without a list of its own starts from the one it
 inherits, and the list is then the domain's own: later changes of the
 inherited list no longer reach it. A rule removed already, alone or in a
-range, for the domain or for every domain, changes nothing. Not offered:
+range, for the domain or for every domain, changes nothing and is shown
+as "Removed for DOMAIN" instead of the button. Not offered:
 
 - while the server locks the removed rules of domains;
 - for the rules that decide the blocking (the anomaly evaluation rules

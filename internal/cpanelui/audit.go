@@ -3,6 +3,7 @@
 package cpanelui
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -50,6 +51,9 @@ type auditRule struct {
 	modsec.AuditRule
 	// Protected: the client may not remove the rule (decision 43).
 	Protected bool
+	// Removed: the rule is removed for the domain already; the page says
+	// so instead of offering it.
+	Removed   bool
 	Removable bool
 }
 
@@ -110,6 +114,7 @@ func (h *Handler) auditPage(w http.ResponseWriter, r *http.Request, p *page) {
 	v.Missing, v.Partial = res.Missing, res.Partial
 	entries := modsec.ParseAudit(res.Lines)
 	search := strings.ToLower(v.Search)
+	removed := h.removedRules(r.Context())
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		d, ok := hosts[e.Host]
@@ -126,7 +131,13 @@ func (h *Handler) auditPage(w http.ResponseWriter, r *http.Request, p *page) {
 		row := auditRow{AuditEntry: e, Domain: d}
 		for _, ru := range e.Rules {
 			protected := model.ClientMayRemove(ru.ID) != nil
-			row.Rules = append(row.Rules, auditRule{AuditRule: ru, Protected: protected, Removable: v.CanRemove && !protected && !ru.Unsure})
+			rule := auditRule{AuditRule: ru, Protected: protected}
+			if removed(d, ru.ID) {
+				rule.Removed = true
+			} else {
+				rule.Removable = v.CanRemove && !protected && !ru.Unsure
+			}
+			row.Rules = append(row.Rules, rule)
 		}
 		v.Entries = append(v.Entries, row)
 	}
@@ -213,4 +224,24 @@ func (h *Handler) removeRule(r *http.Request, p *page, v *auditView, hosts map[s
 	log.Error("client rule removal failed", "error", err.Error())
 	v.Error = p.T("cp.error.internal")
 	return http.StatusInternalServerError
+}
+
+// removedRules returns a check of whether a rule is removed for one of the
+// account's domains already, reading each domain's settings once. A domain
+// whose settings cannot be read counts as not removed: removing the rule
+// then reports what happened.
+func (h *Handler) removedRules(ctx context.Context) func(model.Domain, model.RuleID) bool {
+	checks := map[model.Domain]func(model.RuleID) bool{}
+	return func(d model.Domain, id model.RuleID) bool {
+		check, ok := checks[d]
+		if !ok {
+			var err error
+			if check, err = ops.RuleRemoved(ctx, h.Core, d); err != nil {
+				h.logger().Warn("audit log: removed rules not read", "domain", string(d), "error", err.Error())
+				check = func(model.RuleID) bool { return false }
+			}
+			checks[d] = check
+		}
+		return check(id)
+	}
 }

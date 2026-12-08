@@ -59,6 +59,30 @@ func DisableRule(ctx context.Context, c Core, d model.Domain, id model.RuleID, l
 	return ChangeDomain(ctx, c, d, state.Version, []Edit{{Key: string(model.FieldModSecRemoveRule), Value: v}}, lockWait)
 }
 
+// RuleRemoved returns a check of whether a rule is removed for d
+// already, for the domain or for every domain, as DisableRule decides it:
+// the audit log pages offer no "remove" for such a rule.
+func RuleRemoved(ctx context.Context, c Core, d model.Domain) (func(model.RuleID) bool, error) {
+	state, err := LoadDomain(ctx, c, d)
+	if err != nil {
+		return nil, err
+	}
+	st, err := c.Store()
+	if err != nil {
+		return nil, err
+	}
+	srv, err := LoadServer(st)
+	if err != nil {
+		return nil, err
+	}
+	var server []model.RuleID
+	if srv.ModSecurity.RemovedRules != nil {
+		server = *srv.ModSecurity.RemovedRules
+	}
+	list := state.Effective.ModSecurity.RemovedRules.Value
+	return func(id model.RuleID) bool { return ruleCovered(server, id) || ruleCovered(list, id) }, nil
+}
+
 // HostDomains maps host names of requests (lower case, without a port) to
 // the registered domain that serves them: the domain itself, any of its
 // aliases (parked, www. and mail. names) and its service name (decision

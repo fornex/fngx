@@ -480,6 +480,7 @@
   "audit.request": "Запрос",
   "audit.status": "Код",
   "audit.rules": "Правила",
+  "audit.removed": "Отключено для %s.",
   "audit.disable": "Отключить для %s",
   "audit.more": "Ещё %d более старых записей не показано.",
   "audit.disabled": "Правило %s отключено для %s.",

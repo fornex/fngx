@@ -147,6 +147,8 @@ func (h *Handler) serverSettings(w http.ResponseWriter, r *http.Request, p *page
 				for _, a := range ops.Access {
 					row.AccessOptions = append(row.AccessOptions, option{Value: string(a), Label: p.T("access." + string(a))})
 				}
+			} else if bv, ok := ops.ServerBuiltin(f.Key); ok {
+				row.Inherit = p.T("value.builtin", p.displayShort(f, bv))
 			} else {
 				row.Inherit = p.T("value.builtin_server")
 			}
