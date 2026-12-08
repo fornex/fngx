@@ -211,7 +211,7 @@ and moved to that address.
 - **4.** Unit tests only: a custom template with `proxy_bind` at server
   level is accepted. One with `proxy_bind off` or another address in the
   location, or without `proxy_bind` in a second server block, is refused.
-- **Stray file.** With `fngxda.json` in `settings/users`, `fngx status` of
+- **Stray file.** With a `<account>.json` file in `settings/users`, `fngx status` of
   the main build printed a settings error. The build of PR #69 printed
   the counts and an `ignored:` line.
 
