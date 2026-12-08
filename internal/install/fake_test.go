@@ -236,8 +236,11 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		}
 		return []byte(s.iptables), nil
 	case "getent":
-		if args[1] == "root" || args[1] == "nobody" || s.users[args[1]] {
-			return []byte(args[1] + ":x:1:1::/:/sbin/nologin\n"), nil
+		if len(args) < 2 {
+			return nil, fmt.Errorf("getent: want a database and a key")
+		}
+		if u := args[1]; u == "root" || u == "nobody" || s.users[u] {
+			return []byte(u + ":x:1:1::/:/sbin/nologin\n"), nil
 		}
 		return nil, fmt.Errorf("exit status 2")
 	case "useradd":
