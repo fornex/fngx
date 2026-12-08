@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/fornex/fngx/internal/model"
@@ -81,6 +83,18 @@ func (p *page) display(f ops.Field, v any) string {
 		return p.optionLabel(f.Key, s)
 	}
 	return s
+}
+
+// shortList is how many entries of a list displayShort shows.
+const shortList = 6
+
+// displayShort is display for a value shown next to a field: a long list
+// is cut to its first entries and its length.
+func (p *page) displayShort(f ops.Field, v any) string {
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice && rv.Len() > shortList {
+		return fmt.Sprintf("%s, … (%d)", p.display(f, rv.Slice(0, shortList).Interface()), rv.Len())
+	}
+	return p.display(f, v)
 }
 
 func (p *page) layerName(l model.Layer) string { return p.T("layer." + l.String()) }

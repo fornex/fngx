@@ -5,6 +5,7 @@ package whm
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -131,6 +132,9 @@ type auditRow struct {
 
 type auditRule struct {
 	modsec.AuditRule
+	// Removed: the rule is removed for the domain already, for it or
+	// for every domain; the page says so instead of offering it.
+	Removed bool
 	// Removable: the page offers to remove the rule for the domain.
 	// Not for an unsure ID, nor for the rules that decide the blocking
 	// (anomaly evaluation 949xxx, 959xxx, 980xxx, set-up and local rules,
@@ -201,6 +205,7 @@ func (h *Handler) auditPage(w http.ResponseWriter, r *http.Request, p *page) {
 		return
 	}
 	search := strings.ToLower(v.Search)
+	removed := removedRules(r.Context(), h.Core, h.logger())
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		d := hosts[e.Host]
@@ -217,7 +222,15 @@ func (h *Handler) auditPage(w http.ResponseWriter, r *http.Request, p *page) {
 		row := auditRow{AuditEntry: e, Domain: d}
 		for _, ru := range e.Rules {
 			protected := model.ClientMayRemove(ru.ID) != nil
-			row.Rules = append(row.Rules, auditRule{AuditRule: ru, Protected: protected, Removable: d != "" && !v.Locked && !protected && !ru.Unsure})
+			rule := auditRule{AuditRule: ru, Protected: protected}
+			// An unsure ID may come from the request itself: say
+			// nothing about it.
+			if d != "" && !ru.Unsure && removed(d, ru.ID) {
+				rule.Removed = true
+			} else {
+				rule.Removable = d != "" && !v.Locked && !protected && !ru.Unsure
+			}
+			row.Rules = append(row.Rules, rule)
 		}
 		v.Entries = append(v.Entries, row)
 	}
@@ -272,4 +285,34 @@ func (h *Handler) disableRule(r *http.Request, p *page, v *auditView) int {
 		v.Error = err.Error()
 	}
 	return http.StatusUnprocessableEntity
+}
+
+// removedRules returns a check of whether a rule is removed for a domain
+// already, by the domain's list or the server's, reading the server's list
+// once and each domain's settings once. A domain whose settings cannot be
+// read counts as not removed: the page then offers the button, and
+// removing the rule reports what happened.
+func removedRules(ctx context.Context, c ops.Core, log *slog.Logger) func(model.Domain, model.RuleID) bool {
+	checks := map[model.Domain]func(model.RuleID) bool{}
+	var server []model.RuleID
+	serverRead := false
+	return func(d model.Domain, id model.RuleID) bool {
+		if !serverRead {
+			serverRead = true
+			var err error
+			if server, err = ops.ServerRemovedRules(c); err != nil {
+				log.Warn("audit log: removed rules of the server not read", "error", err.Error())
+			}
+		}
+		check, ok := checks[d]
+		if !ok {
+			var err error
+			if check, err = ops.RuleRemoved(ctx, c, d, server); err != nil {
+				log.Warn("audit log: removed rules not read", "domain", string(d), "error", err.Error())
+				check = func(model.RuleID) bool { return false }
+			}
+			checks[d] = check
+		}
+		return check(id)
+	}
 }

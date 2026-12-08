@@ -161,8 +161,21 @@ func TestAuditPage_S4(t *testing.T) {
 	if layer.ModSecRemovedRules == nil || len(*layer.ModSecRemovedRules) != 1 || (*layer.ModSecRemovedRules)[0] != "942100" {
 		t.Errorf("layer %+v", layer.ModSecRemovedRules)
 	}
+	// The page shows the rule as removed, without the button.
+	if body := w.Body.String(); strings.Contains(body, `name="rule" value="942100"`) || !strings.Contains(body, "Removed for alice.example.") {
+		t.Errorf("removed rule still offered:\n%s", body)
+	}
 	w = r.post("page=audit", url.Values{"csrf": {r.csrf()}, "for": {"alice.example"}, "rule": {"942100"}})
 	mustContain(t, w.Body.String(), "Rule 942100 is already removed for alice.example.")
+	// An unsure ID is not called removed, even when it is.
+	both := []model.RuleID{"942100", "941100"}
+	layer.ModSecRemovedRules = &both
+	if err := r.core.st.SaveDomain("alice.example", layer); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(r.get("page=audit").Body.String(), "Removed for alice.example."); n != 1 {
+		t.Errorf("%d rules shown as removed, want 1 (942100, not the unsure 941100)", n)
+	}
 	// One domain's entries, with a search.
 	body = r.get("page=audit&domain=alice.example").Body.String()
 	mustContain(t, body, "ModSecurity audit log of alice.example", "www.parked.example")

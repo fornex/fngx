@@ -34,6 +34,7 @@
     <td>{{range .Rules}}<div class="fngx-rule"><code>{{.ID}}</code> {{.Msg}}
       {{if .Unsure}}<p class="help-block">{{$p.T "audit.unsure"}}</p>
       {{else if .Protected}}<p class="help-block">{{$p.T "audit.protected"}}</p>{{end}}
+      {{if .Removed}}<p class="help-block">{{$p.T "audit.removed" (print $e.Domain)}}</p>{{end}}
       {{if .Removable}}<form method="post" action="{{$p.URL "audit" "domain" (print $v.Domain) "q" $v.Search}}" class="fngx-inline">
       <input type="hidden" name="csrf" value="{{$p.CSRF}}">
       <input type="hidden" name="for" value="{{$e.Domain}}">
