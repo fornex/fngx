@@ -203,15 +203,15 @@ and were not seen firing.
 | `Whostmgr` `Accounts::Remove` | — | every account (removes domains) | observed (`whmapi1 removeacct`) |
 | `Whostmgr` `Accounts::suspendacct` | `args.user` (`user` is the caller, `root`) | that account | observed (`whmapi1 suspendacct`) |
 | `Whostmgr` `Accounts::unsuspendacct` | `args.user` | that account | observed (`whmapi1 unsuspendacct`) |
-| `Whostmgr` `Accounts::SiteIP::set` | `user` | that account | documented |
+| `Whostmgr` `Accounts::SiteIP::set` | `user` | that account | observed (`whmapi1 setsiteip`, 8 December 2026); data `user`, `original_address`, `new_address` |
 | `Whostmgr` `Domain::addsubdomain` | `user` | that account | observed, also for `uapi SubDomain addsubdomain` and `cpapi2 AddonDomain addaddondomain` |
 | `Whostmgr` `Domain::delsubdomain` | `user`; `subdomain`.`rootdomain` rebuilt by name | that account | observed, also for `cpapi2 SubDomain delsubdomain` and `AddonDomain deladdondomain` |
 | `Whostmgr` `Domain::park` | `user`; `target_domain` rebuilt by name | that account | observed, also for `cpapi2 Park park` and `AddonDomain addaddondomain` |
-| `Whostmgr` `ParkAdmin::park` | `user`; `target_domain` | that account | documented |
-| `Whostmgr` `ParkAdmin::unpark` | `user` | that account | documented; did **not** fire for `cpapi2 Park unpark` |
+| `Whostmgr` `ParkAdmin::park` | `user`; `target_domain` | that account | documented; did **not** fire for `whmapi1 create_parked_domain_for_user` or `cpapi2 Park park` (cPanel 134), which fire `Domain::park` |
+| `Whostmgr` `ParkAdmin::unpark` | `user` | that account | documented; did **not** fire for `cpapi2 Park unpark`, which fires `Api2::Park::unpark` |
 | `Whostmgr` `SSL::installssl` | owner of `domain` | that account | observed (`whmapi1 installssl`) |
 | `Whostmgr` `SSL::delssl` | `domainowner` | that account | observed (`whmapi1 delete_ssl_vhost`) |
-| `Whostmgr` `AutoSSL::installssl` | `username` | that account | documented |
+| `Whostmgr` `AutoSSL::installssl` | `username` | that account | documented; not seen: the test accounts have no public DNS, so AutoSSL could not issue a certificate |
 | `Whostmgr` `Lang::PHP::set_vhost_versions` | owner of `vhost`, or of each of `vhost-1`, `vhost-2`, ... when several virtual hosts change at once | those accounts | observed (`whmapi1 php_set_vhost_versions`, one and two virtual hosts) |
 | `Whostmgr` `Lang::PHP::set_system_default_version` | — | every account | observed (`whmapi1 php_set_system_default_version`) |
 | `Whostmgr` `TweakSettings::Main` | — (no data: which setting changed is not said) | every account: the Tweak Settings "Service subdomains" decide the service names of every domain (M-2) | documented; did **not** fire for `whmapi1 set_tweaksetting` (30 November 2026), so a change made that way waits for the reconcile; the WHM interface was not tried |
@@ -248,19 +248,25 @@ account and domain names it needs and never writes the data anywhere.
   command-line tools `uapi`, `cpapi2` and `whmapi1` as the account owner
   and as root. An action that fires none of the events above is caught by
   the reconcile within about a quarter of an hour.
-- `Accounts::SiteIP::set`, `ParkAdmin::*` and `AutoSSL::installssl` were
-  not seen firing.
+- `ParkAdmin::*` and `AutoSSL::installssl` were not seen firing. A
+  certificate AutoSSL installs without its event reaches nginx with the
+  reconcile, within about a quarter of an hour.
 - Whether cPanel waits for a `post` hook and with what timeout is not
   documented; the hook only writes a file and returns.
-- Whether the registrations survive a cPanel update (`upcp`).
 
 ## Measured on the test server
 
 With the account's domains in proxy mode: after the last of three cPanel
 calls (subdomain, addon domain, parked domain) the new configuration was
 live within 2 seconds; a certificate installed with `uapi SSL install_ssl`
-was served by nginx within 6 seconds (the first check). One server with a
-handful of domains says nothing about 10 000 (N-1).
+was served by nginx within 6 seconds (the first check). On 8 December
+2026 the same held for a dedicated address set with `whmapi1 setsiteip`
+(about 2 seconds), a parked domain added and removed (2 to 3 seconds), a
+main domain changed with `whmapi1 modifyacct` (about 3 seconds) and a
+certificate installed with `uapi SSL install_ssl` (about 2 seconds). The
+registrations, like the plugin's files, survived `upcp --force` from
+11.134.0.78 to 11.134.0.86, and its `System::upcp` hook fired at the end.
+One server with a handful of domains says nothing about 10 000 (N-1).
 
 ## Files
 
