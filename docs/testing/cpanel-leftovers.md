@@ -119,7 +119,7 @@ Times are from the command to the new configuration being live.
   and a rule already removed for the domain shows "Removed for DOMAIN" in
   place of the button (PR #63).
 - A file in `/etc/fngx/settings/users/` with a `.json` suffix makes
-  `fngx status` fail; account files have no suffix. Fixed in PR #69 (see
+  `fngx status` fail; account files have no suffix. Fixed in PR #70 (see
   "Dedicated and other addresses" below).
 
 ## Follow-ups
@@ -176,7 +176,7 @@ and moved to that address.
 | 2. Domain on a reseller's shared address | Fixed in PR #68, checked |
 | 3. `apache_port` with a specific address | Fixed in PR #68 (warning, no 502), checked |
 | 4. `proxy_bind` at server level in a custom template | Fixed in PR #68 (inheritance followed), unit tests |
-| Stray file in `settings/users` and `fngx status` | Fixed in PR #69, checked |
+| Stray file in `settings/users` and `fngx status` | Fixed in PR #70, checked |
 
 - **Addresses.** `listips` marked both added addresses `dedicated: 1`.
   Once the second became a reseller's shared address, it showed
@@ -212,7 +212,7 @@ and moved to that address.
   level is accepted. One with `proxy_bind off` or another address in the
   location, or without `proxy_bind` in a second server block, is refused.
 - **Stray file.** With a `<account>.json` file in `settings/users`, `fngx status` of
-  the main build printed a settings error. The build of PR #69 printed
+  the main build printed a settings error. The build of PR #70 printed
   the counts and an `ignored:` line.
 
 Not checked: Apache reserved addresses, for which cPanel's comment in
