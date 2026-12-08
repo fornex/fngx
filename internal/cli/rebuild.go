@@ -445,10 +445,14 @@ type statusReport struct {
 	// SettingsMissing: the settings directory does not exist yet.
 	SettingsMissing bool `json:"settings_missing,omitempty"`
 	// SettingsEmpty: no account or domain was registered yet.
-	SettingsEmpty bool   `json:"settings_empty,omitempty"`
-	Users         int    `json:"users"`
-	Domains       int    `json:"domains"`
-	Root          string `json:"root"`
+	SettingsEmpty bool `json:"settings_empty,omitempty"`
+	Users         int  `json:"users"`
+	Domains       int  `json:"domains"`
+	// SettingsStray lists, one error message each (directory and quoted
+	// name), the files in the users and domains directories whose names
+	// are no account or domain name; rebuild never reads them.
+	SettingsStray []string `json:"settings_stray,omitempty"`
+	Root          string   `json:"root"`
 	// RootMissing: nothing was ever applied.
 	RootMissing bool     `json:"root_missing,omitempty"`
 	LiveConf    string   `json:"live_conf"`
@@ -507,9 +511,14 @@ func collectStatus(p *paths) *statusReport {
 	} else if st, err := store.Open(p.settings); err != nil {
 		s.SettingsError = err.Error()
 	} else {
-		users, uerr := st.ListUsers()
-		domains, derr := st.ListDomains()
+		// A stray file holds no settings, so it is reported but is not an
+		// error of the settings.
+		users, ustray, uerr := st.ScanUsers()
+		domains, dstray, derr := st.ScanDomains()
 		s.Users, s.Domains = len(users), len(domains)
+		for _, e := range append(ustray, dstray...) {
+			s.SettingsStray = append(s.SettingsStray, e.Error())
+		}
 		if err := errors.Join(uerr, derr); err != nil {
 			s.SettingsError = err.Error()
 		}
@@ -565,6 +574,9 @@ func printStatus(w io.Writer, s *statusReport) {
 		fmt.Fprintf(w, " (does not exist yet)\n")
 	default:
 		fmt.Fprintf(w, " (%d users, %d domains with settings)\n", s.Users, s.Domains)
+	}
+	for _, e := range s.SettingsStray {
+		fmt.Fprintf(w, "           ignored: %s\n", oneLine(e))
 	}
 	fmt.Fprintf(w, "config:    %s\n", s.Root)
 	switch {
