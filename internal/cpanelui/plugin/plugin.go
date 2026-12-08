@@ -180,7 +180,9 @@ func Files(cfg Config) ([]File, error) {
 }
 
 // uapiTmpl is the UAPI module (https://api.docs.cpanel.net/cpanel/custom):
-// it checks the feature and demo mode as that page shows, and passes the
+// it refuses Team Manager users (customer decision 76) as cPanel's own
+// modules tell them, checks the feature and demo mode as that page shows,
+// and passes the
 // request on to the admin module. Whether the item is registered is left
 // to the admin module: it runs as root, while this module runs as the
 // client, who may not see cPanel's record (CageFS, a jailed shell). It runs as the client: it checks nothing
@@ -203,6 +205,16 @@ our $VERSION = '1.0';
 sub {{.Function}} {
     my ( $args, $result ) = @_;
 
+    # cPanel marks the process of a Team Manager user's session with
+    # TEAM_USER and TEAM_LOGIN_DOMAIN; its own code treats either as a
+    # team session (Cpanel/Admin/Base.pm, cPanel 134). The section is the
+    # account owner's only (customer decision 76). The admin module looks
+    # the team user up in the session too, but only when one of these is
+    # set: both checks rest on cpsrvd setting them.
+    if ( $ENV{'TEAM_USER'} || $ENV{'TEAM_LOGIN_DOMAIN'} ) {
+        $result->raw_error('{{index .Refuse "team"}}');
+        return 0;
+    }
     if ( !main::hasfeature('{{.Feature}}') ) {
         $result->raw_error('{{index .Refuse "feature"}}');
         return 0;

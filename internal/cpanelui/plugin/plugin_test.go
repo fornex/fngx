@@ -196,7 +196,13 @@ my $r = eval { $m->REQUEST('e30=') }; print defined $r ? "OK:$r" : "ERR:$@";`)
 func TestUAPIModule(t *testing.T) {
 	run, _ := perlRig(t, echoProgram, 0)
 	call := func(features, demo, req string) (string, error) {
-		return run(`package main; my %f = (` + features + `); sub hasfeature { $f{$_[0]} }
+		team := ""
+		if strings.HasPrefix(features, "team:") {
+			team, features = `$ENV{'TEAM_USER'} = 'bob';`, strings.TrimPrefix(features, "team:")
+		} else if strings.HasPrefix(features, "teamdomain:") {
+			team, features = `$ENV{'TEAM_LOGIN_DOMAIN'} = 'alice.example';`, strings.TrimPrefix(features, "teamdomain:")
+		}
+		return run(team + `package main; my %f = (` + features + `); sub hasfeature { $f{$_[0]} }
 package main; use Result; use Cpanel::API::Fngx; $Cpanel::CPDATA{'DEMO'} = ` + demo + `;
 my $res = Result->new; my $ok = Cpanel::API::Fngx::request(Args->new(request => ` + req + `), $res);
 print $ok ? "OK:$res->{data}{response}:" . join(',', @{$Cpanel::AdminBin::Call::calls[0]}) : "ERR:$res->{error}:" . scalar(@Cpanel::AdminBin::Call::calls);`)
@@ -207,6 +213,7 @@ print $ok ? "OK:$res->{data}{response}:" . join(',', @{$Cpanel::AdminBin::Call::
 	}
 	for name, c := range map[string][3]string{
 		"no feature": {``, `0`, `'e30='`},
+		"team user":  {`team:fngx => 1`, `0`, `'e30='`},
 		"demo":       {`fngx => 1`, `1`, `'e30='`},
 		"undef":      {`fngx => 1`, `0`, `undef`},
 		"not base64": {`fngx => 1`, `0`, `'e30=;'`},
@@ -215,6 +222,11 @@ print $ok ? "OK:$res->{data}{response}:" . join(',', @{$Cpanel::AdminBin::Call::
 		out, err := call(c[0], c[1], c[2])
 		if err != nil || !strings.HasPrefix(out, "ERR:") || !strings.HasSuffix(out, ":0") {
 			t.Errorf("%s: %q, %v", name, out, err)
+		}
+	}
+	for _, team := range []string{`team:fngx => 1`, `teamdomain:fngx => 1`} {
+		if out, _ := call(team, `0`, `'e30='`); out != "ERR:The fngx section is available to the account owner only.:0" {
+			t.Errorf("%s: team user refusal: %q", team, out)
 		}
 	}
 }

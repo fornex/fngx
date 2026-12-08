@@ -34,7 +34,10 @@ a hosting account manages the nginx settings of their own domains:
 (see [Feature Manager](#feature-manager-u-10)), so a first `fngx install`
 fails, and undoes its changes, when that file is not there afterwards; a
 later install only warns and keeps the section closed until the record is
-back. Whether `upcp` keeps the record is not yet checked.
+back. `upcp` keeps it, the page and the modules: an update from cPanel
+134.0.78 to 134.0.86 with `upcp --force` left every file of the section
+and of the WHM plugin unchanged (same checksums and modes) and the item
+registered.
 `fngx install` runs `install_plugin` again when a file of the section
 changed or the record is gone, for example after a manual
 `uninstall_plugin`.
@@ -220,9 +223,17 @@ index.live.cgi          as the client, in Jupiter (LiveAPI)
   programs call an admin module, not the Perl of a page, so the page calls
   a UAPI function, `/usr/local/cpanel/Cpanel/API/Fngx.pm` (mode 0644),
   which calls the module, as cPanel's own modules do.
+- The UAPI function refuses Team Manager users first: cPanel marks the
+  process of a team user's session with `TEAM_USER` and
+  `TEAM_LOGIN_DOMAIN`, and its own code treats either as a team session
+  (`Cpanel/Admin/Base.pm`, `Cpanel/API/Tokens.pm`, cPanel 134).
 - The account name comes from cPanel's session (`get_caller_username`),
   never from the request. The module refuses every request while the item
-  is not registered, then Team Manager users (customer decision 76),
+  is not registered, then Team Manager users (customer decision 76; cPanel
+  takes the team user from the server-side session, but only when
+  `TEAM_USER` or `TEAM_LOGIN_DOMAIN` is set, `Cpanel/Admin/Base.pm`; so
+  both refusals rest on cpsrvd setting those variables, which could not
+  be seen on the test server, see "Other ways into cPanel"),
   accounts without the feature and demo accounts, checks the
   request's size and shape, and runs the program with a fixed list of
   arguments and an environment with nothing but `PATH`.
@@ -299,6 +310,30 @@ Checked in a browser as a test account on cPanel 134 (Jupiter):
   package's, so a client may see the section in another language after a
   package change.
 
+## Other ways into cPanel
+
+Checked on cPanel 134.0.86 (8 December 2026):
+
+- **API tokens** of the account (`Authorization: cpanel USER:TOKEN`) reach
+  `Fngx::request` with the owner's rights, as the owner's session does;
+  with the feature off the call is refused ("The fngx feature is not
+  enabled for this account."). UAPI in cPanel 134 creates only
+  full-access tokens (`Tokens::create_full_access`); cPanel still stores
+  per-token feature lists, and whether a limited token made another way
+  (or carried over from an older server) is held to its list here was not
+  checked. A token holder can ask for any page with any session
+  string, so the form token does not stop them; it is not meant to: the
+  token is the owner's credential.
+- **Webmail**: cPanel refuses the call itself ("Execution of Fngx::request
+  (api version:3) is not permitted inside of webmail"), for a mailbox's
+  session and for the owner's session on the webmail port alike; the page
+  does not exist in the webmail theme (404).
+- **Team Manager** could not be tried: the test server's licence does not
+  have the `teams` feature, so cPanel takes `team_manager` out of every
+  feature list, refuses `Team::add_team_user`, and stops any call made
+  with `TEAM_USER` set before the plugin's code runs. The refusals above
+  are checked by the tests of the modules only.
+
 ## Not yet checked on a server
 
 - whether cPanel sets `cp_security_token` in the page's environment (the
@@ -306,11 +341,9 @@ Checked in a browser as a test account on cPanel 134 (Jupiter):
 - whether accounts without a package have the feature;
 - cpsrvd honours the `Location:` header a `live.cgi` prints (the pages do
   not redirect yet);
-- `get_caller_team_user` is defined for Team Manager sessions only, and a
-  webmail session or an API token limited to other features cannot reach
-  `Fngx::request`;
-- `upcp` keeps `/usr/local/cpanel/Cpanel/API/Fngx.pm` and
-  `dynamicui_fngx.conf` (running `fngx install` again writes them back);
+- Team Manager sessions (see above), including whether cpsrvd always
+  sets `TEAM_USER` or `TEAM_LOGIN_DOMAIN` for them;
+- API tokens with a limited feature list;
 - which of the two feature checks refuses first: the page shows the same
   text for both.
 
