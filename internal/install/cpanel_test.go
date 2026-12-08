@@ -71,6 +71,120 @@ func TestInstallCPanelFailureRollsBack(t *testing.T) {
 	if n := r.srv.called("uninstall_plugin "); n != 1 {
 		t.Errorf("uninstall_plugin ran %d times after a failed install_plugin, want 1", n)
 	}
+	// The directories the first install created go too.
+	for _, d := range []string{path.Dir(plugin.PagePath(plugin.ScriptName)), path.Dir(plugin.AdminModulePath()), p.CPanelPlugin} {
+		if r.srv.has(d) {
+			t.Errorf("directory %s left behind after the rollback", d)
+		}
+	}
+}
+
+// An upgrade that registers changed files and then fails puts the old
+// files back and registers them again: cPanel keeps the item of the
+// version left installed.
+func TestInstallCPanelUpgradeRollbackRegistersOld(t *testing.T) {
+	r := newRig(t)
+	in := r.installer(t)
+	if _, err := in.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reg := path.Join(DefaultPaths().CPanelPlugin, "install.json")
+	r.srv.write(reg, "[{\"id\":\"fngx\",\"old\":true}]\n")
+	if _, err := r.srv.Run(ctx, DefaultPaths().InstallPlugin, DefaultPaths().CPanelPlugin, "--theme="+plugin.Theme); err != nil {
+		t.Fatal(err)
+	}
+	old := r.srv.read(reg)
+	whmOld := "old whm\n"
+	r.srv.write(DefaultPaths().WHMAppConfig, whmOld)
+	if _, err := r.srv.Run(ctx, DefaultPaths().RegisterAppConfig, DefaultPaths().WHMAppConfig); err != nil {
+		t.Fatal(err)
+	}
+	// A step after the registrations fails: the firewall rule.
+	r.srv.fail["iptables -w -S FNGX-APACHE"] = -1
+	if _, err := in.Install(ctx); err == nil {
+		t.Fatalf("install succeeded with the firewall step failing\n%s", r.out)
+	}
+	if got := r.srv.read(reg); got != old {
+		t.Fatalf("install.json after the rollback = %q, want the old one", got)
+	}
+	if got := r.srv.read(plugin.DynamicUIPath()); got != old {
+		t.Errorf("cPanel's record after the rollback = %q, want the old item", got)
+	}
+	if got := r.srv.read(DefaultPaths().WHMRegistered); got != whmOld {
+		t.Errorf("WHM registration after the rollback = %q, want the old one", got)
+	}
+	if !strings.Contains(r.out.String(), "<== undo: register the cPanel section again") {
+		t.Errorf("no re-registration in the output:\n%s", r.out)
+	}
+}
+
+// A rollback with nothing registered again does not mention it: a first
+// install, and an upgrade whose files did not change.
+func TestInstallRollbackQuietWithoutReregistration(t *testing.T) {
+	quiet := func(t *testing.T, r *rig) {
+		t.Helper()
+		for _, w := range []string{"<== undo: register the cPanel section again", "<== undo: register the WHM plugin again"} {
+			if strings.Contains(r.out.String(), w) {
+				t.Errorf("%q in the output:\n%s", w, r.out)
+			}
+		}
+	}
+	t.Run("first install", func(t *testing.T) {
+		r := newRig(t)
+		r.srv.fail["install_plugin"] = -1
+		if _, err := r.installer(t).Install(ctx); err == nil {
+			t.Fatal("install succeeded")
+		}
+		quiet(t, r)
+	})
+	t.Run("unchanged upgrade", func(t *testing.T) {
+		r := newRig(t)
+		in := r.installer(t)
+		if _, err := in.Install(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.out.Reset()
+		r.srv.fail["iptables -w -S FNGX-APACHE"] = -1
+		if _, err := in.Install(ctx); err == nil {
+			t.Fatal("install succeeded with the firewall step failing")
+		}
+		quiet(t, r)
+	})
+}
+
+// An upgrade whose old registration file was removed by hand does not try
+// to register it again on rollback: the rollback completes and keeps the
+// new registration.
+func TestInstallUpgradeRollbackWithoutOldFiles(t *testing.T) {
+	r := newRig(t)
+	in := r.installer(t)
+	if _, err := in.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p := DefaultPaths()
+	if err := r.srv.Remove(p.WHMAppConfig); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.srv.Remove(path.Join(p.CPanelPlugin, "install.json")); err != nil {
+		t.Fatal(err)
+	}
+	r.out.Reset()
+	r.srv.fail["iptables -w -S FNGX-APACHE"] = -1
+	_, err := in.Install(ctx)
+	if err == nil {
+		t.Fatal("install succeeded with the firewall step failing")
+	}
+	if strings.Contains(err.Error(), "rollback incomplete") {
+		t.Errorf("rollback incomplete: %v\n%s", err, r.out)
+	}
+	for _, w := range []string{"<== undo: register the cPanel section again", "<== undo: register the WHM plugin again"} {
+		if strings.Contains(r.out.String(), w) {
+			t.Errorf("%q with the old file missing:\n%s", w, r.out)
+		}
+	}
+	if !r.srv.has(p.WHMRegistered) {
+		t.Error("the WHM registration was removed")
+	}
 }
 
 // An upgrade with changed files registers again; a later uninstall

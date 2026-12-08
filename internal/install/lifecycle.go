@@ -17,6 +17,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/fornex/fngx/internal/apply"
@@ -1007,8 +1008,9 @@ func (in *Installer) daemonReload(ctx context.Context) error {
 }
 
 // writeFile writes data to p unless it already holds it, and returns an
-// undo that restores the previous content (or removes the file) and then
-// calls after.
+// undo that restores the previous content (or removes the file and the
+// directories the write created, while they are empty) and then calls
+// after.
 func (in *Installer) writeFile(_ context.Context, p string, data []byte, perm fs.FileMode, after func(context.Context) error) (undoFunc, error) {
 	old, err := in.sys.ReadFile(p)
 	if err != nil && !isNotExist(err) {
@@ -1018,12 +1020,18 @@ func (in *Installer) writeFile(_ context.Context, p string, data []byte, perm fs
 	if had && bytes.Equal(old, data) {
 		return nil, nil
 	}
+	var created []string
+	if !had {
+		if created, err = in.missingDirs(path.Dir(p)); err != nil {
+			return nil, err
+		}
+	}
 	undo := func(ctx context.Context) error {
 		var err error
 		if had {
 			err = in.sys.WriteFile(p, old, perm)
-		} else {
-			err = in.sys.Remove(p)
+		} else if err = in.sys.Remove(p); err == nil {
+			err = in.removeEmptyDirs(created)
 		}
 		if err == nil && after != nil {
 			err = after(ctx)
@@ -1031,7 +1039,8 @@ func (in *Installer) writeFile(_ context.Context, p string, data []byte, perm fs
 		return err
 	}
 	if err := in.sys.WriteFile(p, data, perm); err != nil {
-		return nil, err
+		// The directories may have been created before the write failed.
+		return nil, errors.Join(err, in.removeEmptyDirs(created))
 	}
 	return undo, nil
 }
@@ -1248,6 +1257,35 @@ func (in *Installer) disable(ctx context.Context) error {
 		return err
 	}
 	t.log.Info("operation done", "op", t.op)
+	return nil
+}
+
+// missingDirs returns dir and those of its parents that do not exist,
+// deepest first: the directories a write into dir would create.
+func (in *Installer) missingDirs(dir string) ([]string, error) {
+	var out []string
+	for d := path.Clean(dir); d != "/" && d != "."; d = path.Dir(d) {
+		if _, err := in.sys.Lstat(d); err == nil {
+			break
+		} else if !isNotExist(err) {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// removeEmptyDirs removes dirs, deepest first, and stops at the first one
+// that is not empty: it then holds someone else's files, and so do its
+// parents.
+func (in *Installer) removeEmptyDirs(dirs []string) error {
+	for _, d := range dirs {
+		if err := in.sys.Remove(d); errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
+			return nil
+		} else if err != nil && !isNotExist(err) {
+			return err
+		}
+	}
 	return nil
 }
 

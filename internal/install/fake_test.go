@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -50,6 +51,9 @@ type fakeServer struct {
 	// fail makes a command fail: key is the command line, value how many
 	// more calls fail (-1: always).
 	fail map[string]int
+	// writeFail makes WriteFile of these paths fail after it created the
+	// parent directories, as a full disk would.
+	writeFail map[string]bool
 	// skip lets that many matching calls succeed before fail applies.
 	skip  map[string]int
 	calls []string
@@ -232,8 +236,11 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		}
 		return []byte(s.iptables), nil
 	case "getent":
-		if args[1] == "root" || args[1] == "nobody" || s.users[args[1]] {
-			return []byte(args[1] + ":x:1:1::/:/sbin/nologin\n"), nil
+		if len(args) < 2 {
+			return nil, fmt.Errorf("getent: want a database and a key")
+		}
+		if u := args[1]; u == "root" || u == "nobody" || s.users[u] {
+			return []byte(u + ":x:1:1::/:/sbin/nologin\n"), nil
 		}
 		return nil, fmt.Errorf("exit status 2")
 	case "useradd":
@@ -273,7 +280,13 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 			if s.noPluginRecord {
 				return nil, nil
 			}
-			s.write(plugin.DynamicUIPath(), "id=fngx\n")
+			// The record follows the registered item: here a copy of
+			// install.json, so tests can tell which one was registered.
+			data, err := os.ReadFile(filepath.Join(s.Root, args[0], "install.json"))
+			if err != nil {
+				return nil, err
+			}
+			s.write(plugin.DynamicUIPath(), string(data))
 		} else if err := os.Remove(filepath.Join(s.Root, plugin.DynamicUIPath())); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
@@ -303,6 +316,18 @@ func (s *fakeServer) restartHTTPD() error {
 // server showed it right after set_tweaksetting.
 func fakeQueue(deferred ...string) string {
 	return `["TaskQueue","3",{"nextid":5266,"waiting_queue":[],"processing_queue":[],"max_running":"10","deferral_queue":[` + strings.Join(deferred, ",") + `],"def_task_to":60}]`
+}
+
+// WriteFile fails for the paths in writeFail once the parent directories
+// exist.
+func (s *fakeServer) WriteFile(p string, data []byte, perm fs.FileMode) error {
+	if s.writeFail[p] {
+		if err := s.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		return fmt.Errorf("write %s: no space left on device", p)
+	}
+	return s.Host.WriteFile(p, data, perm)
 }
 
 // ReadFile reads queueprocd's queue as time passes: each read is a moment
