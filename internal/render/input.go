@@ -634,11 +634,14 @@ func (d *Domain) Validate(s *Server) error {
 			add(fmt.Errorf("address %s is not a server address", ip))
 		}
 	}
+	// A loopback ApacheIP is accepted like a loopback address in IPs (the
+	// integration tests stand in 127.0.0.2 for a dedicated address); the
+	// cPanel source never sets one (internal/cpanel/account.go).
 	if a := d.ApacheIP; a.IsValid() {
 		if err := checkAddr("apache address", a); err != nil {
 			add(err)
-		} else if a.IsLoopback() || a.IsMulticast() {
-			add(fmt.Errorf("apache address %s: must not be a loopback or multicast address", a))
+		} else if a.IsMulticast() {
+			add(fmt.Errorf("apache address %s: must not be a multicast address", a))
 		}
 	}
 	if d.TLS != nil {
