@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 )
@@ -196,6 +197,55 @@ func TestHookDrain(t *testing.T) {
 	// Nothing queued: nothing to do.
 	if code, out, _ := e.hook(t, "", "drain"); code != ExitOK || out != "queue empty\n" {
 		t.Errorf("empty drain: %d %q", code, out)
+	}
+}
+
+// A renamed account keeps its settings and client rules: the drain moves
+// them to the new name before it rebuilds (Accounts::Modify, docs/hooks.md).
+func TestHookDrainRename(t *testing.T) {
+	asRoot(t)
+	e := hookEnv(t, "", "false")
+	e.writeState(t, true)
+	// cPanel already has the new name when the post event runs.
+	src := filepath.Join(e.dir, "source.json")
+	data, err := os.ReadFile(src) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte(strings.Replace(string(data), `"user": "alice"`, `"user": "carol"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(e.dir, "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid := model.ModeHybrid
+	if err := st.SaveUser("alice", model.Settings{Mode: &hybrid}); err != nil {
+		t.Fatal(err)
+	}
+	rules := filepath.Join(e.dir, "settings", "client-rules")
+	if err := clientrules.Open(rules).Save("alice", "a.test", "expires 1h;\n"); err != nil {
+		t.Fatal(err)
+	}
+	ev := `{"context":{"category":"Whostmgr","event":"Accounts::Modify","stage":"post"},"data":{"user":"alice","newuser":"carol","DNS":"a.test"}}`
+	if code, out, _ := e.hook(t, ev, "event"); code != ExitOK || !strings.HasPrefix(out, "1 ") {
+		t.Fatalf("event: %d %q", code, out)
+	}
+	code, out, errOut := e.hook(t, "", "drain")
+	if code != ExitOK {
+		t.Fatalf("drain: %d\n%s\n%s", code, out, errOut)
+	}
+	if u, err := st.LoadUser("carol"); err != nil || u.Mode == nil || *u.Mode != model.ModeHybrid {
+		t.Errorf("carol's layer: %+v, %v", u, err)
+	}
+	if _, err := st.LoadUser("alice"); err == nil {
+		t.Error("alice's layer left behind")
+	}
+	if text, err := clientrules.Open(rules).Load("carol", "a.test"); err != nil || text != "expires 1h;\n" {
+		t.Errorf("carol's rules: %q, %v", text, err)
+	}
+	if !strings.Contains(out, "(carol, ") {
+		t.Errorf("output:\n%s", out)
 	}
 }
 

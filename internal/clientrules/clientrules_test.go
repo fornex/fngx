@@ -145,3 +145,33 @@ func TestExtras(t *testing.T) {
 		t.Error("server error ignored")
 	}
 }
+
+// A renamed account's rules move to the new name; rules the new name has
+// already are kept, and the old ones stay where they are.
+func TestRenameUser(t *testing.T) {
+	s := Open(filepath.Join(t.TempDir(), "client-rules"))
+	if moved, err := s.RenameUser("alice", "carol"); moved || err != nil {
+		t.Errorf("no rules: %v, %v", moved, err)
+	}
+	if err := s.Save("alice", "example.com", "expires 1h;\n"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.RenameUser("alice", "carol"); !moved || err != nil {
+		t.Fatalf("rename: %v, %v", moved, err)
+	}
+	if got, _ := s.Load("carol", "example.com"); got != "expires 1h;\n" {
+		t.Errorf("carol: %q", got)
+	}
+	if got, _ := s.Load("alice", "example.com"); got != "" {
+		t.Errorf("alice: %q", got)
+	}
+	if err := s.Save("dave", "example.org", "expires 2h;\n"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.RenameUser("carol", "dave"); moved || !errors.Is(err, ErrUserExists) {
+		t.Errorf("onto existing rules: %v, %v", moved, err)
+	}
+	if _, err := s.RenameUser("carol", "../x"); err == nil {
+		t.Error("invalid new name accepted")
+	}
+}

@@ -94,6 +94,35 @@ func (s *Store) Save(u model.User, d model.Domain, text string) error {
 	return writeAtomic(name, []byte(text))
 }
 
+// RenameUser moves the rules of account from to account to, when cPanel
+// renamed the account: they belong to the account, whatever its name.
+// moved is false when from has none. Rules that to has already (left by a
+// removed account of that name) are kept and from's are left in place:
+// ErrUserExists.
+func (s *Store) RenameUser(from, to model.User) (moved bool, err error) {
+	if err := from.Validate(); err != nil {
+		return false, err
+	}
+	if err := to.Validate(); err != nil {
+		return false, err
+	}
+	src, dst := filepath.Join(s.root, string(from)), filepath.Join(s.root, string(to))
+	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return false, fmt.Errorf("%w: %s", ErrUserExists, dst)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	return true, os.Rename(src, dst)
+}
+
+// ErrUserExists means the new name of a renamed account has rules already.
+var ErrUserExists = errors.New("the account's new name has client rules already")
+
 func writeAtomic(name string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(name), ".tmp-*")
 	if err != nil {

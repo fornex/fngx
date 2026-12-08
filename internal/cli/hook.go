@@ -19,8 +19,11 @@ import (
 	"time"
 
 	"github.com/fornex/fngx/internal/apply"
+	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/hooks"
 	"github.com/fornex/fngx/internal/install"
+	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -290,6 +293,9 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 			// failed after every cPanel action.
 			return err
 		},
+		Rename: func(r hooks.Rename) error {
+			return renameAccount(&f.p, r, logger)
+		},
 	}
 	rounds, err := d.Drain(ctx)
 	if err != nil {
@@ -396,4 +402,33 @@ func (f *reconcileFlags) print(w io.Writer, rep *pipeline.Report) {
 		fmt.Fprintf(w, "  %-11s %s\n", "registered", d)
 	}
 	printReport(w, rep)
+}
+
+// renameAccount moves the account's settings layer and client rules to
+// its new name (docs/hooks.md). Both are tried; their errors are joined.
+func renameAccount(p *paths, r hooks.Rename, log *slog.Logger) error {
+	var errs []error
+	movers := []struct {
+		what string
+		move func(from, to model.User) (bool, error)
+	}{{"client rules", clientrules.Open(clientRulesRoot(p)).RenameUser}}
+	if st, err := store.Open(p.settings); err != nil {
+		errs = append(errs, fmt.Errorf("settings: %w", err))
+	} else {
+		movers = append([]struct {
+			what string
+			move func(from, to model.User) (bool, error)
+		}{{"settings", st.RenameUser}}, movers...)
+	}
+	for _, m := range movers {
+		moved, err := m.move(r.From, r.To)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", m.what, err))
+			continue
+		}
+		if moved {
+			log.Info("account renamed: "+m.what+" moved", "from", string(r.From), "to", string(r.To))
+		}
+	}
+	return errors.Join(errs...)
 }

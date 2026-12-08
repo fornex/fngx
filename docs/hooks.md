@@ -72,6 +72,8 @@ fngx-queue.service` and `journalctl -u fngx-reconcile.service`.
 | Account suspended | Every domain of the account is passed to Apache, uncached, whatever its mode; Apache answers with cPanel's suspension page. The domain's admin and client rules are left out with the mode, so that no rule serves the site past the suspension page. A blocked domain (U-16) stays blocked. |
 | Account unsuspended | The domains are served in their own modes again. |
 | Account, subdomain or addon domain removed | The domain's configuration is removed. Its settings file is kept: a domain created again under the same name gets back its mode and states. |
+| Account renamed (WHM » Modify an Account, `whmapi1 modifyacct newuser=`) | The account's own settings (`/etc/fngx/settings/users/NAME`) and its clients' nginx rules (`/etc/fngx/settings/client-rules/NAME/`) move to the new name before the rebuild. When the new name has settings or rules already (left by a removed account of that name), nothing moves and the journal says so. |
+| Main domain of an account changed (`modifyacct DNS=`) | The new name is served, with the default mode for new domains (M-4); the old name is removed from nginx. The settings of the old name stay in its file and do not follow: the event does not say which domain was the main one, and cPanel no longer has it when the event runs. |
 
 Decisions of the customer (28 November 2026): suspended accounts go to
 Apache; the settings of a removed domain are kept; new domains follow M-4
@@ -199,7 +201,7 @@ and were not seen firing.
 | Category / event | Account taken from | Handled as | Status |
 | --- | --- | --- | --- |
 | `Whostmgr` `Accounts::Create` | `user` | that account | observed (`whmapi1 createacct`) |
-| `Whostmgr` `Accounts::Modify` | — | every account (may rename) | observed firing (`whmapi1 modifyacct`); its data were not recorded, a full reconcile does not use them |
+| `Whostmgr` `Accounts::Modify` | `user` (old name) and `newuser` (new name, the same when not renamed) for the rename only | every account (may rename) | observed (`whmapi1 modifyacct`, 8 December 2026): data `user`, `newuser`, `DNS` (the new main domain), `LOCALE`, `account_enhancements`; the old main domain is not in it. Domain change and rename were live within 3 seconds |
 | `Whostmgr` `Accounts::Remove` | — | every account (removes domains) | observed (`whmapi1 removeacct`) |
 | `Whostmgr` `Accounts::suspendacct` | `args.user` (`user` is the caller, `root`) | that account | observed (`whmapi1 suspendacct`) |
 | `Whostmgr` `Accounts::unsuspendacct` | `args.user` | that account | observed (`whmapi1 unsuspendacct`) |
@@ -273,6 +275,7 @@ handful of domains says nothing about 10 000 (N-1).
 | `/etc/systemd/system/fngx-reconcile.timer`, `fngx-reconcile.service` | the periodic reconcile |
 
 The queue holds at most 1 000 events; beyond that, events are folded into
-one entry that asks for a reconcile of every account. The 15-minute
+one entry that asks for a reconcile of every account (an account rename
+folded this way is not followed: its settings stay under the old name). The 15-minute
 interval, the two-second wait, the queue limit and the paths are
 proposals of the developer.

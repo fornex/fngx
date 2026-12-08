@@ -540,3 +540,37 @@ func TestUserLayerRefusesState(t *testing.T) {
 		t.Errorf("SaveDomain with a state: %v", err)
 	}
 }
+
+// A renamed account's layer moves to the new name; a layer the new name
+// has already is kept, and the old one stays where it is.
+func TestRenameUser(t *testing.T) {
+	s := newStore(t)
+	hybrid := model.ModeHybrid
+	if err := s.SaveUser("alice", model.Settings{Mode: &hybrid}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.RenameUser("nobody", "carol"); moved || err != nil {
+		t.Errorf("no layer: %v, %v", moved, err)
+	}
+	if moved, err := s.RenameUser("alice", "carol"); !moved || err != nil {
+		t.Fatalf("rename: %v, %v", moved, err)
+	}
+	if u, err := s.LoadUser("carol"); err != nil || u.Mode == nil || *u.Mode != hybrid {
+		t.Errorf("carol: %+v, %v", u, err)
+	}
+	if _, err := s.LoadUser("alice"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("alice: %v", err)
+	}
+	if err := s.SaveUser("dave", model.Settings{}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.RenameUser("carol", "dave"); moved || !errors.Is(err, ErrUserExists) {
+		t.Errorf("onto an existing layer: %v, %v", moved, err)
+	}
+	if _, err := s.LoadUser("carol"); err != nil {
+		t.Errorf("carol's layer not kept: %v", err)
+	}
+	if _, err := s.RenameUser("carol", "../x"); err == nil {
+		t.Error("invalid new name accepted")
+	}
+}

@@ -200,6 +200,39 @@ func (s *Store) DeleteUser(u model.User) error {
 	return remove(p)
 }
 
+// RenameUser moves the layer of account from to account to, when cPanel
+// renamed the account: the layer is the account's, whatever its name.
+// moved is false when from has no layer. A layer that to has already (left
+// by a removed account of that name) is kept and from's is left in place:
+// ErrUserExists.
+func (s *Store) RenameUser(from, to model.User) (moved bool, err error) {
+	src, err := s.userPath(from)
+	if err != nil {
+		return false, err
+	}
+	dst, err := s.userPath(to)
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return false, fmt.Errorf("%w: %s", ErrUserExists, dst)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if err := os.Rename(src, dst); err != nil {
+		return false, err
+	}
+	return true, syncDir(filepath.Dir(dst))
+}
+
+// ErrUserExists means the new name of a renamed account has a layer already.
+var ErrUserExists = errors.New("the account's new name has settings already")
+
 // LoadDomain reads a domain layer. A missing file wraps fs.ErrNotExist:
 // a domain without a file has not been registered (see CreateDomain and
 // InitExistingSites) and must not silently inherit the default mode.
