@@ -22,11 +22,12 @@ of section 17 of the requirements has been checked on the test server.
 | 42 | Vendor ModSecurity rules | n/a (not merged) | pass |
 | 43 | Logs in WHM | n/a (stage 4) | pass |
 | 44 | nginx on and off | not run | pass |
-| M-2 | HTTPS for the hostname and cPanel service names (D4) | fail | pass |
+| M-2 | HTTPS for the hostname and cPanel service names (D4 of server-run.md) | fail | pass |
 
 With the rows that passed on 30 November, every row of the list has now
-passed on the test server. What could not be shown is listed under "Not
-checked".
+passed on the test server; row 32 only from the server itself. What could
+not be shown is listed under "Not checked". D4, D5 and D6 below are the
+defect IDs of server-run.md.
 
 ## How this was run
 
@@ -48,7 +49,9 @@ checked".
   (`proxy.example.com`). Its password was generated on the server and not
   printed.
 - Requests were sent from the server itself with `curl --resolve` to the
-  server's address. From the workstation only the server's hostname is
+  server's address. Where a second visitor was needed (rows 14 and 15),
+  the same request went to `127.0.0.1`, so nginx saw `127.0.0.1` as the
+  client address. From the workstation only the server's hostname is
   reachable (see row 32).
 - Settings were changed by editing the files in `/etc/fngx/settings/`,
   with the CLI, and for rows 33–35 through the WHM and cPanel pages.
@@ -67,7 +70,7 @@ that prints the request URI.
 | --- | --- | --- |
 | `fngx templates list` | 8 application templates (`wordpress`, `wordpress-multisite`, `joomla`, `drupal`, `drupal7`, `laravel`, `react`, `opencart`) and the three vhost templates | pass |
 | No template; `/hello-world/` and PHP in `wp-content/uploads/` | 404; the upload PHP ran (200) | baseline |
-| `app_template` `wordpress`, `laravel`, `joomla`, `drupal`, `opencart` | `/hello-world/` reached `index.php` with the original URI (200); `/.env` 403 in every template; PHP in `wp-content/uploads/` 403 with `wordpress` and `drupal` | pass |
+| `app_template` `wordpress`, `laravel`, `joomla`, `drupal`, `opencart` | `/hello-world/` reached `index.php` with the original URI (200); `/.env` 403 in every template; PHP in `wp-content/uploads/`: 403 with `wordpress` and `drupal`, 404 with `laravel` (only `index.php` runs), ran with `joomla` and `opencart`, whose upload directories are elsewhere | pass |
 | `react` | No `index.php` routing (404 without an `index.html`, as a single-page site has no PHP); `/.env` 403 | pass |
 | An unknown template name | `rebuild` failed the domain with `app template "nosuch" does not exist`; the domain kept its configuration | pass |
 
@@ -75,7 +78,8 @@ that prints the request URI.
 
 A real file was generated with ffmpeg: 30 s of H.264 video (320×240,
 25 fps, a key frame every second) with AAC audio, 498 156 bytes. `mp4` and
-`flv` were on for all three domains.
+`flv` were on for all three domains; FLV was not repeated (it passed on
+30 November).
 
 | Mode | `video.mp4` | `?start=10` | `?start=10&end=20` | `Range: 0-99` |
 | --- | --- | --- | --- | --- |
@@ -146,8 +150,9 @@ the protocol of the answer. It is not part of the repository.
 
 ### 33. WHM section (U-1–U-7)
 
-The pages were checked in a browser on 3 December (all sections, edits,
-the CRS button, the audit log) and 8 December; this run fetched them over
+The WHM pages were checked in a browser on 3 December (all sections,
+edits, the CRS button, the audit log) and 8 December, the cPanel section
+on 5–6 December; this run fetched them over
 HTTP with a root session from `whmapi1 create_user_session`.
 
 | What was done | Observed | Result |
@@ -159,7 +164,7 @@ HTTP with a root session from `whmapi1 create_user_session`.
 
 | What was done | Observed | Result |
 | --- | --- | --- |
-| A feature list with `fngx=0`, a package with it, `changepackage` of the test account | The section disappeared from the account's cPanel home page; its URL answered 403 inside cPanel's page: "Раздел nginx не включён для вашего аккаунта…" (account language Russian) | pass |
+| A feature list with `fngx=0`, a package with it, `changepackage` of the test account | The section disappeared from the account's cPanel home page; its URL answered 403 inside cPanel's page with the Russian text of "The nginx section is not enabled for your account…" (account language Russian) | pass |
 | The default package again; the package and the list removed | 200; the item back on the home page; feature lists equal to before (MD5) | pass |
 
 ### 35. cPanel section (U-8, U-9, A-7)
@@ -196,7 +201,7 @@ Cpnginx adds languages with language files
 
 ### 42. Vendor ModSecurity rules (S-1)
 
-Cpnginx installs the vendor rules with `nginxctl mosecurityrules`
+Cpnginx installs the vendor rules with an `nginxctl` command
 ([nginxctl](https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/nginxctl)).
 
 | What was done | Observed | Result |
@@ -221,11 +226,11 @@ A request every 0.3 s to the hybrid domain's PHP page during both.
 | What was done | Observed | Result |
 | --- | --- | --- |
 | `fngx disable` | 14.1 s; Apache on 80 and 443 (`apache_port` back), every domain served by Apache | pass |
-| The reconcile and `rebuild all` while disabled | Both succeeded (they failed before #75) | pass |
+| The reconcile and `rebuild all` while disabled | Both succeeded (they failed before #75: D4 of [cpnginx-migrate.md](cpnginx-migrate.md)) | pass |
 | `fngx enable` | 25.1 s; nginx on 80 and 443 with HTTP/2 and `alt-svc`, hybrid static files from nginx again | pass |
 | Probe | No answer for 9.0 s around `disable` and 9.7 s around `enable` (the port switch; 8.5 s and 9.3 s in [cpnginx-migrate.md](cpnginx-migrate.md)) | as documented |
 
-### M-2. HTTPS for the hostname and cPanel service names (D4)
+### M-2. HTTPS for the hostname and cPanel service names (D4 of server-run.md)
 
 Fixed after the first run (#34) and checked then; repeated on `main`.
 
@@ -233,6 +238,7 @@ Fixed after the first run (#34) and checked then; repeated on `main`.
 | --- | --- | --- |
 | HTTPS for the server's hostname through nginx | The certificate of `/var/cpanel/ssl/cpanel/mycpanel.pem` (same SHA-256), HTTP/2 200 | pass |
 | `proxysubdomains` on; `cpanel.` and `webmail.` of the main domain, `cpanel.` of the addon (nginx mode) over HTTP and HTTPS | 200 from cPanel through Apache | pass |
+| `proxysubdomains` off again (as before the run) and a reconcile | Done | |
 
 ## Not checked
 
@@ -250,21 +256,27 @@ Fixed after the first run (#34) and checked then; repeated on `main`.
 | --- | --- | --- | --- |
 | R1 | Q-5, I-11 | `fngx respdiff compare` in the rollback check reported critical `body.stability` on Apache's 404 pages of the existing site: their text has the request time to the second, so the baseline's two repeats looked stable and the later ones varied. Status and size never changed; each run flagged other URLs | #76 (`feat/respdiff-error-page-time`): on an error page with the same status, a body that only varies between repeats is a warning, like a changed body there; a varying status, a failed repeat (later repeats are now still made) and a varying redirect stay critical |
 
-Seen and as documented: removing the test account removed 3 of the 4
-configured domains, so the queued hook event was refused by the large
-removal guard (docs/hooks.md, "Large removals") and the queue unit was
-left failed until it ran again; `fngx rebuild -force all` had already
-applied the removal.
+Seen and as documented, during the rollback: removing the test account
+removed 3 of the 4 configured domains. The queued hook event was drained
+2 s later and refused by the large removal guard (docs/hooks.md, "Large
+removals"), which left `fngx-queue.service` failed. The rollback script
+then ran `fngx rebuild -force all` (the equivalent of
+`fngx hook reconcile -force` for a whole server), which removed the three
+domains. After `systemctl reset-failed` the queue unit ran again without
+error.
 
 ## Rollback
 
-1. ModSecurity set back to inherit and not allowed, the CRS removed; the
+1. During the run: the address of row 37 removed, `proxysubdomains` set
+   back to 0, the temporary UDP counting rule of row 32 deleted, the test
+   feature list and package removed.
+2. ModSecurity set back to inherit and not allowed, the CRS removed; the
    test account removed (and cPanel's `cpmove` archive), `ea-php83`
    removed with `fngx php remove`.
-2. The cPanel section and the WHM plugin of `main` unregistered
+3. The cPanel section and the WHM plugin of `main` unregistered
    (`uninstall_plugin`, `unregister_appconfig`) and their files removed:
    `f2ba90f` has none.
-3. The previous binary put back and its `fngx install` run: it removed
+4. The previous binary put back and its `fngx install` run: it removed
    the two hooks it does not know. `/etc/fngx` and `/var/lib/fngx`
    restored from the record, the `fngx-php-fpm@.service` template that
    `main` writes removed, `rebuild all` and a reload.
@@ -273,8 +285,14 @@ Compared with the record: the live nginx configuration (MD5 of all 10
 files), every hook registration (101, of them 22 of the plugin, same
 events, stages and order), feature lists, AppConfig (no `fngx`), the
 plugin files (none), accounts and `userdomains`, the installer check,
-ports and units were the same. `fngx respdiff compare`: same status on
+ports, units, RPM packages, `apache_port` and `apache_ssl_port`, the
+`Listen` lines and virtual hosts of `httpd.conf`, and `iptables` were the
+same. `fngx respdiff compare`: same status on
 28 of 28 answers; the critical findings were the 404 pages of R1 only.
 Different and not undone: `httpd.conf` (cPanel rebuilt it for the account
 and the address; `Listen` lines and virtual hosts the same) and
-`cloudflare.conf` (rewritten by cPanel, as on 9 December before).
+`cloudflare.conf` (rewritten by cPanel, as in
+[cpnginx-migrate.md](cpnginx-migrate.md) earlier the same day). The run
+directory on the server (record, logs, the HTTP/3 client and the MP4 file)
+is kept until the results are accepted; ffmpeg ran on the workstation, not
+on the server.
