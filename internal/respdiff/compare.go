@@ -499,9 +499,25 @@ func (c *comparer) body(b, a *BodyInfo, bstatus, astatus int) []Change {
 	var out []Change
 	bStable, aStable := b.Stable != nil && *b.Stable, a.Stable != nil && *a.Stable
 	if bStable && a.Stable != nil && !aStable {
-		out = append(out, Change{Field: "body.stability", Severity: SevCritical,
+		st := Change{Field: "body.stability", Severity: SevCritical,
 			Before: "stable", After: "varies: " + a.Unstable,
-			Note: "identical requests get different answers after; the first one is compared below"})
+			Note: "identical requests get different answers after; the first one is compared below"}
+		// A redirect or error page that only changes its body between
+		// repeats is usually a generated page with the time in it
+		// (Apache's error pages carry the request time to the second), so
+		// "stable" in the baseline may only mean both requests fell in one
+		// second. Same cap as for a changed body below. A repeat with
+		// another status or a failed request stays critical.
+		if bstatus == astatus && bstatus >= 300 && unstableBodyOnly(a.Unstable) {
+			if bstatus < 400 {
+				st.Severity = SevInfo
+				st.Note += "; redirect body"
+			} else {
+				st.Severity = SevWarning
+				st.Note += "; error page body"
+			}
+		}
+		out = append(out, st)
 	}
 	same := b.NormSHA256 == a.NormSHA256
 	if c.rawBody {
