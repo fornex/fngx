@@ -52,7 +52,7 @@ func (e *cliEnv) writeState(t *testing.T, installed bool) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	data := `{"installed": true, "sites_registered": true}`
+	data := `{"installed": true, "enabled": true, "sites_registered": true}`
 	if !installed {
 		data = `{"installed": true, "sites_registered": false}`
 	}
@@ -326,9 +326,9 @@ func TestHookDrainDomainFailureIsNotServiceFailure(t *testing.T) {
 // "none" means the built-in templates.
 func TestResolveTemplates(t *testing.T) {
 	dir := t.TempDir()
-	old := templatesStateDir
-	templatesStateDir = dir
-	defer func() { templatesStateDir = old }()
+	old := installStateDir
+	installStateDir = dir
+	defer func() { installStateDir = old }()
 	if got := resolveTemplates(""); got != "" {
 		t.Errorf("without state: %q", got)
 	}

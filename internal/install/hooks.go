@@ -251,9 +251,12 @@ func (in *Installer) removeHooks(remove func(string, func(context.Context) (bool
 			}
 		}
 		if changed {
-			return true, in.daemonReload(ctx)
+			if err := in.daemonReload(ctx); err != nil {
+				return true, err
+			}
 		}
-		return false, nil
+		reset, err := in.resetFailed(ctx, ReconcileTimerName, QueuePathName, ReconcileServiceName, QueueServiceName)
+		return changed || reset, err
 	})
 	remove("remove "+in.p.HookScript, func(context.Context) (bool, error) {
 		if !exists(in.sys, in.p.HookScript) {
