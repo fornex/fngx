@@ -4,6 +4,7 @@ package cpnginx
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -372,7 +373,17 @@ func TestBackupAndApply(t *testing.T) {
 	if slices.Contains(names, "home2/user2/.cpnginx/example.com.json") {
 		t.Error("foreign client file copied")
 	}
-	if _, err := Backup(d, nil, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC)); err == nil {
+	// A second run within the same second gets a numbered archive and
+	// leaves the first one as it is.
+	before, err := os.ReadFile(archive) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Backup(d, nil, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC))
+	if err != nil || second != strings.TrimSuffix(archive, ".tar.gz")+"-2.tar.gz" {
+		t.Errorf("second archive: %q %v", second, err)
+	}
+	if after, err := os.ReadFile(archive); err != nil || !bytes.Equal(after, before) { //nolint:gosec // test file
 		t.Error("existing archive overwritten")
 	}
 
@@ -518,6 +529,104 @@ func tarNames(t *testing.T, name string) []string {
 			t.Fatal(err)
 		}
 		out = append(out, h.Name)
+	}
+}
+
+// I-8: settings of names that are not cPanel domains are reported once
+// each, in name order; an addon domain's service name is named as such.
+func TestMapUnknownNames(t *testing.T) {
+	fsys := serverFS()
+	for _, n := range []string{"zz.example.net", "addon.example.com", "gone.example.net"} {
+		fsys["etc/cpnginx/domains/"+n+".json"] = file(`{"MAX_BODY_SIZE":["10m"]}`)
+		fsys["usr/local/nginx/conf/vhost.d/"+n+".rewrite"] = file("rewrite ^/a$ /b;\n")
+	}
+	d, err := Read(fsys, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.ServiceNames = map[string]model.Domain{"addon.example.com": "addon.example.org"}
+	p := Map(d, accounts(), model.Server{}, nil)
+	var got []string
+	for _, n := range p.Notes {
+		if strings.Contains(n.Msg, "has Cpnginx settings") {
+			got = append(got, n.Domain)
+		}
+	}
+	if !slices.Equal(got, []string{"addon.example.com", "gone.example.net", "zz.example.net"}) {
+		t.Errorf("notes for %v", got)
+	}
+	if n := notes(p, "addon.example.com", ""); len(n) != 1 || !strings.Contains(n[0].Msg, "service name of addon domain addon.example.org") {
+		t.Errorf("service name: %+v", n)
+	}
+}
+
+// PHP-2: versions that domains in nginx mode get but that rebuild cannot
+// use are reported once per version and reason, with the domains; the
+// account's existing layer counts as in rebuild; set-up versions, other
+// modes and domains without a version are not reported.
+func TestCheckPHP(t *testing.T) {
+	nginx, hybrid := model.ModeNginx, model.ModeHybrid
+	v74, v81, v83, bad := model.PHPVersion("ea-php74"), model.PHPVersion("ea-php81"), model.PHPVersion("ea-php83"), model.PHPVersion("ea-php8.3")
+	accts := Accounts{"user1": {"a.example.com", "b.example.com", "c.example.com"}, "user2": {"d.example.com", "e.example.com", "f.example.com"}}
+	check := func(v model.PHPVersion) error {
+		switch v {
+		case v83:
+			return nil
+		case bad:
+			return errors.New("want two or three digits")
+		}
+		return ErrPHPNotSetUp
+	}
+	plan := func() *Plan {
+		p := &Plan{Domains: map[model.Domain]model.Settings{
+			"b.example.com": {Mode: &nginx},
+			"a.example.com": {Mode: &nginx},
+			"c.example.com": {Mode: &nginx, PHPVersion: &v83},
+			"d.example.com": {Mode: &hybrid},
+			"e.example.com": {Mode: &nginx},
+			"f.example.com": {Mode: &nginx, PHPVersion: &bad},
+		}}
+		p.Server.Defaults.PHPVersion = &v81
+		return p
+	}
+	// user2's own version wins over the server's for e, as in rebuild.
+	users := map[model.User]model.Settings{"user2": {PHPVersion: &v74}}
+	p := plan()
+	p.CheckPHP(accts, users, check, nil)
+	var msgs []string
+	for _, n := range p.Notes {
+		if n.Level != LevelWarning || n.Key != "PHP_FPM" {
+			t.Errorf("note %+v", n)
+		}
+		msgs = append(msgs, n.Msg)
+	}
+	if len(msgs) != 3 ||
+		!strings.Contains(msgs[0], "ea-php74 is not set up") || !strings.Contains(msgs[0], "apply e.example.com until") ||
+		!strings.Contains(msgs[1], "ea-php8.3 cannot be used") || !strings.Contains(msgs[1], "two or three digits") || !strings.Contains(msgs[1], "f.example.com") ||
+		!strings.Contains(msgs[2], "ea-php81 is not set up") || !strings.Contains(msgs[2], "apply a.example.com, b.example.com until") || !strings.Contains(msgs[2], "php add ea-php81") {
+		t.Errorf("notes: %q", msgs)
+	}
+
+	// A version locked to the server layer ignores the domain's own.
+	p = plan()
+	p.Server.Access = map[model.Field]model.Access{model.FieldPHPVersion: model.AccessLocked}
+	p.CheckPHP(accts, nil, check, nil)
+	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0].Msg, "ea-php81 is not set up") ||
+		!strings.Contains(p.Notes[0].Msg, "a.example.com, b.example.com, c.example.com, e.example.com, f.example.com") {
+		t.Errorf("locked: %+v", p.Notes)
+	}
+
+	// Without a check, one note says why.
+	p = plan()
+	p.CheckPHP(accts, users, nil, errors.New("no manager"))
+	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0].Msg, "not checked: no manager") {
+		t.Errorf("unchecked: %+v", p.Notes)
+	}
+
+	p = &Plan{Domains: map[model.Domain]model.Settings{"a.example.com": {Mode: &nginx}}}
+	p.CheckPHP(accts, nil, check, errors.New("no manager"))
+	if len(p.Notes) != 0 {
+		t.Errorf("domain without a version: %+v", p.Notes)
 	}
 }
 

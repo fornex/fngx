@@ -82,13 +82,32 @@ func saveUserINI(st *store.Store, u model.User, list []model.INIEntry) error {
 // maxBackup bounds the plugin's own files copied into the backup.
 const maxBackup = 1 << 30
 
+// maxBackupTries bounds the archive names tried within one second.
+const maxBackupTries = 100
+
 // Backup writes the Cpnginx files read into d, and the plugin's current
 // settings in dirs, into a gzip'ed tar file in dir, readable by root only,
 // and returns its path (I-10). The Cpnginx files are the bytes Read
 // checked, not opened again. Symbolic links in dirs are not followed.
 func Backup(d *Data, dirs []string, dir string, now time.Time) (string, error) {
-	name := filepath.Join(dir, product.Name+"-cpnginx-backup-"+now.UTC().Format("20060102T150405Z")+".tar.gz")
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // name built from the backup directory
+	// Two runs within one second get the same time: the second archive
+	// gets a number, so a repeated run does not fail on the first one's.
+	base := filepath.Join(dir, product.Name+"-cpnginx-backup-"+now.UTC().Format("20060102T150405Z"))
+	var (
+		name string
+		f    *os.File
+		err  error
+	)
+	for i := 1; i <= maxBackupTries; i++ {
+		name = base + ".tar.gz"
+		if i > 1 {
+			name = fmt.Sprintf("%s-%d.tar.gz", base, i)
+		}
+		f, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // name built from the backup directory
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
 	if err != nil {
 		return "", err
 	}

@@ -4,12 +4,15 @@ package cpnginx
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/product"
 	"github.com/fornex/fngx/internal/render"
 )
 
@@ -115,12 +118,20 @@ func Map(d *Data, accounts Accounts, srv model.Server, existing map[model.Domain
 	for _, n := range names {
 		p.mapDomain(d, model.Domain(n), owner[n], defaultMode, existing)
 	}
+	unknown := map[string]bool{}
 	for _, src := range []map[string]bool{keys(d.Admin), keys(d.Client), keys(d.Rules)} {
 		for n := range src {
 			if _, ok := owner[n]; !ok {
-				p.note(LevelInfo, n, "", "has Cpnginx settings but is not a domain in cPanel; skipped")
+				unknown[n] = true
 			}
 		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(unknown)) {
+		if addon, ok := d.ServiceNames[n]; ok {
+			p.note(LevelInfo, n, "", "has Cpnginx settings but is the service name of addon domain %s, not a domain of its own; its settings are not moved (the addon domain's are)", addon)
+			continue
+		}
+		p.note(LevelInfo, n, "", "has Cpnginx settings but is not a domain in cPanel; skipped")
 	}
 	if err := p.Server.Validate(); err != nil {
 		p.note(LevelError, "", "", "server settings: %v", err)
@@ -133,9 +144,9 @@ func Map(d *Data, accounts Accounts, srv model.Server, existing map[model.Domain
 // server and user layers (PHP-3). On the test server Cpnginx 13.7 wrote
 // the server values into its PHP-FPM pools so that a site could not change
 // them with ini_set, which is what php_admin_ini does; the user values
-// were not seen in the pools (docs/discovery/cpnginx-settings.md). Moving
-// the user values anyway is the developer's proposal: the admin set them
-// for that user.
+// were not seen in the pools (docs/discovery/cpnginx-settings.md). The
+// user values are moved anyway, with a warning: the admin set them for
+// that user (customer decision 89, 9 December 2026).
 func (p *Plan) mapPHPINI(d *Data, accounts Accounts) {
 	if len(d.ServerINI) > 0 {
 		list := p.iniEntries(d.ServerINI, LevelError, "fpmini.json")
@@ -243,6 +254,69 @@ func mergeINI(cur, add []model.INIEntry) []model.INIEntry {
 		}
 	}
 	return append(out, add...)
+}
+
+// ErrPHPNotSetUp is what the check given to CheckPHP returns for a
+// version that is not set up for nginx mode.
+var ErrPHPNotSetUp = errors.New("not set up")
+
+// CheckPHP reports the PHP versions that domains in nginx mode get from
+// the plan, with their accounts' existing settings, but that rebuild
+// cannot use (PHP-2): versions that are not set up yet, which "php add"
+// sets up, and names that are no PHP version of nginx mode. check returns
+// nil for a usable version and ErrPHPNotSetUp for one that is not set up;
+// checkErr, when not nil, says why no version could be checked. A domain
+// without a version from any layer uses the version MultiPHP gives it,
+// which is not known here.
+func (p *Plan) CheckPHP(accounts Accounts, users map[model.User]model.Settings, check func(model.PHPVersion) error, checkErr error) {
+	type problem struct {
+		v      model.PHPVersion
+		reason string
+	}
+	owner := map[model.Domain]model.User{}
+	for u, doms := range accounts {
+		for _, d := range doms {
+			owner[d] = u
+		}
+	}
+	bad := map[problem][]string{}
+	for dom, s := range p.Domains {
+		e := model.Resolve(p.Server, users[owner[dom]], s)
+		v := e.PHPVersion.Value
+		if e.Mode.Value != model.ModeNginx || v == "" {
+			continue
+		}
+		if checkErr != nil {
+			bad[problem{v, ""}] = append(bad[problem{v, ""}], string(dom))
+			continue
+		}
+		err := check(v)
+		switch {
+		case err == nil:
+			continue
+		case errors.Is(err, ErrPHPNotSetUp):
+			bad[problem{v, ErrPHPNotSetUp.Error()}] = append(bad[problem{v, ErrPHPNotSetUp.Error()}], string(dom))
+		default:
+			bad[problem{v, err.Error()}] = append(bad[problem{v, err.Error()}], string(dom))
+		}
+	}
+	if checkErr != nil && len(bad) > 0 {
+		p.note(LevelWarning, "", "PHP_FPM", "PHP versions of domains in nginx mode not checked: %v", checkErr)
+		return
+	}
+	keys := slices.SortedFunc(maps.Keys(bad), func(a, b problem) int {
+		return strings.Compare(string(a.v)+"\x00"+a.reason, string(b.v)+"\x00"+b.reason)
+	})
+	for _, k := range keys {
+		doms := bad[k]
+		slices.Sort(doms)
+		list := strings.Join(doms, ", ")
+		if k.reason == ErrPHPNotSetUp.Error() {
+			p.note(LevelWarning, "", "PHP_FPM", "%s is not set up for nginx mode; rebuild cannot apply %s until \"%s php add %s\" sets it up", k.v, list, product.Name, k.v)
+			continue
+		}
+		p.note(LevelWarning, "", "PHP_FPM", "%s cannot be used in nginx mode (%s); rebuild cannot apply %s until another version is set", k.v, k.reason, list)
+	}
 }
 
 func keys[V any](m map[string]V) map[string]bool {
