@@ -226,7 +226,9 @@ func TestRelayAllowed(t *testing.T) { // N-8
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
-	<-done
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	if r.Stats.Refused.Load() != 1 || r.Stats.Lines.Load() != 0 || readFile(t, filepath.Join(dir, "access")) != "" {
 		t.Errorf("a line of a user not allowed was passed on")
 	}
