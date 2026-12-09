@@ -256,7 +256,7 @@ plugin. Settings and generated configuration stay, so `enable` brings
 everything back. The cPanel hooks stay too: new domains still get their
 settings and configuration, which `enable` puts in front. (On the test
 server this did not hold: while disabled, reconcile failed on every run,
-defect D4 of [testing/cpnginx-migrate.md](testing/cpnginx-migrate.md).) `enable` uses the internal ports of the last enable unless
+defect D4 of [testing/cpnginx-migrate.md](testing/cpnginx-migrate.md), fixed in #75.) `enable` uses the internal ports of the last enable unless
 `-apache-http-port` or `-apache-https-port` is given. To change them,
 `disable` first: while nginx runs, they cannot change.
 
