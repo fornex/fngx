@@ -238,7 +238,6 @@ Fixed after the first run (#34) and checked then; repeated on `main`.
 | --- | --- | --- |
 | HTTPS for the server's hostname through nginx | The certificate of `/var/cpanel/ssl/cpanel/mycpanel.pem` (same SHA-256), HTTP/2 200 | pass |
 | `proxysubdomains` on; `cpanel.` and `webmail.` of the main domain, `cpanel.` of the addon (nginx mode) over HTTP and HTTPS | 200 from cPanel through Apache | pass |
-| `proxysubdomains` off again (as before the run) and a reconcile | Done | |
 
 ## Not checked
 
@@ -261,7 +260,7 @@ removed 3 of the 4 configured domains. The queued hook event was drained
 2 s later and refused by the large removal guard (docs/hooks.md, "Large
 removals"), which left `fngx-queue.service` failed. The rollback script
 then ran `fngx rebuild -force all` (the equivalent of
-`fngx hook reconcile -force` for a whole server), which removed the three
+`fngx hook reconcile -force`), which removed the three
 domains. After `systemctl reset-failed` the queue unit ran again without
 error.
 
@@ -285,9 +284,8 @@ Compared with the record: the live nginx configuration (MD5 of all 10
 files), every hook registration (101, of them 22 of the plugin, same
 events, stages and order), feature lists, AppConfig (no `fngx`), the
 plugin files (none), accounts and `userdomains`, the installer check,
-ports, units, RPM packages, `apache_port` and `apache_ssl_port`, the
-`Listen` lines and virtual hosts of `httpd.conf`, and `iptables` were the
-same. `fngx respdiff compare`: same status on
+ports, units, RPM packages, `apache_port` and `apache_ssl_port`, and
+`iptables` were the same. `fngx respdiff compare`: same status on
 28 of 28 answers; the critical findings were the 404 pages of R1 only.
 Different and not undone: `httpd.conf` (cPanel rebuilt it for the account
 and the address; `Listen` lines and virtual hosts the same) and
