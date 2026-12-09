@@ -97,6 +97,17 @@ mkdir -p "$OUT"
 
 # --- packages ---------------------------------------------------------------
 
+# retry CMD...: package mirrors fail now and then ("Mirror sync in
+# progress?" was seen on Ubuntu's security mirror).
+retry() {
+	local n
+	for n in 1 2 3; do
+		"$@" && return 0
+		[ "$n" -lt 3 ] && { echo "  (attempt $n failed, retrying in 20 s)"; sleep 20; }
+	done
+	return 1
+}
+
 # shellcheck disable=SC1091
 . /etc/os-release
 log "OS: $PRETTY_NAME"
@@ -105,8 +116,8 @@ almalinux | rocky | rhel | centos | cloudlinux)
 	FAMILY=el
 	# curl-minimal of the image is enough (HTTP/2 included).
 	# PHP 8.3 from the distribution (AppStream module stream).
-	dnf -y -q module enable php:8.3
-	dnf -y -q install httpd mod_ssl php-fpm php-cli openssl procps-ng >/dev/null
+	retry dnf -y -q module enable php:8.3
+	retry dnf -y -q install httpd mod_ssl php-fpm php-cli openssl procps-ng >/dev/null
 	APACHE_USER=apache
 	PHP_FPM=/usr/sbin/php-fpm
 	APACHECTL=(httpd)
@@ -114,8 +125,8 @@ almalinux | rocky | rhel | centos | cloudlinux)
 ubuntu | debian)
 	FAMILY=deb
 	export DEBIAN_FRONTEND=noninteractive
-	apt-get -qq update
-	apt-get -qq install -y --no-install-recommends apache2 php-fpm php-cli openssl curl procps ca-certificates >/dev/null
+	retry apt-get -qq update
+	retry apt-get -qq install -y --no-install-recommends apache2 php-fpm php-cli openssl curl procps ca-certificates >/dev/null
 	APACHE_USER=www-data
 	PHP_FPM="$(compgen -G "/usr/sbin/php-fpm[0-9]*" | head -n1)"
 	APACHECTL=(apache2ctl)

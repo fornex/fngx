@@ -45,6 +45,11 @@ generator, the settings model, ModSecurity and the apply engine, and by
 hand (`workflow_dispatch`). It does not run on every change of fngx: the
 nginx build takes about ten minutes per OS.
 
+Package installation is retried up to three times: once a full run through
+`run-in-container.sh` stopped at `apt-get update` on a mirror that was
+being synced. That run also showed that the wiring works: build, smoke
+tests, then the check.
+
 Output (versions, rebuild reports, respdiff reports, logs) goes to
 `/var/tmp/os-check` in the container (`OS_CHECK_OUT` overrides it).
 
