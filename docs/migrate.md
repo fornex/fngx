@@ -11,7 +11,8 @@ The order chosen by the customer (28 November 2026): save Cpnginx's
 settings, remove Cpnginx with its own documented command, then install the
 plugin. The sites are served by Apache alone for the time between the two
 steps, and there are two short interruptions of a few seconds while Apache
-and then nginx restart (about 8 s each on the test server).
+and then nginx restart (on the test server 3 s at the removal of Cpnginx
+and about 10 s at the installation).
 
 As root:
 
@@ -20,7 +21,9 @@ As root:
 whmapi1 --output=json get_domain_info \
   | python3 -c 'import json,sys; [print(d["domain"]) for d in json.load(sys.stdin)["data"]["domains"]]' > domains.txt
 
-# 1. Record how every site answers with Cpnginx (I-11).
+# 1. Record how every site answers with Cpnginx (I-11). Cpnginx's request
+#    limits may answer the snapshot itself (445 on the test server); then
+#    record Apache alone right after step 4 instead.
 fngx respdiff snapshot -server SERVER_IP -targets domains.txt -out before.json
 
 # 2. Read the report; fix what it lists, or accept it.
@@ -38,6 +41,10 @@ cd /home/cpnginx-VERSION && python3 install.py remove
 #    The migrated modes are kept: install gives proxy mode only to domains
 #    without settings.
 ./install.sh -- -clean-cpnginx
+
+# 5a. Set up the PHP versions that domains in nginx mode use (php add
+#     applies the configuration afterwards).
+fngx php add VERSION...
 
 # 6. Record again and compare.
 fngx respdiff snapshot -server SERVER_IP -targets domains.txt -out after.json
@@ -158,7 +165,7 @@ Cpnginx, even while the migration reads it. So (N-6):
 | `WWW_REDIRECTION` | `www_redirect`: `none` → `none`, `nontowww` → `to_www`, `wwwtonon` → `to_bare` (the three values of Cpnginx's form; with Cpnginx 13.7 `nontowww` redirected the bare name to `www.` and `wwwtonon` the reverse). Any other value, including another spelling of these, is reported as an error (a warning in a client's file) and must be set by hand. The plugin redirects every name pair of the domain (aliases and parked domains too); whether Cpnginx did so for parked domains was not checked. |
 | `deny.json` | The server's `deny` list. |
 | `php.ini` values of `fpmini.json` | The server's `php_admin_ini` ([php-fpm.md](php-fpm.md#phpini-values-php-3)): with Cpnginx 13.7 a site could not change them with `ini_set`, which is what `php_admin_ini` does. An entry of the plugin's list for another directive stays. A value the plugin cannot write (a quote, `;`, `$` and the like) is reported as an error. |
-| `php.ini` values of `<user>.fpm.json` | The user's `php_admin_ini`, merged per directive into the user's layer when the migration is written (the report and `-json` show only the values moved, not the resulting layer). The page saves its whole form, so values equal to those of `fpmini.json` are left to the server layer. Reported as a warning: on the test server Cpnginx 13.7 showed the page's values as active but its pools did not use them, so PHP of that user's domains in nginx mode may change. Moving them anyway is the developer's proposal (the admin set them for that user), to be confirmed by the customer. A file of a name that is not a cPanel account is skipped; an unreadable file or a value the plugin cannot write is a warning, not an error. When `php_admin_ini` is locked to the server layer the values have no effect, which is reported. |
+| `php.ini` values of `<user>.fpm.json` | The user's `php_admin_ini`, merged per directive into the user's layer when the migration is written (the report and `-json` show only the values moved, not the resulting layer). The page saves its whole form, so values equal to those of `fpmini.json` are left to the server layer. Reported as a warning: on the test server Cpnginx 13.7 showed the page's values as active but its pools did not use them, so PHP of that user's domains in nginx mode may change. They are moved anyway, since the admin set them for that user (customer decision 89, 9 December 2026). A file of a name that is not a cPanel account is skipped; an unreadable file or a value the plugin cannot write is a warning, not an error. When `php_admin_ini` is locked to the server layer the values have no effect, which is reported. |
 | `MAX_BODY_SIZE`, `BODY_BUFFER_SIZE`, `PROXY_BUFFERING`, `PROXY_CONNECT_TIMEOUT`, `PROXY_SEND_TIMEOUT`, `PROXY_READ_TIMEOUT`, `PROXY_BUFFER_SIZE`, `PROXY_BUFFERS`, `PROXY_BUSY_BUFFERS_SIZE`, `PROXY_TEMP_FILE_WRITE_SIZE`, `PROXY_HTTP_VERSION` | `max_body_size`, `body_buffer_size`, `proxy_*` ([templates.md](templates.md#body-limit-and-proxy-tuning-u-2)): server values from `settings.json`, a domain's from its file in `/etc/cpnginx/domains/` where they differ. Buffer sizes that nginx would refuse together are reported. |
 | `PROXY_SET_HEADER_CONNECTION` | Not moved; reported when not `0`: the plugin always sets `Connection` for the WebSocket upgrade. |
 | `MOD_SECURITY` | On in `settings.json`: ModSecurity allowed on the server (`modsecurity.enabled`) and on by default (`defaults.modsecurity`). On or off for a domain where it differs from the server: the domain's `modsecurity`; a domain with it on also allows it on the server. Cpnginx's rule set and rule exclusions are not moved: install the OWASP CRS with `fngx modsecurity crs install` ([modsecurity.md](modsecurity.md)); until then ModSecurity stays off, and the report says so. |
@@ -211,3 +218,8 @@ expected warnings (directory listing and hotlink protection on, TLS 1.0/1.1,
 the `X-XSS-Protection` header, a body size of 2000m). Per-domain files did
 not survive Cpnginx's removal there, so the domain part was only tested with
 fixtures; a copy of a production server's files is needed (Q-5).
+
+On 9 December 2026 the whole switch was run on the test server against a
+fresh Cpnginx 13.7 with every setting the migration reads, and compared with
+Apache's answers ([testing/cpnginx-migrate.md](testing/cpnginx-migrate.md)).
+The settings were the developer's, so Q-5 stays open.

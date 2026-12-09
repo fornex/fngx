@@ -4,9 +4,9 @@ This page is for the administrator of a cPanel & WHM server. It explains how
 to install the plugin, how to switch nginx on and off, and how to remove it
 (requirements I-1 and I-4 to I-7).
 
-> **Early development.** Servers with Cpnginx cannot be switched yet:
-> moving its settings (U-12) is not implemented, and `install` refuses to
-> run while Cpnginx is installed.
+> **Servers with Cpnginx.** `install` refuses to run while Cpnginx is
+> installed. Move its settings and remove it first, in the order of
+> [migrate.md](migrate.md).
 
 ## In short
 
@@ -153,7 +153,9 @@ Cpnginx's own removal (`install.py remove`) leaves files behind. On the test
 server it left an enabled `nginx.service` whose program no longer exists,
 `/etc/cron.d/cpnginx-cron`, `/etc/logrotate.d/cpnginx`,
 `/etc/ld.so.conf.d/cpnginx-quictls.conf`, `/opt/cpnginx`, `/var/cache/nginx`,
-`/var/log/cpnginx.*` and its source directories `/home/cpnginx-*`. The
+`/var/log/cpnginx.*` and its source directories `/home/cpnginx-*`. It also
+leaves the clients' settings directories `/home/<user>/.cpnginx/`, which
+`install` does not list. The
 plugin does not need any of them removed: its nginx runs as
 `fngx-nginx.service`, so the name `nginx.service` does not matter.
 
@@ -252,7 +254,9 @@ firewall rule and `fngx-remoteip.conf`, sets Apache's
 original ports back and lets cPanel restart Apache, as in step 5. The sites are then served by Apache alone, as without the
 plugin. Settings and generated configuration stay, so `enable` brings
 everything back. The cPanel hooks stay too: new domains still get their
-settings and configuration, which `enable` puts in front. `enable` uses the internal ports of the last enable unless
+settings and configuration, which `enable` puts in front. (On the test
+server this did not hold: while disabled, reconcile failed on every run,
+defect D4 of [testing/cpnginx-migrate.md](testing/cpnginx-migrate.md), fixed in #75.) `enable` uses the internal ports of the last enable unless
 `-apache-http-port` or `-apache-https-port` is given. To change them,
 `disable` first: while nginx runs, they cannot change.
 
