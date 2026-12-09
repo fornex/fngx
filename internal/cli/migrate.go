@@ -125,7 +125,11 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	if err := cpnginx.Apply(plan, st, adminrules.Open(adminRulesRoot(&p))); err != nil {
 		return fail(ExitError, err)
 	}
-	fmt.Fprintf(stdout, "%d domains written; run \"%s rebuild all\" to apply them\n", len(plan.Domains), product.Name)
+	users := ""
+	if n := len(plan.UserAdminINI); n > 0 {
+		users = fmt.Sprintf(" and the php.ini lists of %d users", n)
+	}
+	fmt.Fprintf(stdout, "%d domains%s written; run \"%s rebuild all\" to apply them\n", len(plan.Domains), users, product.Name)
 	return ExitOK
 }
 

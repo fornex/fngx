@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -771,5 +772,170 @@ func TestMapStaticFiles(t *testing.T) {
 	p = mustPlan(t, serverFS())
 	if p.Server.Site.StaticExtensions != nil || len(notes(p, "", "STATIC_FILES")) != 0 {
 		t.Errorf("without STATIC_FILES: %v %+v", p.Server.Site.StaticExtensions, notes(p, "", "STATIC_FILES"))
+	}
+}
+
+// PHP-3, I-8: the server php.ini values of fpmini.json and a user's
+// <user>.fpm.json move into the admin php.ini lists of the server and the
+// user; a user file is not taken for a domain, a value the plugin cannot
+// write is reported, and the plugin's own entries for other directives
+// stay.
+func TestMapPHPINI(t *testing.T) {
+	fsys := serverFS()
+	fsys["etc/cpnginx/data/fpmini.json"] = file(`{"memory_limit":["256M"],"error_reporting":["E_ALL & ~E_NOTICE"],` +
+		`"disable_functions":["show_source, system, exec"],"bad":["a;b"],"gone":[null]}`)
+	// The page saves its whole form: values equal to the server's stay on
+	// the server layer.
+	fsys["etc/cpnginx/domains/user1.fpm.json"] = file(`{"memory_limit":["384M"],"max_input_time":[" 200 "],` +
+		`"error_reporting":["E_ALL & ~E_NOTICE"],"short_open_tag":["a;b"],"gone":[null]}`)
+	fsys["etc/cpnginx/domains/user2.fpm.json"] = file(`{"memory_limit":`)
+	fsys["etc/cpnginx/domains/nobody9.fpm.json"] = file(`{"memory_limit":["1G"]}`)
+	fsys["etc/cpnginx/domains/nobody8.fpm.json"] = file(`not json`)
+	d, err := Read(fsys, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.Admin["user1.fpm"]; ok {
+		t.Error("user file read as a domain's admin file")
+	}
+	if _, ok := d.Files["etc/cpnginx/domains/user1.fpm.json"]; !ok {
+		t.Error("user file not kept for the backup")
+	}
+	own := []model.INIEntry{"memory_limit=64M", "date.timezone=UTC"}
+	srv := model.Server{}
+	srv.Defaults.AdminINI = &own
+	p := Map(d, accounts(), srv, nil)
+	want := []model.INIEntry{"date.timezone=UTC", "disable_functions=show_source, system, exec",
+		"error_reporting=E_ALL & ~E_NOTICE", "memory_limit=256M"}
+	if got := p.Server.Defaults.AdminINI; got == nil || !slices.Equal(*got, want) {
+		t.Errorf("server php_admin_ini: %v", got)
+	}
+	if err := p.Server.Validate(); err != nil {
+		t.Errorf("server: %v", err)
+	}
+	if n := notes(p, "", "fpmini.json"); len(n) != 2 || n[0].Level != LevelError || !strings.Contains(n[0].Msg, `"bad"`) {
+		t.Errorf("fpmini notes: %+v", n)
+	}
+	if got := p.UserAdminINI["user1"]; !slices.Equal(got, []model.INIEntry{"max_input_time=200", "memory_limit=384M"}) {
+		t.Errorf("user1: %v", got)
+	}
+	// A bad value of a user is a warning, the moved values one more.
+	if n := notes(p, "", "user1.fpm.json"); len(n) != 2 ||
+		n[0].Level != LevelWarning || !strings.Contains(n[0].Msg, `"short_open_tag"`) ||
+		n[1].Level != LevelWarning || !strings.Contains(n[1].Msg, "max_input_time, memory_limit") {
+		t.Errorf("user1 notes: %+v", n)
+	}
+	// A broken file of a user does not stop the migration.
+	if len(d.Problems) != 0 || p.Count(LevelError) != 1 {
+		t.Errorf("problems %v, errors %d", d.Problems, p.Count(LevelError))
+	}
+	if _, ok := p.UserAdminINI["user2"]; ok {
+		t.Error("values of an unreadable file moved")
+	}
+	if n := notes(p, "", "user2.fpm.json"); len(n) != 1 || n[0].Level != LevelWarning {
+		t.Errorf("unreadable user file: %+v", n)
+	}
+	for _, u := range []model.User{"nobody9", "nobody8"} {
+		if _, ok := p.UserAdminINI[u]; ok {
+			t.Errorf("values of %s, not an account, moved", u)
+		}
+		if n := notes(p, "", string(u)+".fpm.json"); len(n) != 1 || n[0].Level != LevelInfo {
+			t.Errorf("%s: %+v", u, n)
+		}
+	}
+	if n := notes(p, "user1.fpm", ""); len(n) != 0 {
+		t.Errorf("user file reported as a domain: %+v", n)
+	}
+	// A name with a dot before ".fpm.json" is not a user: read as the
+	// admin file of a domain, as before.
+	if _, ok := iniUser("shop.example.fpm.json"); ok {
+		t.Error("dotted name taken for a user")
+	}
+}
+
+// PHP-3: a user file with only the server's values or nulls moves
+// nothing; with php_admin_ini locked to the server layer the moved values
+// are reported as without effect; too many server entries are not moved.
+func TestMapPHPINIEdges(t *testing.T) {
+	fsys := serverFS()
+	fsys["etc/cpnginx/data/fpmini.json"] = file(`{"memory_limit":["256M"]}`)
+	fsys["etc/cpnginx/domains/user1.fpm.json"] = file(`{"memory_limit":["256M"],"gone":[null]}`)
+	fsys["etc/cpnginx/domains/user2.fpm.json"] = file(`{"gone":[null]}`)
+	d, err := Read(fsys, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Map(d, accounts(), model.Server{}, nil)
+	if len(p.UserAdminINI) != 0 {
+		t.Errorf("moved: %v", p.UserAdminINI)
+	}
+	if n := notes(p, "", "user1.fpm.json"); len(n) != 1 || n[0].Level != LevelInfo {
+		t.Errorf("user1: %+v", n)
+	}
+	if n := notes(p, "", "user2.fpm.json"); len(n) != 0 {
+		t.Errorf("user2: %+v", n)
+	}
+
+	fsys["etc/cpnginx/domains/user1.fpm.json"] = file(`{"memory_limit":["384M"]}`)
+	d, err = Read(fsys, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := model.Server{Access: map[model.Field]model.Access{model.FieldPHPAdminINI: model.AccessLocked}}
+	p = Map(d, accounts(), locked, nil)
+	if n := notes(p, "", "user1.fpm.json"); len(n) != 2 || !strings.Contains(n[1].Msg, "no effect") {
+		t.Errorf("locked: %+v", n)
+	}
+
+	many := make([]model.INIEntry, model.MaxINIEntries)
+	for i := range many {
+		many[i] = model.INIEntry(fmt.Sprintf("x%d=1", i))
+	}
+	full := model.Server{}
+	full.Defaults.AdminINI = &many
+	p = Map(d, accounts(), full, nil)
+	if got := p.Server.Defaults.AdminINI; got == nil || len(*got) != model.MaxINIEntries {
+		t.Errorf("server list changed: %d", len(*got))
+	}
+	if n := notes(p, "", "fpmini.json"); len(n) != 1 || n[0].Level != LevelError {
+		t.Errorf("too many: %+v", n)
+	}
+}
+
+// PHP-3: Apply merges a user's php.ini values into the user's layer and
+// keeps the rest of it.
+func TestApplyUserINI(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := []model.INIEntry{"memory_limit=64M", "date.timezone=UTC"}
+	if err := st.SaveUser("user1", model.Settings{Mode: ptr(model.ModeHybrid), PHPSettings: model.PHPSettings{AdminINI: &keep}}); err != nil {
+		t.Fatal(err)
+	}
+	p := &Plan{UserAdminINI: map[model.User][]model.INIEntry{
+		"user1": {"memory_limit=384M"},
+		"user2": {"max_input_time=200"},
+	}}
+	if err := Apply(p, st, adminrules.Open(filepath.Join(dir, "rules"))); err != nil {
+		t.Fatal(err)
+	}
+	u1, err := st.LoadUser("user1")
+	if err != nil || u1.Mode == nil || *u1.Mode != model.ModeHybrid || u1.AdminINI == nil ||
+		!slices.Equal(*u1.AdminINI, []model.INIEntry{"date.timezone=UTC", "memory_limit=384M"}) {
+		t.Errorf("user1: %+v %v", u1, err)
+	}
+	u2, err := st.LoadUser("user2")
+	if err != nil || u2.AdminINI == nil || !slices.Equal(*u2.AdminINI, []model.INIEntry{"max_input_time=200"}) {
+		t.Errorf("user2: %+v %v", u2, err)
+	}
+	// A second run leaves the layers as they are.
+	if err := Apply(p, st, adminrules.Open(filepath.Join(dir, "rules"))); err != nil {
+		t.Fatal(err)
+	}
+	again, err := st.LoadUser("user1")
+	if err != nil || again.AdminINI == nil || !slices.Equal(*again.AdminINI, *u1.AdminINI) || *again.Mode != *u1.Mode {
+		t.Errorf("second run: %+v %v", again, err)
 	}
 }

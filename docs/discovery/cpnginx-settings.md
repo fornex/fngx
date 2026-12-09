@@ -177,8 +177,14 @@ functions), `error_reporting` `E_ALL & ~E_NOTICE`, `memory_limit` `512M`,
 `upload_max_filesize` `100M`, `max_file_uploads` `200`.
 Documented as the server level of the PHP-FPM ini settings
 ([php.ini templates][cpn-phpini]). Requirement: PHP-3 (server level), I-8.
-Where per-user `php.ini` values are stored was not observed (no user values
-set).
+Per-user `php.ini` values (WHM, Cpnginx, Module, User Custom PHP-FPM INI)
+are stored in `/etc/cpnginx/domains/<user>.fpm.json`, next to the domain
+files, in the same format with the same twelve keys (root, 0644; observed
+with Cpnginx 13.7 on 9 December 2026). With these values saved and the page
+showing the user's status as on, a PHP page of that user's domain in mode
+nginx still showed the server values, also after restarting PHP-FPM and
+`nginxctl rebuilduservhost`; the server values could not be changed with
+`ini_set`.
 
 ## `/etc/cpnginx/data/templates.json` — template registry
 
