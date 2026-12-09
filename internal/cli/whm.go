@@ -69,21 +69,6 @@ func defaultWHMFiles() whmFiles {
 
 func runWHM(args []string, stdout, stderr io.Writer) int {
 	fs := newCmdFlags("whm", stderr, whmUsage)
-	if len(args) == 0 {
-		fs.Usage()
-		return ExitUsage
-	}
-	sub, args := args[0], args[1:]
-	switch sub {
-	case "-h", "--help", "help":
-		whmUsage(stdout)
-		return ExitOK
-	case "cgi", "job":
-	default:
-		fmt.Fprintf(stderr, "%s whm: unknown subcommand %q: want cgi or job\n", product.Name, sub)
-		fs.Usage()
-		return ExitUsage
-	}
 	var p paths
 	p.register(fs)
 	files := defaultWHMFiles()
@@ -92,6 +77,21 @@ func runWHM(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&files.locale, "locale", files.locale, "directory of the admin's language files (U-13)")
 	source := fs.String("source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
 	resellers := fs.String("resellers", whm.DefaultResellers, "cPanel's file of WHM users and their privileges")
+	if len(args) == 0 {
+		fs.Usage()
+		return ExitUsage
+	}
+	sub, args := args[0], args[1:]
+	switch sub {
+	case "-h", "--help", "help":
+		printHelp(fs, whmUsage, stdout)
+		return ExitOK
+	case "cgi", "job":
+	default:
+		fmt.Fprintf(stderr, "%s whm: unknown subcommand %q: want cgi or job\n", product.Name, sub)
+		fs.Usage()
+		return ExitUsage
+	}
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -137,7 +137,8 @@ func runWHM(args []string, stdout, stderr io.Writer) int {
 		Script: plugin.Script, LocaleDir: files.locale, LockWait: whmLockWait, Log: logger,
 		StartJob: func(id string) error { return startJob(passed, id) },
 		Services: &whmServices{p: &p, source: *source, log: logger}, Logs: logPaths(),
-		Rules: adminrules.Open(adminRulesRoot(&p)), ModSec: whmModSec{p: &p},
+		Templates: func() ([]model.TemplateName, error) { return appTemplates(resolveTemplates("")) },
+		Rules:     adminrules.Open(adminRulesRoot(&p)), ModSec: whmModSec{p: &p},
 	}
 	if err := cgi.Serve(h); err != nil {
 		fmt.Fprintf(stderr, "%s whm cgi: %v\n", product.Name, err)

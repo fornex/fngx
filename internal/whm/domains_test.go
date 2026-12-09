@@ -85,6 +85,37 @@ func TestDomainChange(t *testing.T) {
 	}
 }
 
+// N-10, T-4: the admin selects a domain's application template in WHM
+// from the templates the server offers.
+func TestDomainAppTemplate(t *testing.T) {
+	r := newRig(t)
+	r.h.Templates = func() ([]model.TemplateName, error) {
+		return []model.TemplateName{model.TemplateNone, "joomla", "wordpress"}, nil
+	}
+	body := r.get("page=domain&name=alice.example").Body.String()
+	mustContain(t, body, `id="f-app_template"`, `<option value="none">none</option>`,
+		`<option value="joomla">joomla</option>`, `<option value="wordpress">wordpress</option>`)
+	st, _ := ops.LoadDomain(context.Background(), r.core, "alice.example")
+	form := url.Values{"csrf": {r.csrf()}, "version": {st.Version}, "mode": {"nginx"}, "app_template": {"wordpress"}}
+	if w := r.post("page=domain&name=alice.example", form); w.Code != 200 {
+		t.Fatalf("status %d\n%s", w.Code, w.Body)
+	}
+	layer, _ := r.core.st.LoadDomain("alice.example")
+	if layer.AppTemplate == nil || *layer.AppTemplate != "wordpress" {
+		t.Errorf("app_template = %v", layer.AppTemplate)
+	}
+
+	// A lister that fails leaves only "none" and the current value, with
+	// a warning.
+	r.h.Templates = func() ([]model.TemplateName, error) { return nil, errors.New("broken template") }
+	body = r.get("page=domain&name=alice.example").Body.String()
+	mustContain(t, body, "The application templates could not be listed: broken template",
+		`<option value="none">none</option>`, `<option value="wordpress" selected>wordpress</option>`)
+	if strings.Contains(body, `<option value="joomla">`) {
+		t.Error("joomla offered although the lister failed")
+	}
+}
+
 func TestDomainErrors(t *testing.T) {
 	r := newRig(t)
 	if w := r.get("page=domain&name=new.alice.example"); w.Code != http.StatusNotFound {

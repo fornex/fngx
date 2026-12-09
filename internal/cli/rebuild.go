@@ -140,6 +140,14 @@ func newCmdFlags(name string, stderr io.Writer, usage func(io.Writer)) *flag.Fla
 	return fs
 }
 
+// printHelp writes the usage and the options of fs to w, for a "-h" the
+// command answers itself before the flags are parsed.
+func printHelp(fs *flag.FlagSet, usage func(io.Writer), w io.Writer) {
+	usage(w)
+	fs.SetOutput(w)
+	fs.PrintDefaults()
+}
+
 func runRebuild(args []string, stdout, stderr io.Writer) int {
 	var p paths
 	fs := newCmdFlags("rebuild", stderr, rebuildUsage)

@@ -17,6 +17,7 @@ import (
 	"github.com/fornex/fngx/internal/adminrules"
 	"github.com/fornex/fngx/internal/i18n"
 	"github.com/fornex/fngx/internal/logs"
+	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/ops"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -56,6 +57,9 @@ type Handler struct {
 	ACL  ACL
 	// Services controls nginx and PHP-FPM (U-6).
 	Services Services
+	// Templates lists the application templates a domain may select
+	// (T-2, T-4); nil offers only "none" and the current value.
+	Templates func() ([]model.TemplateName, error)
 	// Logs are the locations of the logs (U-7).
 	Logs logs.Paths
 	// Rules is the store of the admin's rules of each domain (T-6, U-5);

@@ -41,21 +41,6 @@ var cpanelStdin io.Reader = os.Stdin
 
 func runCPanel(args []string, stdout, stderr io.Writer) int {
 	fs := newCmdFlags("cpanel", stderr, cpanelUsage)
-	if len(args) == 0 {
-		fs.Usage()
-		return ExitUsage
-	}
-	sub, args := args[0], args[1:]
-	switch sub {
-	case "-h", "--help", "help":
-		cpanelUsage(stdout)
-		return ExitOK
-	case "serve":
-	default:
-		fmt.Fprintf(stderr, "%s cpanel: unknown subcommand %q: want serve\n", product.Name, sub)
-		fs.Usage()
-		return ExitUsage
-	}
 	var p paths
 	p.register(fs)
 	state := install.DefaultPaths().State
@@ -64,6 +49,21 @@ func runCPanel(args []string, stdout, stderr io.Writer) int {
 	locale := fs.String("locale", filepath.Join(install.DefaultPaths().Etc, "locale"), "directory of the admin's language files (U-13)")
 	source := fs.String("source", "", "read the cPanel data from a fixture JSON file instead of cPanel (tests)")
 	user := fs.String("user", "", "the cPanel account, as the admin module gives it")
+	if len(args) == 0 {
+		fs.Usage()
+		return ExitUsage
+	}
+	sub, args := args[0], args[1:]
+	switch sub {
+	case "-h", "--help", "help":
+		printHelp(fs, cpanelUsage, stdout)
+		return ExitOK
+	case "serve":
+	default:
+		fmt.Fprintf(stderr, "%s cpanel: unknown subcommand %q: want serve\n", product.Name, sub)
+		fs.Usage()
+		return ExitUsage
+	}
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}

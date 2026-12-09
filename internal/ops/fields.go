@@ -120,7 +120,15 @@ var (
 		{Key: string(model.FieldPHPVersion), Kind: KindEnum, PHPVersions: true, eff: func(e model.Effective) (any, model.Layer) { return res(e.PHPVersion) }},
 	}
 	templateField = textField(string(model.FieldAppTemplate), func(e model.Effective) (any, model.Layer) { return res(e.AppTemplate) })
-	cacheFields   = []Field{
+	// appTemplateField is templateField as a choice of the application
+	// templates the server offers (T-2, T-4), for the domain pages of WHM
+	// and cPanel; the server page keeps a text field.
+	appTemplateField = func() Field {
+		f := templateField
+		f.Kind, f.AppTemplates = KindEnum, true
+		return f
+	}()
+	cacheFields = []Field{
 		boolField(string(model.FieldCache), func(e model.Effective) (any, model.Layer) { return res(e.Cache) }),
 		textField(string(model.FieldCacheValid), func(e model.Effective) (any, model.Layer) { return res(e.CacheTuning.Valid) }),
 		intField(string(model.FieldCacheMinUses), func(e model.Effective) (any, model.Layer) { return res(e.CacheTuning.MinUses) }),

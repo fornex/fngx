@@ -65,6 +65,7 @@
   "layer.user": "аккаунт",
   "layer.domain": "домен",
 
+  "warn.app_templates": "Не удалось получить список шаблонов приложений: %s",
   "warn.php_versions": "Не удалось получить список версий PHP для режима nginx: %s",
 
   "group.general": "Режим и PHP",
