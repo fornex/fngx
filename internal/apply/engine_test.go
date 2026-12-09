@@ -279,6 +279,66 @@ func TestApplyBrokenCommonFileAppliesNothing(t *testing.T) { // N-3, N-4
 	}
 }
 
+// TestApplyBrokenCommonFileNamesTheCause: when the change fails for a
+// reason outside its units and the live units do not fit the new common
+// files, the error still names the failure of the change itself. Seen on
+// AlmaLinux 9 (docs/testing/os-containers.md): nginx's temporary directory
+// was missing, and the error named the ModSecurity directive of a live
+// domain instead, because the change also dropped the module.
+func TestApplyBrokenCommonFileNamesTheCause(t *testing.T) { // N-3, N-4, N-9
+	env := newEnv(t)
+	e := env.engine(t)
+	ctx := context.Background()
+	module := File{Path: "snippets/module.conf", Data: []byte("PROVIDES modsecurity")}
+	if _, err := e.Apply(ctx, Change{Full: true, Common: []File{mainFile(), module}, Units: []Unit{unit("a", "NEEDS modsecurity"), unit("b", "x")}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.Apply(ctx, Change{
+		Full:   true,
+		Common: []File{mainFile(), {Path: "snippets/module.conf", Data: []byte("HIDDEN")}},
+		Units:  []Unit{unit("a", "y"), unit("b", "x")},
+	})
+	var te *TestError
+	if !errors.As(err, &te) {
+		t.Fatalf("err = %v, want *TestError", err)
+	}
+	change, live, ok := strings.Cut(te.Output, "with the changed units at their live version instead:")
+	if !ok {
+		t.Fatalf("output = %q, want both outputs", te.Output)
+	}
+	if !strings.Contains(change, "could not build something") || strings.Contains(change, "modsecurity") {
+		t.Fatalf("output of the change = %q, want the failure of the change itself", change)
+	}
+	if !strings.Contains(live, `unknown directive "modsecurity" in vhosts/a.conf:1`) {
+		t.Fatalf("output with the live units = %q", live)
+	}
+	if env.live(t) != "gen-000000001" {
+		t.Fatal("live changed")
+	}
+}
+
+// TestApplyBrokenCommonFileSameOutput: when the live units fail the same
+// way, the output is given once.
+func TestApplyBrokenCommonFileSameOutput(t *testing.T) { // N-4
+	env := newEnv(t)
+	e := env.engine(t)
+	ctx := context.Background()
+	if _, err := e.Apply(ctx, full(unit("a", "x"))); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.Apply(ctx, Change{
+		Common: []File{{Path: "snippets/common.conf", Data: []byte("HIDDEN")}},
+		Units:  []Unit{unit("a", "y")},
+	})
+	var te *TestError
+	if !errors.As(err, &te) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(te.Output, "live version") || strings.Count(te.Output, "could not build something") != 1 {
+		t.Fatalf("output = %q", te.Output)
+	}
+}
+
 func TestApplyAllUnitsRejected(t *testing.T) { // N-4
 	env := newEnv(t)
 	e := env.engine(t)

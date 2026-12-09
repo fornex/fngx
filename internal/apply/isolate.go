@@ -124,9 +124,15 @@ func (e *Engine) settle(ctx context.Context, c *candidate, ch *Change, res *Resu
 	}
 	if len(included) > 0 {
 		if out, err := test(); err != nil {
-			// Not caused by the changed units.
+			// Not caused by the changed units. The cause is in the failed
+			// set before the revert: the change as asked for, less the
+			// units already rejected. With the changed units back at their
+			// live version nginx can fail on something else, for example
+			// on a live unit that needs what the change removes from the
+			// common files, so that output alone would mislead; it is
+			// added when it differs.
 			if errors.Is(err, ErrConfigInvalid) {
-				return &TestError{Output: out}
+				return &TestError{Output: withLiveUnits(lastOut, out)}
 			}
 			return fail(out, err)
 		}
@@ -189,6 +195,16 @@ func (e *Engine) settle(ctx context.Context, c *candidate, ch *Change, res *Resu
 		return &TestError{Output: firstOut}
 	}
 	return nil
+}
+
+// withLiveUnits is the output of a change that failed for a reason other
+// than its units: the output of the change, then the output of the same
+// change with the changed units at their live version if it differs.
+func withLiveUnits(change, live string) string {
+	if strings.TrimSpace(live) == strings.TrimSpace(change) {
+		return change
+	}
+	return strings.TrimRight(change, "\n") + "\nwith the changed units at their live version instead: " + strings.TrimLeft(live, "\n")
 }
 
 // attribute returns the changed unit, currently at its new version, whose
