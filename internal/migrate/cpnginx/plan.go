@@ -394,15 +394,32 @@ func (p *Plan) siteSwitches(v Values, dom string, ss *model.SiteSettings) {
 	p.boolKey(v, dom, "MOD_MP4", &ss.MP4)
 	p.boolKey(v, dom, "MOD_FLV", &ss.FLV)
 	if s, ok := v.get("WWW_REDIRECTION"); ok {
-		// Only "none" has been observed (docs/discovery/cpnginx-settings.md);
-		// the spelling of the other two values of the form is not known, so
-		// they are reported instead of guessed.
-		if sameSetting(strings.TrimSpace(strings.ToLower(s)), "none") || s == "" {
-			ss.WWWRedirect = ptr(model.WWWNone)
+		// The three values of Cpnginx's domain form, as Cpnginx 13.7 stores
+		// them (docs/discovery/cpnginx-settings.md): "nontowww" redirected
+		// the bare name to www, "wwwtonon" the www name to the bare one.
+		// Anything else is reported, not guessed.
+		if w, ok := wwwRedirect(s); ok {
+			ss.WWWRedirect = ptr(w)
 		} else {
 			p.note(LevelError, dom, "WWW_REDIRECTION", "value %q is not known to the migration; not moved, set www_redirect (to_bare or to_www) by hand", short(s))
 		}
 	}
+}
+
+// wwwRedirect maps a WWW_REDIRECTION value of Cpnginx to the plugin's.
+// "none" is matched loosely, as before, since it can only turn a redirect
+// off; the redirecting values only as Cpnginx stores them, so a hand-edited
+// spelling that Cpnginx may not have honoured does not add a redirect.
+func wwwRedirect(s string) (model.WWWRedirect, bool) {
+	switch {
+	case s == "" || strings.ToLower(strings.TrimSpace(s)) == "none":
+		return model.WWWNone, true
+	case s == "nontowww":
+		return model.WWWToWWW, true
+	case s == "wwwtonon":
+		return model.WWWToBare, true
+	}
+	return "", false
 }
 
 // tuningKeyNames are the Cpnginx keys of the body limit and proxy values.

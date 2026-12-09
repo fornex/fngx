@@ -104,7 +104,7 @@ each value is a one-element array of a string.
 | `HTTP2` | `1` | HTTP/2 on. | M-1 |
 | `HTTP3` | absent; `["1"]` after the settings form was saved | HTTP/3 on. | M-1 |
 | `HTTPS_REDIRECTION` | `0` | Redirect HTTP to HTTPS off. | U-8 |
-| `WWW_REDIRECTION` | `none` | No www redirect. Domain form offers three values: none, www to bare domain, bare domain to www. | U-8 |
+| `WWW_REDIRECTION` | `none` | No www redirect. Domain form offers three values, stored as `none`, `wwwtonon` (www to bare domain) and `nontowww` (bare domain to www); the last two observed with Cpnginx 13.7 on 9 December 2026. | U-8 |
 | `GOOGLE_PAGE_SPEED` | `0` (number `0` after a save) | PageSpeed off. Not migrated (SPEC section 8). | — |
 | `APPS` | `none` | Assumption: default app template. | T-2, T-4 |
 | `MOD_SECURITY` | `0` | ModSecurity off. | S-2, S-3 |
