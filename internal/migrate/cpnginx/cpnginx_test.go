@@ -4,6 +4,7 @@ package cpnginx
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -372,7 +373,17 @@ func TestBackupAndApply(t *testing.T) {
 	if slices.Contains(names, "home2/user2/.cpnginx/example.com.json") {
 		t.Error("foreign client file copied")
 	}
-	if _, err := Backup(d, nil, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC)); err == nil {
+	// A second run within the same second gets a numbered archive and
+	// leaves the first one as it is.
+	before, err := os.ReadFile(archive) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Backup(d, nil, dir, time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC))
+	if err != nil || second != strings.TrimSuffix(archive, ".tar.gz")+"-2.tar.gz" {
+		t.Errorf("second archive: %q %v", second, err)
+	}
+	if after, err := os.ReadFile(archive); err != nil || !bytes.Equal(after, before) { //nolint:gosec // test file
 		t.Error("existing archive overwritten")
 	}
 
@@ -518,6 +529,61 @@ func tarNames(t *testing.T, name string) []string {
 			t.Fatal(err)
 		}
 		out = append(out, h.Name)
+	}
+}
+
+// I-8: settings of names that are not cPanel domains are reported once
+// each, in name order; an addon domain's service name is named as such.
+func TestMapUnknownNames(t *testing.T) {
+	fsys := serverFS()
+	for _, n := range []string{"zz.example.net", "addon.example.com", "gone.example.net"} {
+		fsys["etc/cpnginx/domains/"+n+".json"] = file(`{"MAX_BODY_SIZE":["10m"]}`)
+		fsys["usr/local/nginx/conf/vhost.d/"+n+".rewrite"] = file("rewrite ^/a$ /b;\n")
+	}
+	d, err := Read(fsys, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.ServiceNames = map[string]model.Domain{"addon.example.com": "addon.example.org"}
+	p := Map(d, accounts(), model.Server{}, nil)
+	var got []string
+	for _, n := range p.Notes {
+		if strings.Contains(n.Msg, "has Cpnginx settings") {
+			got = append(got, n.Domain)
+		}
+	}
+	if !slices.Equal(got, []string{"addon.example.com", "gone.example.net", "zz.example.net"}) {
+		t.Errorf("notes for %v", got)
+	}
+	if n := notes(p, "addon.example.com", ""); len(n) != 1 || !strings.Contains(n[0].Msg, "service name of addon domain addon.example.org") {
+		t.Errorf("service name: %+v", n)
+	}
+}
+
+// PHP-2: versions that domains in nginx mode get but that are not set up
+// are reported once per version with the domains; set-up versions, other
+// modes and domains without a version are not.
+func TestCheckPHP(t *testing.T) {
+	nginx, hybrid := model.ModeNginx, model.ModeHybrid
+	v81, v83 := model.PHPVersion("ea-php81"), model.PHPVersion("ea-php83")
+	p := &Plan{Domains: map[model.Domain]model.Settings{
+		"b.example.com": {Mode: &nginx},
+		"a.example.com": {Mode: &nginx},
+		"c.example.com": {Mode: &nginx, PHPVersion: &v83},
+		"d.example.com": {Mode: &hybrid},
+	}}
+	p.Server.Defaults.PHPVersion = &v81
+	p.CheckPHP(func(v model.PHPVersion) bool { return v == v83 })
+	if len(p.Notes) != 1 || p.Notes[0].Level != LevelWarning || p.Notes[0].Key != "PHP_FPM" ||
+		!strings.Contains(p.Notes[0].Msg, "ea-php81 is not set up") || !strings.Contains(p.Notes[0].Msg, "a.example.com, b.example.com until") ||
+		!strings.Contains(p.Notes[0].Msg, "php add ea-php81") {
+		t.Errorf("notes: %+v", p.Notes)
+	}
+
+	p = &Plan{Domains: map[model.Domain]model.Settings{"a.example.com": {Mode: &nginx}}}
+	p.CheckPHP(func(model.PHPVersion) bool { return false })
+	if len(p.Notes) != 0 {
+		t.Errorf("domain without a version: %+v", p.Notes)
 	}
 }
 

@@ -5,11 +5,13 @@ package cpnginx
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/product"
 	"github.com/fornex/fngx/internal/render"
 )
 
@@ -115,12 +117,20 @@ func Map(d *Data, accounts Accounts, srv model.Server, existing map[model.Domain
 	for _, n := range names {
 		p.mapDomain(d, model.Domain(n), owner[n], defaultMode, existing)
 	}
+	unknown := map[string]bool{}
 	for _, src := range []map[string]bool{keys(d.Admin), keys(d.Client), keys(d.Rules)} {
 		for n := range src {
 			if _, ok := owner[n]; !ok {
-				p.note(LevelInfo, n, "", "has Cpnginx settings but is not a domain in cPanel; skipped")
+				unknown[n] = true
 			}
 		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(unknown)) {
+		if addon, ok := d.ServiceNames[n]; ok {
+			p.note(LevelInfo, n, "", "has Cpnginx settings but is the service name of addon domain %s, not a domain of its own; its settings are not moved (the addon domain's are)", addon)
+			continue
+		}
+		p.note(LevelInfo, n, "", "has Cpnginx settings but is not a domain in cPanel; skipped")
 	}
 	if err := p.Server.Validate(); err != nil {
 		p.note(LevelError, "", "", "server settings: %v", err)
@@ -243,6 +253,29 @@ func mergeINI(cur, add []model.INIEntry) []model.INIEntry {
 		}
 	}
 	return append(out, add...)
+}
+
+// CheckPHP reports the PHP versions that domains in nginx mode get from
+// the plan but that are not set up for nginx mode (PHP-2): rebuild cannot
+// apply such a domain until the version is set up with "php add". setUp
+// tells whether a version is set up. A domain without a version of its
+// own or of the server uses the version MultiPHP gives it, which is not
+// known here.
+func (p *Plan) CheckPHP(setUp func(model.PHPVersion) bool) {
+	missing := map[model.PHPVersion][]string{}
+	for dom, s := range p.Domains {
+		e := model.Resolve(p.Server, model.Settings{}, s)
+		v := e.PHPVersion.Value
+		if e.Mode.Value != model.ModeNginx || v == "" || setUp(v) {
+			continue
+		}
+		missing[v] = append(missing[v], string(dom))
+	}
+	for _, v := range slices.Sorted(maps.Keys(missing)) {
+		doms := missing[v]
+		slices.Sort(doms)
+		p.note(LevelWarning, "", "PHP_FPM", "%s is not set up for nginx mode; rebuild cannot apply %s until \"%s php add %s\" sets it up", v, strings.Join(doms, ", "), product.Name, v)
+	}
 }
 
 func keys[V any](m map[string]V) map[string]bool {

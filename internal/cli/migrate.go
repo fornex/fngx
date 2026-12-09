@@ -20,7 +20,9 @@ import (
 	"github.com/fornex/fngx/internal/migrate/cpnginx"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/phpfpm"
 	"github.com/fornex/fngx/internal/product"
+	"github.com/fornex/fngx/internal/render"
 )
 
 func migrateUsage(w io.Writer) {
@@ -79,7 +81,7 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	if !cpnginx.Installed(host) {
 		return fail(ExitError, fmt.Errorf("no Cpnginx settings under %s (etc/cpnginx/data/settings.json)", *from))
 	}
-	accounts, err := readAccounts(ctx, &p, *source)
+	accounts, services, err := readAccounts(ctx, &p, *source)
 	if err != nil {
 		return fail(ExitError, fmt.Errorf("cPanel data: %w", err))
 	}
@@ -87,6 +89,7 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(ExitError, err)
 	}
+	data.ServiceNames = services
 	st, err := store.Open(p.settings)
 	if err != nil {
 		return fail(ExitError, fmt.Errorf("settings: %w", err))
@@ -105,6 +108,7 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 		return fail(ExitError, fmt.Errorf("settings: %w", err))
 	}
 	plan := cpnginx.Map(data, accounts, srv, existing)
+	plan.CheckPHP(phpSetUp())
 	printMigration(stdout, plan, *asJSON)
 
 	errCount := plan.Count(cpnginx.LevelError)
@@ -133,18 +137,20 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-// readAccounts lists the cPanel accounts and their domains.
-func readAccounts(ctx context.Context, p *paths, fixtureFile string) (cpnginx.Accounts, error) {
+// readAccounts lists the cPanel accounts and their domains, and the
+// service names of the addon domains.
+func readAccounts(ctx context.Context, p *paths, fixtureFile string) (cpnginx.Accounts, map[string]model.Domain, error) {
 	src, _, closeSrc, err := openSource(p, fixtureFile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer closeSrc()
 	users, err := src.Users(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := cpnginx.Accounts{}
+	services := map[string]model.Domain{}
 	var errs []error
 	for _, u := range users {
 		a, err := src.Account(ctx, u)
@@ -154,12 +160,29 @@ func readAccounts(ctx context.Context, p *paths, fixtureFile string) (cpnginx.Ac
 		}
 		for _, d := range a.Domains {
 			out[u] = append(out[u], d.Name)
+			if d.Kind == render.KindAddon && d.ServiceName != "" {
+				services[string(d.ServiceName)] = d.Name
+			}
 		}
 		if out[u] == nil {
 			out[u] = []model.Domain{}
 		}
 	}
-	return out, errors.Join(errs...)
+	return out, services, errors.Join(errs...)
+}
+
+// phpSetUp tells the migration which PHP versions are set up for nginx
+// mode. When the PHP-FPM manager cannot be opened every version counts as
+// set up: rebuild reports a missing one in any case.
+var phpSetUp = func() func(model.PHPVersion) bool {
+	m, err := newPHPManager(phpfpm.DefaultRoot)
+	return func(v model.PHPVersion) bool {
+		if err != nil {
+			return true
+		}
+		pv, perr := phpfpm.ParseVersion(v)
+		return perr != nil || m.IsSetUp(pv)
+	}
 }
 
 func printMigration(w io.Writer, p *cpnginx.Plan, asJSON bool) {

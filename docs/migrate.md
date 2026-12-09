@@ -73,7 +73,17 @@ Options go before `cpnginx`:
 | `-settings`, `-root`, `-source` | as `rebuild` | See [rebuild.md](rebuild.md). |
 
 The cPanel accounts and domains come from cPanel's own data, as for
-`rebuild`. Only domains that exist in cPanel are migrated.
+`rebuild`. Only domains that exist in cPanel are migrated. Settings of other
+names are reported once each; settings Cpnginx keeps for an addon domain's
+service name (the subdomain behind it) are reported as such and not moved:
+the addon domain's own settings are.
+
+The report also names every PHP version that domains in nginx mode get from
+the migrated settings but that is not set up for nginx mode yet, with those
+domains: `rebuild` cannot apply them until `fngx php add VERSION` sets the
+version up ([php-fpm.md](php-fpm.md)). A domain without a version of its own
+or of the server uses the one MultiPHP gives it, which the migration does
+not check.
 
 Before writing, the command saves into
 `/root/fngx-cpnginx-backup-TIME.tar.gz` (mode 0600, I-10) the Cpnginx files
@@ -82,7 +92,8 @@ templates of `/etc/cpnginx/templates/custom/`, the client files it used and
 the `.rewrite` and `.include` files — and the plugin's current settings
 directory, so the settings the migration replaces can be restored. The
 archive keeps the paths, so it can be unpacked into a directory and read
-again with `-from`, for example after Cpnginx was removed.
+again with `-from`, for example after Cpnginx was removed. A second run
+within the same second gets `TIME-2.tar.gz`, and so on.
 
 When a domain already has settings in the plugin, the migration replaces
 them and says so, except a block or request limit set by the billing

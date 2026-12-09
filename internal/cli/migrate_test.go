@@ -19,6 +19,8 @@ func TestMigrateCpnginx(t *testing.T) {
 		"etc/cpnginx/data/settings.json":       `{"WEB_SERVER":["hybrid"],"PROXY_CACHE":["1"],"MOD_SECURITY":["1"]}`,
 		"etc/cpnginx/data/firewall.json":       `{"USER_AGENT_ATTACK_PROTECTION":["1"]}`,
 		"home/alice/.cpnginx/example.com.json": `{"WEB_SERVER":["proxy"],"PROXY_CACHE":["1"]}`,
+		// Cpnginx keeps settings for an addon's service name too.
+		"etc/cpnginx/domains/addon.example.com.json": `{"MAX_BODY_SIZE":["10m"]}`,
 	}
 	for name, data := range files {
 		p := filepath.Join(from, name)
@@ -30,7 +32,8 @@ func TestMigrateCpnginx(t *testing.T) {
 		}
 	}
 	source := filepath.Join(dir, "cpanel.json")
-	if err := os.WriteFile(source, []byte(`{"accounts":[{"user":"alice","domains":[{"name":"example.com"}]}]}`), 0o600); err != nil {
+	if err := os.WriteFile(source, []byte(`{"accounts":[{"user":"alice","domains":[{"name":"example.com"},`+
+		`{"name":"addon.example.org","kind":"addon","service_name":"addon.example.com"}]}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings := filepath.Join(dir, "etc", "settings")
@@ -39,7 +42,8 @@ func TestMigrateCpnginx(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code := Run(append(append([]string{"migrate"}, base...), "-dry-run", "cpnginx"), &out, &errOut)
-	if code != ExitOK || !strings.Contains(out.String(), "1 domains mapped") || !strings.Contains(out.String(), "MOD_SECURITY") {
+	if code != ExitOK || !strings.Contains(out.String(), "2 domains mapped") || !strings.Contains(out.String(), "MOD_SECURITY") ||
+		!strings.Contains(out.String(), "addon.example.com: has Cpnginx settings but is the service name of addon domain addon.example.org") {
 		t.Fatalf("dry run: %d\n%s%s", code, out.String(), errOut.String())
 	}
 	if _, err := os.Stat(filepath.Join(settings, "domains", "example.com")); !os.IsNotExist(err) {

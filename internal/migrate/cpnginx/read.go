@@ -123,6 +123,11 @@ type Data struct {
 	// Problems are server files that could not be read; they are
 	// reported, the rest is still used.
 	Problems []string
+	// ServiceNames maps the cPanel service name of an addon domain (the
+	// subdomain behind it) to the addon domain. Read does not fill it: the
+	// caller sets it from cPanel's data, so that settings Cpnginx keeps for
+	// a service name are reported as such.
+	ServiceNames map[string]model.Domain
 	// Skipped counts client files not used for any domain: names that are
 	// not domain names, or domains not owned by that home's account.
 	Skipped int
