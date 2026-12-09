@@ -87,10 +87,13 @@ field **Mode**. The change is applied at once.
   ([templates.md](templates.md#static-files-in-hybrid-mode-m-7)).
 - **nginx** does not use Apache for the domain. `.htaccess` is ignored
   completely; rewrite rules come from an application template
-  (WordPress, Joomla, Drupal, Laravel, OpenCart, React, or your own),
-  chosen in the field **Application template**
+  (WordPress, Joomla, Drupal, Laravel, OpenCart, React, or your own)
   ([templates.md](templates.md#application-templates-t-2)). The domain's
   PHP version must be set up first (next section).
+
+The application template of a domain is chosen by its owner on the cPanel
+page. The WHM domain page has no field for it in this version: you set
+only the server default, in **Server settings**, group **Mode and PHP**.
 
 Before you switch a site to hybrid or nginx, check what its `.htaccess`
 does. To compare how a site answers before and after, use
@@ -190,16 +193,21 @@ such as CSF for the server's other ports.
 
 ## Decide what clients may change
 
-- **Who sees the cPanel page**: WHM » Packages » Feature Manager, feature
-  **nginx** (`fngx`). It is on for every package after installation
-  ([cpanel.md](cpanel.md#feature-manager-u-10)).
+- **Who sees the cPanel page**: WHM » Packages »
+  [Feature Manager](https://docs.cpanel.net/whm/packages/feature-manager/),
+  feature **nginx** (`fngx`). It is on for every package after
+  installation ([cpanel.md](cpanel.md#feature-manager-u-10)).
 - **What they may change**: on the WHM pages each setting has **Who may
-  change it**: locked to the server value, admin only, or client too.
-  By default clients may change the mode, PHP version, application
-  template, cache switch, browser cache of static files, firewall switches
-  and site features such as the HTTPS redirect. Among those that are
-  yours by default: the cache tuning, the PHP-FPM pools, the values of
-  requests to Apache and the ModSecurity engine.
+  change it**: "Locked: server value", "Admin per account or domain" or
+  "Client too"; values that exist only for the whole server show "Server
+  only". By default clients may change the mode, PHP version, application
+  template, cache switch, browser cache of static files, firewall
+  switches, site features such as the HTTPS redirect, ModSecurity on or
+  off and its removed rules for their domains, and the php.ini values you
+  list for them. Yours by default: among others the cache tuning, the
+  PHP-FPM pools, the values of requests to Apache, user directories and
+  the ModSecurity engine. Lock or restrict what clients should not touch,
+  for example ModSecurity.
 - **Clients' own nginx rules**: off or on, with limits, in **Server
   settings**, group **Clients' own nginx rules**. Only a short list of safe
   directives is allowed. `fngx client-rules show example.com` shows what a
@@ -307,10 +315,12 @@ message with the file and line. Usual causes:
 
 Then `fngx rebuild domain example.com`, or `fngx rebuild all`.
 
-**Apache is stopped.** Domains in proxy and hybrid mode answer 502 (pages
-of a domain with the cache on may still come from the cache). Domains in
-nginx mode keep working. Start Apache the cPanel way, for example with
-`/usr/local/cpanel/scripts/restartsrv_httpd`. cPanel's service monitor
+**Apache is stopped.** Domains in proxy mode answer 502; in hybrid mode
+nginx still serves the existing static files, and everything else gets
+502. Pages of a domain with the cache on may still come from the cache.
+Domains in nginx mode keep working. Start Apache again with
+`/usr/local/cpanel/scripts/restartsrv_httpd`, the script the installer
+uses too ([install.md](install.md#enabling-and-disabling-i-6)). cPanel's service monitor
 restarts nginx itself when it stops.
 
 **A domain does not answer, or answers wrongly.**

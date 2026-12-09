@@ -3,7 +3,8 @@
 Free, open-source nginx plugin for cPanel/WHM servers.
 
 > **Status: early development. Do not install it on production servers.**
-> Nothing here is ready to use yet.
+> The features below work and were checked on a cPanel test server and in
+> containers ([docs/testing](docs/testing)).
 
 ## What it does
 
@@ -55,6 +56,12 @@ Also included:
   ([docs/hooks.md](docs/hooks.md)).
 - **Migration from Cpnginx**: its settings move into fngx
   ([docs/migrate.md](docs/migrate.md)).
+
+Not done yet, among others: buttons to purge the cache in WHM and cPanel
+(the command line does it), choosing a domain's application template in
+WHM (the client does it in cPanel), WHM pages for account settings,
+php.ini lists and domain states, and requests nginx answers itself in
+cPanel's access logs.
 
 ## Planned targets
 

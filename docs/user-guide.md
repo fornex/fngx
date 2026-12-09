@@ -29,7 +29,7 @@ The page has tabs. A tab appears only when it has something you may change.
 | **Rules** | your own nginx rules |
 
 Each row shows the value in force and where it comes from: your domain,
-your account, or the server. **Save and apply** applies the change at
+your account, the server, or the built-in value. **Save and apply** applies the change at
 once. The server
 first checks the new configuration; if it is refused, nothing changes and
 the page says so.
@@ -79,7 +79,9 @@ What changes for WordPress in nginx mode:
   working, because PHP reads them itself.
 
 If something does not work, set **Mode** back to `proxy`: the site then
-works as before.
+works as before. If your own rules on the **Rules** tab have a `location`
+block, remove it first: such blocks work only in nginx mode, and the page
+refuses the switch while they are there.
 
 ### Turn on the cache, and empty it
 
@@ -109,6 +111,10 @@ who open `http://example.com/page` are sent to `https://example.com/page`.
 
 - It works only while the domain has an SSL certificate. Without one,
   nothing is redirected, so the site stays reachable.
+- Every name of the domain is redirected, including parked domains and
+  aliases. If the certificate does not cover one of them, visitors of that
+  name get a certificate warning after the redirect; check that AutoSSL
+  or your certificate covers all names first.
 - Certificate checks under `/.well-known/` are never redirected, so
   AutoSSL keeps working.
 
@@ -138,7 +144,8 @@ to the final address in one step.
 ## When something goes wrong
 
 - **The site shows an error after a change.** Set the mode back to `proxy`
-  or undo the last change.
+  (remove `location` blocks from your rules first, if any) or undo the
+  last change.
 - **"The change could not be applied on the server"**: nothing was changed;
   your previous settings stay in force. Try another value or contact your
   hosting provider.

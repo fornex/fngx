@@ -33,7 +33,7 @@ var docInvocations = map[string][][]string{
 	"rules":        {{"rules", "show"}, {"rules", "set"}},
 	"client-rules": {{"client-rules", "show"}, {"client-rules", "clear"}},
 	"templates":    {{"templates", "list"}, {"templates", "show"}, {"templates", "set"}, {"templates", "remove"}},
-	"service":      {{"service", "reload"}, {"service", "restart"}},
+	"service":      {{"service", "reload", "nginx"}, {"service", "restart", "nginx"}, {"service", "restart", "php-fpm"}},
 	"logs":         {{"logs"}},
 	"whm":          {{"whm", "cgi"}, {"whm", "job"}},
 	"cpanel":       {{"cpanel", "serve"}},
@@ -41,6 +41,14 @@ var docInvocations = map[string][][]string{
 	"bench":        {{"bench"}},
 	"uninstall":    {{"uninstall"}},
 }
+
+// noOptions are the invocations that have no options: their "-h" is a
+// usage error that prints no option list.
+var noOptions = map[string]bool{"help": true, "version": true, "respdiff rules": true}
+
+// docOption matches an option written in docs/cli.md: "`-name" followed by
+// a space or the closing backtick.
+var docOption = regexp.MustCompile("`-([A-Za-z0-9][-A-Za-z0-9]*)[` ]")
 
 // flagLine matches an option in the usage the flag package prints:
 // "  -name type" or "  -name\tusage".
@@ -57,18 +65,16 @@ func docSections(doc string) map[string]string {
 	return out
 }
 
-// N-10: docs/cli.md describes every command, subcommand and option of the
-// program, as "fngx ... -h" prints them.
+// N-10: docs/cli.md describes every command, the subcommands listed in
+// docInvocations and every option of the program, as "fngx ... -h" prints
+// them, each in the section of its command; and the options it names in a
+// command's section exist for that command.
 func TestCLIDocs(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/cli.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	sections := docSections(string(raw))
-	common, ok := sections["Common options"]
-	if !ok {
-		t.Fatal(`docs/cli.md has no "## Common options" section`)
-	}
 	known := map[string]bool{}
 	for _, c := range commands() {
 		known[c.name] = true
@@ -83,18 +89,34 @@ func TestCLIDocs(t *testing.T) {
 			t.Errorf("docInvocations has no entry for command %q", c.name)
 			continue
 		}
+		opts := map[string]bool{}
 		for _, inv := range invs {
-			if len(inv) > 1 && !strings.Contains(sec, "fngx "+strings.Join(inv, " ")) {
-				t.Errorf("section %s does not show %q", title, "fngx "+strings.Join(inv, " "))
+			name := strings.Join(inv, " ")
+			if len(inv) > 1 && !strings.Contains(sec, "fngx "+name) {
+				t.Errorf("section %s does not show %q", title, "fngx "+name)
 			}
 			var out, errOut bytes.Buffer
-			Run(append(append([]string{}, inv...), "-h"), &out, &errOut)
-			help := out.String() + errOut.String()
-			for _, m := range flagLine.FindAllStringSubmatch(help, -1) {
-				opt := regexp.MustCompile("`-" + regexp.QuoteMeta(m[1]) + "[` ]")
-				if !opt.MatchString(sec) && !opt.MatchString(common) {
-					t.Errorf("docs/cli.md: option -%s of %q is in neither section %s nor Common options", m[1], strings.Join(inv, " "), title)
+			code := Run(append(append([]string{}, inv...), "-h"), &out, &errOut)
+			found := flagLine.FindAllStringSubmatch(out.String()+errOut.String(), -1)
+			switch {
+			case noOptions[name]:
+				if code != ExitUsage || len(found) != 0 {
+					t.Errorf("%q -h: code %d with %d options; want a usage error without options", name, code, len(found))
 				}
+			case code != ExitOK || len(found) == 0:
+				t.Errorf("%q -h: code %d with %d options; want %d and an option list", name, code, len(found), ExitOK)
+			}
+			for _, m := range found {
+				opts[m[1]] = true
+				opt := regexp.MustCompile("`-" + regexp.QuoteMeta(m[1]) + "[` ]")
+				if !opt.MatchString(sec) {
+					t.Errorf("docs/cli.md: option -%s of %q is not in section %s", m[1], name, title)
+				}
+			}
+		}
+		for _, m := range docOption.FindAllStringSubmatch(sec, -1) {
+			if !opts[m[1]] {
+				t.Errorf("docs/cli.md: section %s names -%s, which %q does not take", title, m[1], c.name)
 			}
 		}
 	}

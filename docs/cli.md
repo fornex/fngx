@@ -10,14 +10,17 @@ and the nginx configuration, and most of them reload nginx.
 
 ```sh
 fngx help                 # list the commands
-fngx COMMAND -h           # usage and options of one command
-fngx php add -h           # some commands show options per subcommand
+fngx COMMAND -h           # usage of one command
+fngx php add -h           # options of a subcommand
+fngx service reload nginx -h
 fngx version              # or: fngx -v, fngx --version
 ```
 
-The program's own help is the final word: this page is checked against it
-by a test (`internal/cli/docs_test.go`), which fails when a command,
-subcommand or option is missing here.
+Some commands list their options only for a subcommand, as in the last
+two lines. The program's own help is the final word. A test
+(`internal/cli/docs_test.go`) compares this page with it and fails when a
+command or option is missing here, or when a section names an option its
+command does not take; the subcommands it checks are listed in the test.
 
 ## How options are written
 
@@ -37,7 +40,7 @@ says it:
 | 0 | done, or nothing to do |
 | 1 | error, or the change was not applied (it was undone) |
 | 2 | usage error: unknown command, wrong arguments or options |
-| 3 | `domain`, `modsecurity`: unknown domain. `respdiff compare`: significant differences found |
+| 3 | `domain`, `modsecurity`, `firewall`, `rules`, `client-rules`: unknown domain. `respdiff compare`: significant differences found |
 
 `rebuild` returns 1 when at least one domain failed, even though the other
 domains were applied ([rebuild.md](rebuild.md#exit-codes)).
@@ -319,8 +322,8 @@ removes its configuration. Options go before the versions.
 | `-force` | `remove`: remove versions that domains still use; those domains then answer 502 to PHP requests |
 | `-json` | `list`: print the result as JSON |
 
-Common options: `-settings`, `-root`, `-nginx`, `-pid`, `-log`,
-`-templates`, `-crs-dir`, `-modsec-module`, `-modsec-log`, `-source`.
+Common options: `-settings`, `-root`, `-nginx`, `-pid`, `-log`, `-crs-dir`,
+`-modsec-module`, `-modsec-log`.
 
 ## `fngx cache`
 
