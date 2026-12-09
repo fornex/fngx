@@ -91,9 +91,13 @@ func (r *Relay) Run(ctx context.Context, conn PacketReader) error {
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
 	defer stop()
-	go r.report(ctx)
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go r.report(rctx)
 
-	buf := make([]byte, MaxDatagram)
+	// One byte more than MaxDatagram: a datagram that fills the buffer
+	// was cut by the read and is refused, not written without its end.
+	buf := make([]byte, MaxDatagram+1)
 	var err error
 	for {
 		n, uid, rerr := conn.ReadFrom(buf)
@@ -105,6 +109,12 @@ func (r *Relay) Run(ctx context.Context, conn PacketReader) error {
 		}
 		if r.cfg.Allowed != nil && !r.cfg.Allowed(uid) {
 			r.Stats.Refused.Add(1)
+			continue
+		}
+		if n > MaxDatagram {
+			if r.Stats.Bad.Add(1) <= 10 {
+				r.cfg.Logger.Warn("line too long", "max", MaxDatagram)
+			}
 			continue
 		}
 		l, perr := Parse(buf[:n], r.cfg.Tag)

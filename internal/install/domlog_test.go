@@ -77,3 +77,39 @@ func TestUninstallRemovesDomLogRelay(t *testing.T) {
 		t.Error("DomLogInstalled = true")
 	}
 }
+
+// Review N-8: a failed upgrade leaves a relay that ran before running,
+// since nginx may still send to it.
+func TestFailedUpgradeKeepsDomLogRelay(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s, p := r.srv, DefaultPaths()
+	s.write(p.Program, "program v2")
+	s.write(p.Nginx, "nginx binary v2")
+	s.fail["nginx -t -q"] = 1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("upgrade succeeded")
+	}
+	for _, name := range []string{DomLogSocketName, DomLogServiceName} {
+		if u := s.units[name]; u == nil || !u.active || !u.enabled {
+			t.Errorf("%s = %+v", name, u)
+		}
+	}
+}
+
+// Review N-8: a failed first install stops the relay it started.
+func TestFailedInstallStopsDomLogRelay(t *testing.T) {
+	r := newRig(t)
+	s := r.srv
+	s.fail["iptables -w -I OUTPUT"] = -1
+	if _, err := r.installer(t).Install(ctx); err == nil {
+		t.Fatal("install succeeded")
+	}
+	for _, name := range []string{DomLogSocketName, DomLogServiceName} {
+		if u := s.units[name]; u != nil && (u.active || u.enabled) {
+			t.Errorf("%s = %+v", name, u)
+		}
+	}
+}

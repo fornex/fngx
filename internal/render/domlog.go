@@ -137,8 +137,9 @@ func buildDomLog(s *Server, d *Domain) *DomLogData {
 // domLogWarning returns a warning when the server logs requests but d's
 // requests do not reach its access log: cPanel's data does not fit, or
 // the mode template does not set the log name with the "domlog" helper
-// before any other rewrite directive of a server block. vhost is the
-// rendered vhost file.
+// before any other rewrite directive of a server block of the domain's
+// own (not of its cPanel service subdomains). vhost is the rendered vhost
+// file.
 func domLogWarning(s *Server, d *Domain, vhost []byte) string {
 	name, why := domLogName(s, d)
 	if why != "" {
@@ -151,10 +152,29 @@ func domLogWarning(s *Server, d *Domain, vhost []byte) string {
 	if err != nil {
 		return fmt.Sprintf("domain %q: cannot check the access log variable: %v", d.Name, err)
 	}
+	service := map[string]bool{}
+	for _, n := range d.ServiceSubdomains {
+		service[string(n)] = true
+	}
 	for b := range servers {
+		if service[serverName(stmts, b)] {
+			// cPanel's service subdomains go to Apache, which logs them.
+			continue
+		}
 		if !setsDomLogFirst(stmts, b, name) {
 			return fmt.Sprintf("domain %q: server block %d of the %s template does not set $%s first (use the \"domlog\" helper, docs/templates.md): nginx does not write the requests it answers itself into cPanel's access log",
 				d.Name, b+1, d.Settings.Mode.Value, domLogPrefix)
+		}
+	}
+	return ""
+}
+
+// serverName returns the first name of server_name in server block
+// number block, or "".
+func serverName(stmts []confStmt, block int) string {
+	for _, st := range stmts {
+		if st.block == block && st.depth == 1 && len(st.words) > 1 && st.words[0] == "server_name" {
+			return st.words[1]
 		}
 	}
 	return ""

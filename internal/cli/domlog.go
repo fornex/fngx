@@ -129,10 +129,11 @@ func domLogSocket(path string) (*net.UnixConn, error) {
 	return conn, nil
 }
 
-// uidFilter allows root and nginx's user; while that account does not
-// exist ("enable" creates it), nginx's workers run as "nobody"
-// (rebuild.go), which is then allowed instead. A refused user ID makes
-// it look the accounts up again, at most once a minute.
+// uidFilter allows root and nginx's user. It never allows "nobody", the
+// user of Apache and of CGI scripts without suEXEC on cPanel; the
+// rebuild does not send lines while nginx's workers run as "nobody"
+// (rebuild.go). A refused user ID makes it look the account up again, at
+// most once a minute ("enable" creates it).
 type uidFilter struct {
 	user   string
 	ok     map[uint32]bool
@@ -148,11 +149,7 @@ func newUIDFilter(name string) *uidFilter {
 func (f *uidFilter) lookup() {
 	f.ok = map[uint32]bool{0: true}
 	f.looked = time.Now()
-	name := f.user
-	if !userExists(name) {
-		name = render.NginxGroup
-	}
-	if u, err := user.Lookup(name); err == nil {
+	if u, err := user.Lookup(f.user); err == nil && u.Uid != "0" {
 		if id, err := strconv.ParseUint(u.Uid, 10, 32); err == nil {
 			f.ok[uint32(id)] = true
 		}

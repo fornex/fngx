@@ -238,8 +238,12 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 	case "readlink":
 		// Only the relay's process (MainPID 4242) is known; a program
 		// replaced since it started is "deleted" (proc(5)).
+		a := strings.Join(args, " ")
+		if a == "-f -- "+p.Program {
+			return []byte(p.Program + "\n"), nil
+		}
 		u := s.units[DomLogServiceName]
-		if len(args) != 2 || args[1] != "/proc/4242/exe" || u == nil || !u.active {
+		if a != "-- /proc/4242/exe" || u == nil || !u.active {
 			return nil, fmt.Errorf("readlink: %v: no such file", args)
 		}
 		if u.runs != s.read(p.Program) {

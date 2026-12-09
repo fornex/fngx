@@ -361,9 +361,12 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 		// not fail on a server that has not been enabled again since.
 		srv.User, srv.Group = render.NginxGroup, ""
 	}
-	if install.DomLogInstalled(install.Host{}, domLogUnitDir) {
+	if srv.User == render.NginxUser && install.DomLogInstalled(install.Host{}, domLogUnitDir) {
 		// N-8: the relay runs (install writes its unit before the first
-		// rebuild); without it nginx would log an alert per request.
+		// rebuild); without it nginx would log an alert per request. Not
+		// while the workers run as "nobody": the relay takes lines only
+		// from nginx's own account, since Apache and the accounts' CGI
+		// scripts may run as "nobody" too.
 		srv.DomLog = &render.DomLog{Socket: install.DefaultPaths().DomLogSocket, Dir: domlog.DefaultDir}
 	}
 	logger := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))

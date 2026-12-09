@@ -2,7 +2,9 @@
 
 Checked on 9 December 2026 on the test server (cPanel 11.134, CloudLinux
 9, the plugin's nginx 1.30.8) with a build of the `feat/n8-domlogs` branch,
-installed over the main build with `fngx install`. One test account with
+installed over the main build with `fngx install`. The review fixes made
+after the check (the installer's rollback, the template warning, refusing
+`nobody` and over-long lines) do not change what nginx logs. One test account with
 one domain; names and addresses are left out. The design is in
 [domlogs.md](../domlogs.md). The server was put back afterwards (see
 "Rollback").
@@ -18,7 +20,7 @@ one domain; names and addresses are left out. The design is in
 | Relay restart during traffic | Checked: 300 of 300 lines |
 | `disable` and `enable` | Checked: one line each, Apache's then nginx's |
 | Other accounts cannot write to the socket | Checked |
-| 10,000 domains | Checked on a separate directory: 20,000 lines a second without a loss |
+| 10,000 domains | Checked on a separate directory: 20,000 lines a second, nothing dropped |
 | Visitor address from Cloudflare | Not checked on the server (no Cloudflare in front of it); covered by the live test in CI |
 | `uninstall` on the server | Not checked (it removes the nginx build); covered by unit tests |
 
@@ -117,7 +119,9 @@ The socket was `srw-rw---- root nobody`. A datagram with a forged line:
 A second relay ran as a transient systemd unit with its own socket and
 directory, and with systemd's default limit of 1,024 open files (the
 default unit has the same limit). A sender wrote lines for 10,000 names
-(`d<N>.example`) at a fixed rate for 10 seconds:
+(`d<N>.example`) at a fixed rate for 10 seconds. "Lines" is what the
+sender sent in the 10 seconds (its loop sends a little less than the
+nominal rate) and the relay received; "Dropped" is the relay's count:
 
 | Rate | Open files limit | Lines | Dropped |
 | --- | --- | --- | --- |

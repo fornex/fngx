@@ -43,7 +43,10 @@ fngx does the same for nginx:
    `%{%s}t %I .\n%{%s}t %O .`).
 
 nginx holds no log file open: it only sends datagrams. The files are
-created and written by `splitlogs`, as root, as Apache's are.
+created and written by `splitlogs`, as root, as Apache's are. Apache's
+and the relay's `splitlogs` write to the same files; `splitlogs` opens
+them with `O_APPEND` and writes whole lines (seen with `strace` on the
+test server), so their lines do not mix.
 
 ## Which requests are logged
 
@@ -104,10 +107,12 @@ reaches the file at the next HUP or when the buffer fills.
 
 The socket is `root:nobody`, mode 0660 (`nobody` is the group of nginx's
 worker processes). The relay also checks each datagram's sender
-credentials (`SO_PASSCRED`) and takes only lines from root and from the
-account of nginx's workers (`fngx-nginx`; `nobody` when that account does
-not exist). An account's program can therefore not add lines to any
-domain's log. The log name in a line must be a lowercase domain name; the
+credentials (`SO_PASSCRED`) and takes only lines from root and from
+`fngx-nginx`, the account of nginx's workers. It never takes lines from
+`nobody`, which Apache and CGI scripts without suEXEC run as on cPanel.
+An account's program can therefore not add lines to any domain's log.
+Until `enable` creates `fngx-nginx`, nginx's workers run as `nobody` and
+the rebuild writes no log configuration. The log name in a line must be a lowercase domain name; the
 port must be 80 or 443; the other fields are checked for their form, and
 nginx escapes quotes and control characters in the request fields
 (`escape=default`), so a line never holds a newline.
@@ -120,21 +125,35 @@ for 10 seconds without a loss, with systemd's default limit of 1,024 open
 files. With more domains than the limit, `splitlogs` closes files and
 opens them again, and no line was lost.
 
-If the relay or `splitlogs` falls behind, lines wait in the socket (8 MB,
-`ReceiveBuffer=`) and in a queue of 65,536 lines for each `splitlogs`.
-Beyond that a line is dropped and counted; the relay writes the counts to
-its journal once a minute (`journalctl -u fngx-domlog`). A burst of 150,000
-lines a second for over a second dropped lines in the test.
+If the relay or `splitlogs` falls behind, lines wait in two places:
+
+- in the socket, up to `net.unix.max_dgram_qlen` datagrams (10,000 on the
+  test server; the kernel's default is 10 and systemd sets 512) and up to
+  the send buffer of each nginx worker ([unix(7)][unix]). Beyond that
+  nginx drops the line and writes an alert to its error log
+  (`/var/log/fngx/nginx/error.log`); the relay does not see it;
+- in the relay, in a queue of 65,536 lines for each of its two
+  `splitlogs`. Beyond that a line is dropped and counted for that
+  `splitlogs`, so a request may lose its access line and keep its bytes
+  line, or the other way round. The relay writes the counts to its
+  journal once a minute (`journalctl -u fngx-domlog`).
+
+A burst of 150,000 lines a second for over a second dropped lines in the
+test. A line longer than 64 KB (a very long URL, Referer and User-Agent)
+is refused and counted as unreadable.
 
 If the relay stops, systemd starts it again after a second; the socket
-keeps the lines that arrive meanwhile. On a stop the relay closes the
-input of its `splitlogs`, which write out their buffers.
+keeps the lines that arrive meanwhile, within the limits above. On a stop
+the relay closes the input of its `splitlogs`, which write out their
+buffers.
 
 ## Install, rebuild, disable and remove
 
 - `install` writes and starts the two units. Another `install` restarts
   the relay only when the units changed, it is not running, or the program
-  was replaced on disk (an upgrade).
+  was replaced on disk (an upgrade). If a later step of `install` fails,
+  a relay that ran before keeps running; one that this `install` started
+  is stopped.
 - `rebuild` writes the log configuration only while
   `/etc/systemd/system/fngx-domlog.service` exists: with no one at the
   socket, nginx would log an alert for every request.
@@ -151,6 +170,9 @@ input of its `splitlogs`, which write out their buffers.
   `/var/log/fngx/nginx/error.log` ([rebuild.md](rebuild.md#services-and-logs-u-6-u-7)).
 - A stale cache entry served after a backend error is logged only by
   Apache, if Apache answered at all.
+- With `cache_revalidate` on, an expired entry that Apache confirms as
+  unchanged is logged by Apache as a short 304, while nginx sends the
+  visitor the whole page: bandwidth counts less than was sent.
 - nginx counts the chunk framing of an HTTP/1.1 chunked response in
   `$body_bytes_sent`, Apache does not count it in `%b`: such a line shows
   a few bytes more than Apache would (31 instead of 20 for a 20-byte page
@@ -162,4 +184,5 @@ input of its `splitlogs`, which write out their buffers.
 [kb-splitlogs]: https://docs.cpanel.net/knowledge-base/web-services/the-splitlogs-binary/
 [ngx-syslog]: https://nginx.org/en/docs/syslog.html
 [ngx-log]: https://nginx.org/en/docs/http/ngx_http_log_module.html#access_log
+[unix]: https://man7.org/linux/man-pages/man7/unix.7.html
 [ngx-upstream]: https://nginx.org/en/docs/http/ngx_http_upstream_module.html#var_upstream_addr

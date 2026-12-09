@@ -29,7 +29,8 @@ func DomLogInstalled(sys System, dir string) bool {
 
 // domLogUnits are the socket and the service of the relay. systemd holds
 // the socket (socket activation), so the lines nginx sends while the
-// relay restarts wait in its queue (ReceiveBuffer). Only nginx's workers
+// relay restarts wait in its queue, up to net.unix.max_dgram_qlen
+// datagrams (unix(7)). Only nginx's workers
 // (group "nobody") and root may write to it, and the relay takes only the
 // lines whose sender credentials (PassCredentials=, SO_PASSCRED) are
 // root's or nginx's user's. KillMode=mixed stops the relay alone first:
@@ -49,7 +50,6 @@ SocketUser=root
 SocketGroup=%[4]s
 SocketMode=0660
 PassCredentials=yes
-ReceiveBuffer=8M
 
 [Install]
 WantedBy=sockets.target
@@ -106,14 +106,26 @@ func (in *Installer) domLogSteps(ctx context.Context, t *txn) error {
 	}
 	return t.step(ctx, "start "+DomLogSocketName+" and "+DomLogServiceName, func(ctx context.Context) (undoFunc, error) {
 		names := []string{DomLogSocketName, DomLogServiceName}
-		if in.domLogCurrent(ctx, changed) {
+		running := in.domLogRunning(ctx)
+		if !changed && running && in.domLogProgramCurrent(ctx) {
 			return nil, nil
 		}
-		if _, err := in.sys.Run(ctx, "systemctl", "enable", "--", names[0], names[1]); err != nil {
-			return nil, err
+		// An undo stops only a relay this step started. One that ran
+		// before keeps running: nginx may still send to it.
+		var undo undoFunc
+		if !running {
+			undo = in.stopUnits(names)
 		}
-		undo := in.stopUnits(names)
-		if _, err := in.sys.Run(ctx, "systemctl", "start", "--", names[0]); err != nil {
+		if _, err := in.sys.Run(ctx, "systemctl", "enable", "--", names[0], names[1]); err != nil {
+			return undo, err
+		}
+		// A changed socket unit takes effect only when the socket is
+		// made again; the lines queued in it are then lost.
+		verb := "start"
+		if changed {
+			verb = "restart"
+		}
+		if _, err := in.sys.Run(ctx, "systemctl", verb, "--", names[0]); err != nil {
 			return undo, err
 		}
 		if _, err := in.sys.Run(ctx, "systemctl", "restart", "--", names[1]); err != nil {
@@ -123,28 +135,34 @@ func (in *Installer) domLogSteps(ctx context.Context, t *txn) error {
 	})
 }
 
-// domLogCurrent reports whether the relay already runs as this install
-// wants: its units unchanged, enabled and active, and its process running
-// the installed program. A program replaced on disk shows in
-// /proc/PID/exe with " (deleted)" appended (proc(5)), so an upgrade
-// restarts the relay; the socket keeps the lines meanwhile.
-func (in *Installer) domLogCurrent(ctx context.Context, changed bool) bool {
-	if changed {
-		return false
-	}
+// domLogRunning reports whether both units of the relay are enabled and
+// active.
+func (in *Installer) domLogRunning(ctx context.Context) bool {
 	for _, name := range []string{DomLogSocketName, DomLogServiceName} {
 		u, err := showUnit(ctx, in.sys, name)
 		if err != nil || u.Active != "active" || u.UnitFile != "enabled" {
 			return false
 		}
 	}
+	return true
+}
+
+// domLogProgramCurrent reports whether the relay's process runs the
+// installed program. A program replaced on disk shows in /proc/PID/exe
+// with " (deleted)" appended (proc(5)), so an upgrade restarts the
+// relay. Both paths are compared with their links resolved.
+func (in *Installer) domLogProgramCurrent(ctx context.Context) bool {
 	out, err := in.sys.Run(ctx, "systemctl", "show", "--property=MainPID", "--value", "--", DomLogServiceName)
 	pid := strings.TrimSpace(string(out))
 	if err != nil || pid == "" || pid == "0" {
 		return false
 	}
 	exe, err := in.sys.Run(ctx, "readlink", "--", "/proc/"+pid+"/exe")
-	return err == nil && strings.TrimSpace(string(exe)) == in.p.Program
+	if err != nil {
+		return false
+	}
+	prog, err := in.sys.Run(ctx, "readlink", "-f", "--", in.p.Program)
+	return err == nil && strings.TrimSpace(string(exe)) == strings.TrimSpace(string(prog))
 }
 
 // removeDomLog stops and removes the relay. Uninstall calls it after nginx

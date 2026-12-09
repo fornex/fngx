@@ -175,6 +175,7 @@ func TestDomLogWarning(t *testing.T) { // N-8, T-3
 			}
 			s := e.baseServer()
 			d := e.domain("example.com", model.ModeProxy)
+			d.ServiceSubdomains = []model.Domain{"cpanel.example.com", "webmail.example.com"}
 			withDomLog(&s, &d, "example.com")
 			if c.badData {
 				d.BytesLog = ""
@@ -196,5 +197,30 @@ func TestDomLogWarning(t *testing.T) { // N-8, T-3
 				t.Errorf("warning %q, want one with %q", got, c.want)
 			}
 		})
+	}
+}
+
+// N-8: the built-in templates give no warning in any mode, also with the
+// server blocks of cPanel's service subdomains, which have no log name
+// (Apache logs them).
+func TestDomLogNoWarningBuiltIn(t *testing.T) {
+	e := goldenEnv()
+	r := newRenderer(t)
+	for _, mode := range []model.Mode{model.ModeProxy, model.ModeHybrid, model.ModeNginx} {
+		s := e.baseServer()
+		s.StaticExtensions = []string{"png"}
+		d := e.domain("example.com", mode)
+		d.TLS = e.tls("example.com")
+		d.ServiceSubdomains = []model.Domain{"cpanel.example.com", "webmail.example.com"}
+		withDomLog(&s, &d, "example.com")
+		res, err := r.All(&s, []Domain{d})
+		if err != nil || len(res.Failed) > 0 {
+			t.Fatal(err, res.Failed)
+		}
+		for _, w := range res.Warnings {
+			if strings.Contains(w, "access log") {
+				t.Errorf("%s: %s", mode, w)
+			}
+		}
 	}
 }
