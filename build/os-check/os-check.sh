@@ -249,7 +249,11 @@ php_conf() { # php_conf NAME USER
 	EOF
 }
 php_start() { "$PHP_FPM" -y "$WORK/php-fpm-$1.conf"; }
-php_stop() { [ -s "$PHP_RUN/$1.pid" ] && kill "$(cat "$PHP_RUN/$1.pid")" && sleep 1 || true; }
+php_stop() {
+	if [ -s "$PHP_RUN/$1.pid" ] && kill "$(cat "$PHP_RUN/$1.pid")"; then
+		sleep 1
+	fi
+}
 php_conf www "$APACHE_USER" # Apache's PHP
 php_conf carol carol
 php_conf dave dave
