@@ -66,6 +66,8 @@ jobs:
           done
 
   build:
+    # The name stays "build (IMAGE)" with the os_check entries below.
+    name: build (${{ matrix.image }})
     needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 60

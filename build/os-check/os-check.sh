@@ -14,13 +14,16 @@
 #        that is thrown away afterwards: it installs packages, creates users
 #        and writes to /etc, /home and /run)
 #
+# PRODUCT (default fngx) must be the product name compiled into the binary:
+# the paths below and the binary's defaults must agree.
+#
 # Supported: AlmaLinux 9 and Ubuntu 24.04 (other EL and Ubuntu releases may
 # work but are not checked). Exit code 0 when every check passed.
 
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -eq 1 ] || { sed -n '13,18p' "$0" >&2; exit 2; }
+[ $# -eq 1 ] || { sed -n '13,21p' "$0" >&2; exit 2; }
 FNGX="$1"
 [ -x "$FNGX" ] || { echo "error: $FNGX is not executable" >&2; exit 2; }
 [ "$(id -u)" -eq 0 ] || { echo "error: run as root" >&2; exit 2; }
@@ -44,13 +47,14 @@ FAILED=0
 FAILURES=()
 
 log() { printf '==> %s\n' "$*"; }
-pass() { PASSED=$((PASSED + 1)); printf '  ok    %s\n' "$1"; }
+pass() { PASSED=$((PASSED + 1)); printf '  ok    %s\n' "$1"; : >"$OUT/curl.err"; }
 fail() {
 	FAILED=$((FAILED + 1))
 	FAILURES+=("$1")
 	printf '  FAIL  %s\n' "$1"
 	if [ $# -gt 1 ]; then printf '        %s\n' "${@:2}"; fi
 	if [ -s "$OUT/curl.err" ]; then printf '        last curl error: %s\n' "$(head -n1 "$OUT/curl.err")"; fi
+	: >"$OUT/curl.err"
 }
 # expect NAME WANT GOT
 expect() {
@@ -63,10 +67,12 @@ expect_match() {
 
 # fetch URL [curl options...]: requests URL from 127.0.0.1 with the host's
 # name in the Host header and in SNI; stores the headers in $HDR and the body
-# in $BODY and sets CODE.
+# in $BODY and sets CODE (000 when curl failed) and CURL_RC (curl's exit
+# status).
 HDR="$OUT/headers"
 BODY="$OUT/body"
 CODE=000
+CURL_RC=0
 fetch() {
 	local url="$1"
 	shift
@@ -80,10 +86,12 @@ fetch() {
 	[[ "$hostport" == *:* ]] && port="${hostport##*:}"
 	: >"$HDR"
 	: >"$BODY"
+	CURL_RC=0
 	CODE="$(curl -sS -o "$BODY" -D "$HDR" -w '%{http_code}' --max-time 15 \
-		--cacert "$TLS/ca.crt" --resolve "$host:$port:127.0.0.1" "$@" "$url" 2>"$OUT/curl.err")" || CODE=000
+		--cacert "$TLS/ca.crt" --resolve "$host:$port:127.0.0.1" "$@" "$url" 2>"$OUT/curl.err")" || CURL_RC=$?
+	[ "$CURL_RC" -eq 0 ] || CODE=000
 }
-header() { grep -i "^$1:" "$HDR" | head -n1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//'; }
+header() { { grep -i "^$1:" "$HDR" || true; } | head -n1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//'; }
 
 mkdir -p "$OUT"
 
@@ -139,7 +147,13 @@ log "users, sites and certificates"
 # A container reused for another run starts from scratch.
 "$NGINX" -s quit -c "$LIVE" 2>/dev/null || true
 pkill -x httpd 2>/dev/null || pkill -x apache2 2>/dev/null || true
-for f in "$PHP_RUN"/*.pid; do [ -s "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+for f in "$PHP_RUN"/*.pid; do
+	# Only a php-fpm master of an earlier run: the PID may be reused.
+	pid="$(cat "$f" 2>/dev/null || true)"
+	if [[ "$pid" =~ ^[0-9]+$ ]] && grep -q '^php-fpm' "/proc/$pid/comm" 2>/dev/null; then
+		kill "$pid" 2>/dev/null || true
+	fi
+done
 rm -rf "$WORK" "$SETTINGS" "/var/cache/$PRODUCT" "/opt/$PRODUCT/crs" "$PHP_RUN" "${OUT:?}"/*
 # nginx's temporary directories go below this one (build.sh creates it).
 mkdir -p "/var/cache/$PRODUCT/nginx"
@@ -177,6 +191,13 @@ site() { # site USER DIR NAME
 	<?php
 	header('Content-Type: text/plain');
 	echo 'time ', microtime(true), "\n";
+	EOF
+	# Cached for one second only, for the stale copy of C-4.
+	cat >"$dir/stale.php" <<-'EOF'
+	<?php
+	header('Content-Type: text/plain');
+	header('X-Accel-Expires: 1');
+	echo 'stale ', microtime(true), "\n";
 	EOF
 	chown -R "$1:$1" "$dir"
 	chmod 0755 "$dir"
@@ -277,7 +298,18 @@ else
 fi
 "${APACHECTL[@]}" -t 2>&1 | tail -n1
 apache_start() { "${APACHECTL[@]}" -k start; sleep 1; }
-apache_stop() { "${APACHECTL[@]}" -k stop; for _ in $(seq 20); do pgrep -x 'httpd|apache2' >/dev/null || return 0; sleep 0.5; done; }
+apache_stop() {
+	"${APACHECTL[@]}" -k stop
+	# Wait for the listening socket (port 8080 = 1F90, state 0A) to go, not
+	# for the processes: in a container without an init process stopped
+	# children stay as zombies, and a child that is still exiting keeps the
+	# socket, so a connect can still succeed.
+	for _ in $(seq 60); do
+		grep -q ':1F90 00000000:0000 0A' /proc/net/tcp || return 0
+		sleep 0.5
+	done
+	fail "Apache stopped within 30 s"
+}
 apache_start
 
 # --- settings ---------------------------------------------------------------
@@ -364,10 +396,12 @@ expect "https://hybrid.test/: HTTP/2" "HTTP/2 200" "$(head -n1 "$HDR" | tr -d '\
 # HTTPS is refused in the handshake.
 fetch http://unknown.test/
 expect "http://unknown.test/: passed to Apache" "200 apache" "$CODE $(header X-Backend)"
+# curl exit status 35: the TLS handshake failed (not a refused connection,
+# 7, or a timeout, 28).
 fetch https://unknown.test/ -k
-expect "https://unknown.test/: handshake refused" 000 "$CODE"
+expect "https://unknown.test/: handshake refused" "000 35" "$CODE $CURL_RC"
 fetch https://proxy.test/ -k
-expect "https://proxy.test/ (no certificate): handshake refused" 000 "$CODE"
+expect "https://proxy.test/ (no certificate): handshake refused" "000 35" "$CODE $CURL_RC"
 
 # --- respdiff: nginx against Apache directly --------------------------------
 
@@ -382,11 +416,10 @@ printf '%s\n' proxy.test proxy.test/info.php www.proxy.test parked.test sub.prox
 printf '%s\n' secure.test secure.test/info.php www.secure.test hybrid.test hybrid.test/info.php hybrid.test/style.css \
 	nginx.test nginx.test/style.css nginx.test/info.php >"$OUT/targets-https.txt"
 # The snapshots check certificates against the check's own CA.
-export SSL_CERT_FILE="$TLS/ca.crt"
 for scheme in http https; do
-	fngx respdiff snapshot -server 127.0.0.1 -http-port 8080 -https-port 8443 -schemes "$scheme" -quiet \
+	SSL_CERT_FILE="$TLS/ca.crt" fngx respdiff snapshot -server 127.0.0.1 -http-port 8080 -https-port 8443 -schemes "$scheme" -quiet \
 		-targets "$OUT/targets-$scheme.txt" -out "$OUT/apache-$scheme.json" >"$OUT/respdiff-apache-$scheme.txt" 2>&1 || true
-	fngx respdiff snapshot -server 127.0.0.1 -schemes "$scheme" -quiet \
+	SSL_CERT_FILE="$TLS/ca.crt" fngx respdiff snapshot -server 127.0.0.1 -schemes "$scheme" -quiet \
 		-targets "$OUT/targets-$scheme.txt" -out "$OUT/nginx-$scheme.json" >"$OUT/respdiff-nginx-$scheme.txt" 2>&1 || true
 	rc=0
 	fngx respdiff compare -json "$OUT/respdiff-$scheme.json" \
@@ -400,8 +433,11 @@ done
 log "fngx php with the distribution's PHP"
 fngx php list >"$OUT/php-list.txt" 2>&1 || true
 cat "$OUT/php-list.txt"
+expect "fngx php list: no version found (only the header line)" 1 "$(grep -c . "$OUT/php-list.txt" || true)"
+php_digits="$("$PHP_FPM" -v | sed -n '1s/^PHP \([0-9]*\)\.\([0-9]*\).*/\1\2/p')"
+expect_match "PHP version of the distribution read" '^[0-9]{2}$' "$php_digits"
 rc=0
-fngx php add -no-rebuild "php$("$PHP_FPM" -v | sed -n '1s/^PHP \([0-9]*\)\.\([0-9]*\).*/\1\2/p')" >"$OUT/php-add.txt" 2>&1 || rc=$?
+fngx php add -no-rebuild "php$php_digits" >"$OUT/php-add.txt" 2>&1 || rc=$?
 cat "$OUT/php-add.txt"
 # A limitation, not a defect: fngx php knows the cPanel packages only.
 expect_match "fngx php add: refuses a non-cPanel version (limitation)" 'want ea-phpNN or alt-phpNN' "$(cat "$OUT/php-add.txt")"
@@ -420,7 +456,7 @@ cache_check() { # URL
 cache_check http://proxy.test/time.php
 cache_check https://nginx.test/time.php
 fetch http://secure.test/time.php
-expect "secure.test (cache off): no cache status" "" "$(header X-Cache-Status)"
+expect "secure.test (cache off): 200 without cache status" "200 " "$CODE $(header X-Cache-Status)"
 fetch "http://proxy.test/time.php" -H 'Cookie: wordpress_logged_in_x=1'
 expect "proxy.test with a session cookie: BYPASS" BYPASS "$(header X-Cache-Status)"
 
@@ -434,7 +470,7 @@ for d in hybrid.test nginx.test proxy.test; do
 	if ms set on "$d" >"$OUT/ms-set.txt" 2>&1; then pass "modsecurity set on $d"; else fail "modsecurity set on $d" "$(tail -n5 "$OUT/ms-set.txt")"; fi
 done
 settle
-grep -h '^ *[a-z]' "$OUT/crs-install.txt" | head -n3
+{ grep -h 'OWASP CRS' "$OUT/crs-install.txt" || true; } | head -n3
 SQLI="/?id=1%27%20OR%20%271%27=%271"
 XSS="/?q=%3Cscript%3Ealert(1)%3C/script%3E"
 for base in https://hybrid.test https://nginx.test http://proxy.test; do
@@ -452,13 +488,19 @@ if [ -s "/var/log/$PRODUCT/modsecurity/audit.log" ]; then pass "audit log writte
 # --- failures (Q-7) ---------------------------------------------------------
 
 log "Q-7: Apache stopped"
+fetch http://proxy.test/stale.php
+stale_body="$(cat "$BODY")"
+expect "stale.php cached (X-Accel-Expires: 1)" "200 MISS" "$CODE $(header X-Cache-Status)"
 apache_stop
+sleep 2 # stale.php has expired
 fetch http://sub.proxy.test/info.php
 expect "Apache down: hybrid PHP 502" 502 "$CODE"
+fetch http://secure.test/info.php
+expect "Apache down: proxy PHP 502" 502 "$CODE"
 fetch http://secure.test/
 expect "Apache down: proxy site 502" 502 "$CODE"
-fetch http://proxy.test/time.php
-expect "Apache down: cached page still served (stale)" "200" "$CODE"
+fetch http://proxy.test/stale.php
+expect "Apache down: expired cached page served as STALE (C-4)" "200 STALE $stale_body" "$CODE $(header X-Cache-Status) $(cat "$BODY")"
 check_static https://hybrid.test/style.css nginx "$(exp_file 'body { color: black } /* hybrid.test */')"
 check_php https://nginx.test/info.php nginx carol
 check_php http://plain.test/info.php nginx dave
@@ -495,6 +537,9 @@ check_static https://hybrid.test/style.css nginx "$(exp_file 'body { color: blac
 check_php https://hybrid.test/info.php apache "$APACHE_USER"
 check_php https://nginx.test/info.php nginx carol
 check_static http://proxy.test/ apache "$(exp_file 'static proxy.test')"
+check_static http://sub.proxy.test/style.css nginx "$(exp_file 'body { color: black } /* sub.proxy.test */')"
+check_static https://secure.test/ apache "$(exp_file 'static secure.test')"
+check_php http://plain.test/info.php nginx dave
 # The same text through "fngx templates set" is refused and not saved.
 mkdir -p "$WORK/templates-set"
 chmod 0700 "$WORK/templates-set"

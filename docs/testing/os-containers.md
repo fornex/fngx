@@ -16,7 +16,7 @@ on AlmaLinux or Ubuntu (see [Not checked](#not-checked-no-cpanel)).
 | | AlmaLinux 9.9 | Ubuntu 24.04.5 |
 | --- | --- | --- |
 | nginx build and smoke tests (`build/nginx/`) | pass | pass |
-| Checks of `build/os-check/os-check.sh` | 76 of 76 | 76 of 76 |
+| Checks of `build/os-check/os-check.sh` | 83 of 83 | 83 of 83 |
 | Defects found in fngx | one, both OSes (PR #78) | the same |
 
 The one defect is a misleading error message of the apply engine, not a
@@ -88,8 +88,9 @@ Output (versions, rebuild reports, respdiff reports, logs) goes to
 | `plain.test` | dave | nginx | no | — | — |
 
 Every document root has `index.html`, `style.css`, `info.php` (prints the
-host, the PHP SAPI and the user of the PHP process) and `time.php` (prints
-the time, for the cache).
+host, the PHP SAPI and the user of the PHP process), `time.php` (prints
+the time, for the cache) and `stale.php` (the same with
+`X-Accel-Expires: 1`, for the stale copy).
 
 ## What was checked
 
@@ -98,18 +99,18 @@ Every row passed on both OSes.
 | Area | Check | Requirements |
 | --- | --- | --- |
 | Rendering | `fngx rebuild -source fixture.json all`: 6 domains applied; `nginx -t` on the live configuration; nginx starts | U-11, A-1, A-5 |
-| proxy | `/`, `style.css` and PHP from Apache, for the main name, `www.` and the alias; HTTPS for `secure.test` and `www.secure.test`; HTTP of a TLS domain also goes to Apache | M-3 |
+| proxy | `/` from Apache for the main name, `www.` and the alias; `style.css` and PHP from Apache for the main name; HTTPS `/` and PHP for `secure.test`, `/` for `www.secure.test`; HTTP of a TLS domain also goes to Apache | M-3 |
 | hybrid | `style.css` from nginx (no `X-Backend`), `/` and PHP from Apache, on HTTP (subdomain) and HTTPS | M-3, M-7 |
 | nginx | static files and PHP from nginx and PHP-FPM, PHP running as the domain's owner (`carol`, `dave`), HTTP and HTTPS, `www.` | M-3, M-9 |
 | Protocols | HTTP/2 over TLS | M-1 |
-| Unknown names | HTTP goes to Apache; HTTPS handshake refused, also for a known domain without a certificate ([templates.md](../templates.md#default-servers)) | M-6 |
+| Unknown names | HTTP goes to Apache; HTTPS handshake refused (curl exit status 35), also for a known domain without a certificate ([templates.md](../templates.md#default-servers)) | M-6 |
 | respdiff | Apache asked directly (8080/8443) against nginx (80/443): 18 HTTP and 9 HTTPS targets, no critical difference ([below](#respdiff-apache-against-nginx)) | Q-5 |
-| PHP versions | `fngx php add php83` refused: a limitation, [below](#php-versions-fngx-php) | PHP-2 |
-| Cache | `time.php` of `proxy.test` (proxy cache) and `nginx.test` (FastCGI cache): `MISS`, then `HIT` with the same body; `secure.test` without the cache has no `X-Cache-Status`; a WordPress session cookie gives `BYPASS` | C-1 to C-3, C-7, C-9 |
+| PHP versions | `fngx php list` finds no version; `fngx php add php83` refused: a limitation, [below](#php-versions-fngx-php) | PHP-2 |
+| Cache | `time.php` of `proxy.test` (proxy cache) and `nginx.test` (FastCGI cache): `MISS`, then `HIT` with the same body; `secure.test` without the cache answers 200 without `X-Cache-Status`; a WordPress session cookie gives `BYPASS` | C-1 to C-3, C-7, C-9 |
 | ModSecurity | `fngx modsecurity crs install` (OWASP CRS 4.25.2, SHA-256 and PGP checked), `allow on`, `set on` for three domains; on `hybrid.test`, `nginx.test` and `proxy.test` a clean request gives 200, SQL injection (`?id=1' OR '1'='1`) and XSS (`?q=<script>alert(1)</script>`) give 403; on `plain.test` (off) the SQL injection passes; the audit log is written | S-1 to S-3 |
-| Q-7: Apache stopped | proxy and hybrid PHP give 502; the cached page of `proxy.test` is still served (stale); hybrid static files and both nginx-mode domains keep working; after Apache starts again the proxy domain answers 200 | Q-7, C-4, N-4 |
+| Q-7: Apache stopped | PHP of a proxy and of a hybrid domain and `/` of a proxy domain give 502; `stale.php` of `proxy.test`, cached before and expired, is served with `X-Cache-Status: STALE` and its cached body; hybrid static files and both nginx-mode domains keep working; after Apache starts again the proxy domain answers 200 | Q-7, C-4, N-4 |
 | Q-7: PHP-FPM pool fails | with dave's master stopped, PHP of `plain.test` gives 502, its static files still answer, PHP of `nginx.test` (carol) and of the proxy domains keeps working; after the restart `plain.test` answers again | Q-7, PHP-5 |
-| Q-7: error in the admin's template | a `hybrid.conf.tmpl` that is valid Go template text but has an unknown nginx directive: `rebuild all` exits 1, both hybrid domains fail at `nginx -t` with the nginx message, the four others are applied, the live configuration still passes `nginx -t`, and every domain answers as before; the same text through `fngx templates set` is refused and not saved; after removing the template a rebuild applies all six | Q-7, T-3, T-9, U-4, N-4, A-5 |
+| Q-7: error in the admin's template | a `hybrid.conf.tmpl` that is valid Go template text but has an unknown nginx directive: `rebuild all` exits 1, both hybrid domains fail at `nginx -t` with the nginx message, no other domain is reported failed, the live configuration still passes `nginx -t`, and all six domains still answer (static files and PHP of `hybrid.test`, `sub.proxy.test`, `proxy.test`, `secure.test`, `nginx.test`, `plain.test`); the same text through `fngx templates set` is refused and not saved; after removing the template a rebuild applies all six | Q-7, T-3, T-9, U-4, N-4, A-5 |
 | Reload | after `fngx service reload nginx` HTTPS answers 200 once the reload has settled (see [Reload under emulation](#https-right-after-a-reload-under-emulation)) | N-5 |
 
 ## Versions
@@ -134,7 +135,7 @@ are in [build.md](../build.md#results-per-os)):
 | --- | --- | --- |
 | Build dependencies | 322 s | 469 s |
 | Download, build and install nginx | 576 s | 630 s |
-| `os-check.sh` (packages included) | 67 s | 71 s |
+| `os-check.sh` (packages included) | about 70 s | about 70 s |
 
 ## Differences between the OSes
 
@@ -161,7 +162,7 @@ are in [build.md](../build.md#results-per-os)):
   PHP answers that nginx in nginx mode sends uncompressed. Both concern
   only nginx mode, where Apache is not involved; with cPanel the Apache
   settings differ again.
-- Nothing else differed: the same nginx build, the same 76 results.
+- Nothing else differed: the same nginx build, the same 83 results.
 
 ## respdiff: Apache against nginx
 
@@ -180,7 +181,7 @@ Apache answers it with its first TLS host.
 ## PHP versions (`fngx php`)
 
 `fngx php add php83` fails with `PHP version "php83": want ea-phpNN or
-alt-phpNN`, and `fngx php list` lists nothing. `fngx php` knows only the
+alt-phpNN`, and `fngx php list` prints only its header line. `fngx php` knows only the
 PHP of cPanel: EasyApache 4 (`/opt/cpanel/ea-phpNN/root/usr/sbin/php-fpm`)
 and CloudLinux alt-php (`/opt/alt/phpNN/usr/sbin/php-fpm`)
 ([php-fpm.md](../php-fpm.md#php-versions-php-2)). The distribution's PHP
@@ -203,8 +204,8 @@ on `mkdir() ".../client_temp" failed`; the engine then tested the change
 with every domain back at its live version, which failed on
 `unknown directive "modsecurity"` of a live domain, and reported only that.
 Every domain showed the ModSecurity message and the real cause was hidden.
-The fix reports the failure of the change first and the other output after
-it. The sites themselves were not affected: nothing was applied, as A-5
+The fix reports the failure of the change first and, on a line of its
+own, the output with the domains at their live version. The sites themselves were not affected: nothing was applied, as A-5
 requires.
 
 ## HTTPS right after a reload under emulation
@@ -214,8 +215,11 @@ at once one HTTPS request; then, two seconds later, another:
 
 | | Right after the reload | After 2 s |
 | --- | --- | --- |
-| AlmaLinux 9 | 000, 000, 200, 000, 200 | 200 × 5 |
-| Ubuntu 24.04 | 200, 200, 000, 200, 200 | 200 × 5 |
+| AlmaLinux 9 | 000, 200, 200, 000, 000 | 200 × 5 |
+| Ubuntu 24.04 | 000, 000, 000, 000, 000 | 200 × 5 |
+
+The share of failures right after the reload varied between runs (from one
+to five of five on either OS).
 
 A failed request ended with "empty reply from server" or "failed sending
 HTTP request". HTTP requests right after a reload did not fail, and
