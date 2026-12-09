@@ -11,9 +11,10 @@
 //	/etc/cpnginx/data/firewall.json      server firewall defaults
 //	/etc/cpnginx/data/deny.json          blocked addresses
 //	/etc/cpnginx/data/fpm.json           PHP versions (only the names)
-//	/etc/cpnginx/data/fpmini.json        server php.ini values (reported)
+//	/etc/cpnginx/data/fpmini.json        server php.ini values
 //	/etc/cpnginx/data/templates.json     template groups
 //	/etc/cpnginx/domains/<domain>.json   admin part of a domain
+//	/etc/cpnginx/domains/<user>.fpm.json php.ini values of a user
 //	/home/<user>/.cpnginx/<domain>.json  client part of a domain
 //	/usr/local/nginx/conf/vhost.d/<domain>.{rewrite,include}      HTTP
 //	/usr/local/nginx/conf/vhost.ssl.d/<domain>.{rewrite,include}  HTTPS
@@ -99,8 +100,13 @@ type Data struct {
 	// PHPVersions are the keys of fpm.json in file order: Cpnginx's form
 	// offers them in this order.
 	PHPVersions []string
-	// PHPIni is the number of server php.ini values in fpmini.json.
-	PHPIni int
+	// ServerINI holds the server php.ini values of fpmini.json, by
+	// directive.
+	ServerINI map[string]string
+	// UserINI holds the php.ini values of each user, from
+	// /etc/cpnginx/domains/<user>.fpm.json, by user and directive. Cpnginx
+	// writes this file from its "User Custom PHP-FPM INI" page.
+	UserINI map[string]map[string]string
 	// Templates maps a template name of templates.json to its group:
 	// "vhost", "apps" or "custom".
 	Templates map[string]string
@@ -179,6 +185,7 @@ func Read(fsys fs.FS, owners Owners) (*Data, error) {
 	d := &Data{
 		Admin: map[string]Values{}, Client: map[string]ClientFile{}, Rules: map[string]Rules{},
 		Templates: map[string]string{}, DomainProblems: map[string][]string{}, Files: map[string][]byte{},
+		UserINI: map[string]map[string]string{},
 	}
 	raw, err := d.read(fsys, dataDir+"/settings.json", maxDataFile)
 	if err != nil {
@@ -206,7 +213,7 @@ func Read(fsys fs.FS, owners Owners) (*Data, error) {
 		if v, err := parseValues(raw); err != nil {
 			d.problem("%s: %v", dataDir+"/fpmini.json", err)
 		} else {
-			d.PHPIni = len(v)
+			d.ServerINI = iniValues(v)
 		}
 	}
 	if raw, ok := d.optional(fsys, dataDir+"/templates.json"); ok {
@@ -226,6 +233,10 @@ func Read(fsys fs.FS, owners Owners) (*Data, error) {
 	}
 
 	for _, p := range d.list(fsys, domainsDir+"/*.json") {
+		if user, ok := iniUser(path.Base(p)); ok {
+			d.readUserINI(fsys, p, user)
+			continue
+		}
 		dom, ok := domainName(strings.TrimSuffix(path.Base(p), ".json"))
 		if !ok {
 			continue
@@ -299,6 +310,45 @@ func (d *Data) readClients(fsys fs.FS, owners Owners) {
 		}
 		d.Client[dom] = ClientFile{User: user, Path: "/" + p, Values: v}
 	}
+}
+
+// iniUser returns the user of a file name "<user>.fpm.json" in the
+// domains directory. A cPanel account name has no dot, so such a name
+// cannot be a domain's file "<domain>.json" of a domain under "fpm".
+func iniUser(base string) (string, bool) {
+	name, ok := strings.CutSuffix(base, ".fpm.json")
+	if !ok {
+		return "", false
+	}
+	if _, err := model.ParseUser(name); err != nil {
+		return "", false
+	}
+	return name, true
+}
+
+// readUserINI reads the php.ini values of user from p.
+func (d *Data) readUserINI(fsys fs.FS, p, user string) {
+	raw, ok := d.optional(fsys, p)
+	if !ok {
+		return
+	}
+	v, err := parseValues(raw)
+	if err != nil {
+		d.problem("%s: %v", p, err)
+		return
+	}
+	d.UserINI[user] = iniValues(v)
+}
+
+// iniValues returns the non-null values of v.
+func iniValues(v Values) map[string]string {
+	out := map[string]string{}
+	for k := range v {
+		if s, ok := v.get(k); ok {
+			out[k] = s
+		}
+	}
+	return out
 }
 
 // domainName returns a file name part as a domain name if it is one.

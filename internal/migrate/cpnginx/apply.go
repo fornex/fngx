@@ -23,7 +23,7 @@ import (
 )
 
 // Apply writes the plan: the server layer, the layer of every mapped
-// domain and the admin rules. The migration is the source of truth for
+// domain, the users' php.ini lists and the admin rules. The migration is the source of truth for
 // the domains it maps: an existing domain layer is replaced. The caller
 // holds the settings lock.
 func Apply(p *Plan, st *store.Store, rules *adminrules.Store) error {
@@ -41,6 +41,16 @@ func Apply(p *Plan, st *store.Store, rules *adminrules.Store) error {
 			errs = append(errs, fmt.Errorf("%s: %w", d, err))
 		}
 	}
+	users := make([]model.User, 0, len(p.UserAdminINI))
+	for u := range p.UserAdminINI {
+		users = append(users, u)
+	}
+	slices.Sort(users)
+	for _, u := range users {
+		if err := saveUserINI(st, u, p.UserAdminINI[u]); err != nil {
+			errs = append(errs, fmt.Errorf("user %s: %w", u, err))
+		}
+	}
 	for d, r := range p.Rules {
 		if err := rules.Save(d, r); err != nil {
 			errs = append(errs, fmt.Errorf("%s rules: %w", d, err))
@@ -50,6 +60,22 @@ func Apply(p *Plan, st *store.Store, rules *adminrules.Store) error {
 		return fmt.Errorf("%w (some settings were written; the previous ones are in the backup archive)", err)
 	}
 	return nil
+}
+
+// saveUserINI merges list into the admin php.ini list of u's layer and
+// keeps the rest of the layer.
+func saveUserINI(st *store.Store, u model.User, list []model.INIEntry) error {
+	cur, err := st.LoadUser(u)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var old []model.INIEntry
+	if cur.AdminINI != nil {
+		old = *cur.AdminINI
+	}
+	merged := mergeINI(old, list)
+	cur.AdminINI = &merged
+	return st.SaveUser(u, cur)
 }
 
 // maxBackup bounds the plugin's own files copied into the backup.

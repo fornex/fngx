@@ -733,3 +733,88 @@ func TestMapStaticFiles(t *testing.T) {
 		t.Errorf("without STATIC_FILES: %v %+v", p.Server.Site.StaticExtensions, notes(p, "", "STATIC_FILES"))
 	}
 }
+
+// PHP-3, I-8: the server php.ini values of fpmini.json and a user's
+// <user>.fpm.json move into the admin php.ini lists of the server and the
+// user; a user file is not taken for a domain, a value the plugin cannot
+// write is reported, and the plugin's own entries for other directives
+// stay.
+func TestMapPHPINI(t *testing.T) {
+	fsys := serverFS()
+	fsys["etc/cpnginx/data/fpmini.json"] = file(`{"memory_limit":["256M"],"error_reporting":["E_ALL & ~E_NOTICE"],` +
+		`"disable_functions":["show_source, system, exec"],"bad":["a;b"],"gone":[null]}`)
+	fsys["etc/cpnginx/domains/user1.fpm.json"] = file(`{"memory_limit":["384M"],"max_input_time":[" 200 "]}`)
+	fsys["etc/cpnginx/domains/nobody9.fpm.json"] = file(`{"memory_limit":["1G"]}`)
+	d, err := Read(fsys, accounts().Owners())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.Admin["user1.fpm"]; ok {
+		t.Error("user file read as a domain's admin file")
+	}
+	if _, ok := d.Files["etc/cpnginx/domains/user1.fpm.json"]; !ok {
+		t.Error("user file not kept for the backup")
+	}
+	own := []model.INIEntry{"memory_limit=64M", "date.timezone=UTC"}
+	srv := model.Server{}
+	srv.Defaults.AdminINI = &own
+	p := Map(d, accounts(), srv, nil)
+	want := []model.INIEntry{"date.timezone=UTC", "disable_functions=show_source, system, exec",
+		"error_reporting=E_ALL & ~E_NOTICE", "memory_limit=256M"}
+	if got := p.Server.Defaults.AdminINI; got == nil || !slices.Equal(*got, want) {
+		t.Errorf("server php_admin_ini: %v", got)
+	}
+	if err := p.Server.Validate(); err != nil {
+		t.Errorf("server: %v", err)
+	}
+	if n := notes(p, "", "fpmini.json"); len(n) != 2 || n[0].Level != LevelError || !strings.Contains(n[0].Msg, `"bad"`) {
+		t.Errorf("fpmini notes: %+v", n)
+	}
+	if got := p.UserAdminINI["user1"]; !slices.Equal(got, []model.INIEntry{"max_input_time=200", "memory_limit=384M"}) {
+		t.Errorf("user1: %v", got)
+	}
+	if _, ok := p.UserAdminINI["nobody9"]; ok {
+		t.Error("values of a user that is not an account moved")
+	}
+	if n := notes(p, "", "nobody9.fpm.json"); len(n) != 1 || n[0].Level != LevelInfo {
+		t.Errorf("unknown user: %+v", n)
+	}
+	if n := notes(p, "user1.fpm", ""); len(n) != 0 {
+		t.Errorf("user file reported as a domain: %+v", n)
+	}
+	// A name with a dot before ".fpm.json" is not a user: read as the
+	// admin file of a domain, as before.
+	if _, ok := iniUser("shop.example.fpm.json"); ok {
+		t.Error("dotted name taken for a user")
+	}
+}
+
+// PHP-3: Apply merges a user's php.ini values into the user's layer and
+// keeps the rest of it.
+func TestApplyUserINI(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := []model.INIEntry{"memory_limit=64M", "date.timezone=UTC"}
+	if err := st.SaveUser("user1", model.Settings{Mode: ptr(model.ModeHybrid), PHPSettings: model.PHPSettings{AdminINI: &keep}}); err != nil {
+		t.Fatal(err)
+	}
+	p := &Plan{UserAdminINI: map[model.User][]model.INIEntry{
+		"user1": {"memory_limit=384M"},
+		"user2": {"max_input_time=200"},
+	}}
+	if err := Apply(p, st, adminrules.Open(filepath.Join(dir, "rules"))); err != nil {
+		t.Fatal(err)
+	}
+	u1, err := st.LoadUser("user1")
+	if err != nil || u1.Mode == nil || *u1.Mode != model.ModeHybrid || u1.AdminINI == nil ||
+		!slices.Equal(*u1.AdminINI, []model.INIEntry{"date.timezone=UTC", "memory_limit=384M"}) {
+		t.Errorf("user1: %+v %v", u1, err)
+	}
+	u2, err := st.LoadUser("user2")
+	if err != nil || u2.AdminINI == nil || !slices.Equal(*u2.AdminINI, []model.INIEntry{"max_input_time=200"}) {
+		t.Errorf("user2: %+v %v", u2, err)
+	}
+}
