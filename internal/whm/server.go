@@ -133,7 +133,7 @@ func (h *Handler) serverSettings(w http.ResponseWriter, r *http.Request, p *page
 				row.Values = submitted[f.Key]
 				row.Custom = submitted.Get(ops.CustomKey(f.Key)) == ops.On
 			}
-			row.Options = p.options(f, php, row.Values)
+			row.Options = p.options(f, php, nil, row.Values)
 			if mf, ok := f.Setting(); ok {
 				row.PerDomain = true
 				if bv, _, ok := f.Effective(builtin); ok {

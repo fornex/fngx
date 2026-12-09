@@ -195,7 +195,7 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 		return
 	}
 	v.State = state
-	php := p.phpVersions(r.Context())
+	php, apps := p.phpVersions(r.Context()), p.appTemplates()
 	for _, g := range groups {
 		gv := groupView{ID: g.ID, Title: p.T("group." + g.ID), Help: p.Opt("group." + g.ID + ".domain_help")}
 		for _, f := range g.Fields {
@@ -209,7 +209,7 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 				row.Values = submitted[f.Key]
 				row.Custom = submitted.Get(ops.CustomKey(f.Key)) == ops.On
 			}
-			row.Options = p.options(f, php, row.Values)
+			row.Options = p.options(f, php, apps, row.Values)
 			if ev, from, ok := f.Effective(state.Effective); ok {
 				row.Effective, row.From = p.display(f, ev), p.layerName(from)
 			}

@@ -47,6 +47,12 @@ Options go before the versions:
 
 func runPHP(args []string, stdout, stderr io.Writer) int {
 	fs := newCmdFlags("php", stderr, phpUsage)
+	var p paths
+	p.register(fs)
+	asJSON := fs.Bool("json", false, "print the result as JSON (list)")
+	all := fs.Bool("installed", false, "add every installed version")
+	noRebuild := fs.Bool("no-rebuild", false, "do not run \"rebuild all\" after add")
+	force := fs.Bool("force", false, "remove versions that domains still use")
 	if len(args) == 0 {
 		fs.Usage()
 		return ExitUsage
@@ -54,7 +60,7 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 	sub, args := args[0], args[1:]
 	switch sub {
 	case "-h", "--help", "help":
-		phpUsage(stdout)
+		printHelp(fs, phpUsage, stdout)
 		return ExitOK
 	case "list", "add", "remove":
 	default:
@@ -62,12 +68,6 @@ func runPHP(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return ExitUsage
 	}
-	var p paths
-	p.register(fs)
-	asJSON := fs.Bool("json", false, "print the result as JSON (list)")
-	all := fs.Bool("installed", false, "add every installed version")
-	noRebuild := fs.Bool("no-rebuild", false, "do not run \"rebuild all\" after add")
-	force := fs.Bool("force", false, "remove versions that domains still use")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}

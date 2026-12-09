@@ -53,8 +53,10 @@ var newNginxService = func(p *paths, log *slog.Logger) services.Nginx {
 
 func runService(args []string, stdout, stderr io.Writer) int {
 	fs := newCmdFlags("service", stderr, serviceUsage)
+	var p paths
+	p.register(fs)
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		serviceUsage(stdout)
+		printHelp(fs, serviceUsage, stdout)
 		return ExitOK
 	}
 	if len(args) < 2 {
@@ -70,8 +72,6 @@ func runService(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return ExitUsage
 	}
-	var p paths
-	p.register(fs)
 	if code, ok := parseFlags(fs, args[2:]); !ok {
 		return code
 	}

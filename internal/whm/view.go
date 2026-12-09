@@ -101,14 +101,22 @@ func (p *page) layerName(l model.Layer) string { return p.T("layer." + l.String(
 
 // options returns the choices of an enum or set field. cur is the value
 // set now, kept as a choice even when it is no longer offered (a PHP
-// version that was removed).
-func (p *page) options(f ops.Field, php []model.PHPVersion, cur []string) []option {
+// version that was removed, an application template that is gone).
+func (p *page) options(f ops.Field, php []model.PHPVersion, apps []model.TemplateName, cur []string) []option {
 	var vals []string
-	if f.PHPVersions {
+	switch {
+	case f.PHPVersions:
 		for _, v := range php {
 			vals = append(vals, string(v))
 		}
-	} else {
+	case f.AppTemplates:
+		vals = append(vals, string(model.TemplateNone))
+		for _, v := range apps {
+			if v != model.TemplateNone {
+				vals = append(vals, string(v))
+			}
+		}
+	default:
 		vals = slices.Clone(f.Options)
 	}
 	for _, c := range cur {
@@ -130,6 +138,20 @@ func (p *page) phpVersions(ctx context.Context) []model.PHPVersion {
 	if err != nil {
 		p.h.logger().Warn("php versions", "error", err.Error())
 		p.Flash = append(p.Flash, flash{Kind: "warning", Text: p.T("warn.php_versions", err.Error())})
+	}
+	return list
+}
+
+// appTemplates lists the application templates for the selects; an error
+// leaves the list empty, with a warning on the page.
+func (p *page) appTemplates() []model.TemplateName {
+	if p.h.Templates == nil {
+		return nil
+	}
+	list, err := p.h.Templates()
+	if err != nil {
+		p.h.logger().Warn("app templates", "error", err.Error())
+		p.Flash = append(p.Flash, flash{Kind: "warning", Text: p.T("warn.app_templates", err.Error())})
 	}
 	return list
 }

@@ -61,10 +61,8 @@ var phpINIField = Field{Key: string(model.FieldPHPINI), Kind: KindList}
 func clientGroups(tab string) ([]Group, bool) {
 	switch tab {
 	case TabGeneral:
-		tmpl := templateField
-		tmpl.Kind, tmpl.AppTemplates = KindEnum, true
 		return []Group{
-			{ID: "general", Fields: append(slices.Clone(generalFields), tmpl)},
+			{ID: "general", Fields: append(slices.Clone(generalFields), appTemplateField)},
 			{ID: "cache", Fields: slices.Clone(cacheFields)},
 		}, true
 	case TabFirewall:
