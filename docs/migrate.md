@@ -20,7 +20,9 @@ As root:
 whmapi1 --output=json get_domain_info \
   | python3 -c 'import json,sys; [print(d["domain"]) for d in json.load(sys.stdin)["data"]["domains"]]' > domains.txt
 
-# 1. Record how every site answers with Cpnginx (I-11).
+# 1. Record how every site answers with Cpnginx (I-11). Cpnginx's request
+#    limits may answer the snapshot itself (445 on the test server); then
+#    record Apache alone right after step 4 instead.
 fngx respdiff snapshot -server SERVER_IP -targets domains.txt -out before.json
 
 # 2. Read the report; fix what it lists, or accept it.
@@ -38,6 +40,10 @@ cd /home/cpnginx-VERSION && python3 install.py remove
 #    The migrated modes are kept: install gives proxy mode only to domains
 #    without settings.
 ./install.sh -- -clean-cpnginx
+
+# 5a. Set up the PHP versions the report names for nginx mode, then apply.
+fngx php add ea-php81 ea-php83
+fngx rebuild all
 
 # 6. Record again and compare.
 fngx respdiff snapshot -server SERVER_IP -targets domains.txt -out after.json
@@ -198,3 +204,8 @@ expected warnings (directory listing and hotlink protection on, TLS 1.0/1.1,
 the `X-XSS-Protection` header, a body size of 2000m). Per-domain files did
 not survive Cpnginx's removal there, so the domain part was only tested with
 fixtures; a copy of a production server's files is needed (Q-5).
+
+On 9 December 2026 the whole switch was run on the test server against a
+fresh Cpnginx 13.7 with every setting the migration reads, and compared with
+Apache's answers ([testing/cpnginx-migrate.md](testing/cpnginx-migrate.md)).
+The settings were the developer's, so Q-5 stays open.
