@@ -149,3 +149,19 @@ func TestUninstallResetsFailedUnits(t *testing.T) {
 		t.Fatalf("uninstall again: %v\n%s", err, r.out)
 	}
 }
+
+// Clearing the failed state is cosmetic: a unit whose state cannot be
+// read is reported and skipped, and uninstall still succeeds.
+func TestUninstallResetFailedShowFails(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.installer(t).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.fail["systemctl show --property=LoadState,ActiveState,UnitFileState,FragmentPath,ExecStart -- "+ReconcileServiceName] = -1
+	if _, err := r.installer(t).Uninstall(ctx); err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, r.out)
+	}
+	if !strings.Contains(r.out.String(), "warning: "+ReconcileServiceName) {
+		t.Errorf("no warning:\n%s", r.out)
+	}
+}
