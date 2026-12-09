@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -195,7 +196,15 @@ func (h *Handler) domainPage(w http.ResponseWriter, r *http.Request, p *page) {
 		return
 	}
 	v.State = state
-	php, apps := p.phpVersions(r.Context()), p.appTemplates()
+	php := p.phpVersions(r.Context())
+	// The template list is read only for a tab that offers it: it loads
+	// the admin's templates, and a failure warns on that tab alone.
+	var apps []model.TemplateName
+	if slices.ContainsFunc(groups, func(g ops.Group) bool {
+		return slices.ContainsFunc(g.Fields, func(f ops.Field) bool { return f.AppTemplates })
+	}) {
+		apps = p.appTemplates()
+	}
 	for _, g := range groups {
 		gv := groupView{ID: g.ID, Title: p.T("group." + g.ID), Help: p.Opt("group." + g.ID + ".domain_help")}
 		for _, f := range g.Fields {

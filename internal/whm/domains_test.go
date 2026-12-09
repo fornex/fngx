@@ -114,6 +114,10 @@ func TestDomainAppTemplate(t *testing.T) {
 	if strings.Contains(body, `<option value="joomla">`) {
 		t.Error("joomla offered although the lister failed")
 	}
+	// A tab without the field does not read the templates.
+	if body = r.get("page=domain&name=alice.example&tab=firewall").Body.String(); strings.Contains(body, "broken template") {
+		t.Error("the firewall tab read the application templates")
+	}
 }
 
 func TestDomainErrors(t *testing.T) {
