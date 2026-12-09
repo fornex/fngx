@@ -47,6 +47,8 @@ type vhostFile struct {
 	HomeDir      string `yaml:"homedir"`
 	IP           string `yaml:"ip"`
 	User         string `yaml:"user"`
+	// CustomLog lists the domain's log files (logs.go).
+	CustomLog []customLog `yaml:"customlog"`
 }
 
 // Account implements pipeline.Source. An error reading the account
@@ -261,6 +263,8 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 			d.ApacheIP = ip
 		}
 	}
+
+	d.AccessLog, d.BytesLog = logTargets(vh.CustomLog)
 
 	ssl, err := s.isRegular(vhPath + "_SSL")
 	if err != nil {

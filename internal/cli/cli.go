@@ -47,6 +47,7 @@ func commands() []command {
 		{name: "logs", summary: "Show the last lines of the logs (U-7)", run: runLogs},
 		{name: "whm", summary: "Serve the WHM pages (U-1 to U-7)", run: runWHM},
 		{name: "cpanel", summary: "Serve the client's pages in cPanel (U-8, U-9, A-7)", run: runCPanel},
+		{name: "domlog", summary: "Write the requests nginx answers into cPanel's access logs (N-8)", run: runDomLog},
 		{name: "guard", summary: "Apply or remove the firewall rule for Apache's internal ports (M-6)", run: runGuard},
 		{name: "bench", summary: "Measure rebuilds and lists on a synthetic server (N-1, N-2)", run: runBench},
 		{name: "uninstall", summary: "Remove the plugin, keeping a backup of its settings (I-7)", run: runUninstall},

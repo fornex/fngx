@@ -101,7 +101,7 @@ only ([install.md](install.md)).
   `{{template "listen" .}}` and so on.
 - A custom template must call `{{template "firewall_http" .}}` outside the
   server blocks and `{{template "firewall" .}}` in every server block, before
-  other `if`, `return`, `rewrite` and `set` directives (S-5, S-6;
+  other `if`, `return`, `rewrite` and `set` directives except `domlog`'s (S-5, S-6;
   [firewall.md](firewall.md)). Rendering fails for the domains in that mode
   if any server block lacks the firewall, if the firewall comes after the
   admin or client includes, or if `firewall_http` comes after the first
@@ -124,6 +124,13 @@ only ([install.md](install.md)).
   every block with `proxy_pass`, `fastcgi_pass` (or another `*_pass`) must
   call `{{template "limit" .}}` directly in it (an `if` inside it does not
   count). The `proxy` helper does this. Rendering fails otherwise.
+- `{{template "domlog" .}}` goes first in every server block, before the
+  firewall and any other `set`, `return`, `rewrite`, `break` or `include`
+  (N-8, [domlogs.md](domlogs.md)). It names the domain's cPanel access log
+  for the requests nginx answers itself; a request answered before it is
+  not logged. A template without it keeps working, but the rebuild warns
+  that the domain's requests miss cPanel's access logs (bandwidth and
+  statistics).
 - A syntax error stops the generator when it loads templates. An unknown
   variable fails rendering of the domains in that mode. The generated file
   is then checked with `nginx -t` before it can go live (T-9).
@@ -375,6 +382,7 @@ Template functions:
 | --- | --- | --- | --- |
 | `listen` | server | `listen` lines, with `ssl` for HTTPS, and the `quic` lines | no |
 | `tls` | server | certificate, key, `http2` and `Alt-Svc` of the HTTPS block, and the certificate hash as a comment | no, but see `.Servers[].CertVersion` |
+| `domlog` | server | `set` of the cPanel access log name of the block (N-8) | first in every server block, or the rebuild warns |
 | `firewall` | server | the firewall includes of the block | in every server block, before other rewrite directives |
 | `firewall_http` | root | the domain's http-level firewall include | outside the server blocks, before the first one |
 | `cache` | server | the domain's server-level cache include | in every server block while the cache or browser expiry is on |
@@ -785,6 +793,10 @@ do not apply; test them with `{{with ...}}` or `{{if ...}}`.
 | `.Servers[].Site` | Arg or nil | Include path of the domain's hotlink protection and listing file (U-5). Use the `site` helper. |
 | `.Servers[].Tuning` | Arg or nil | Include path of this block's body limit and proxy values that differ from the server's (U-2). Use the `site` helper. |
 | `.Servers[].ModSecurity` | Arg or nil | Include path of the domain's ModSecurity file, when ModSecurity is on for the domain (S-2, S-4, [modsecurity.md](modsecurity.md)). Use the `modsecurity` helper; a template without it is refused for such a domain. |
+| `.Servers[].DomLog` | object or nil | cPanel access log of the requests nginx answers itself (N-8, [domlogs.md](domlogs.md)); nil when the relay is not installed, the domain is blocked, or cPanel's data names no usable log. Use the `domlog` helper first in the block. |
+| `.Servers[].DomLog.Prefix` | Arg | Name of the log variable, without `$`. |
+| `.Servers[].DomLog.Name` | Arg | The domain's log name, the file name of its access log in the domlogs directory. |
+| `.Servers[].DomLog.All` | bool | nginx mode: every request is logged, also those passed to a backend (PHP-FPM). Otherwise only those that reached no upstream. |
 | `.Apache` | object or nil | Backend, in proxy and hybrid mode. |
 | `.Apache.HTTP` | Arg | `http://address:port`. |
 | `.Apache.HTTPS` | Arg or nil | `https://address:port`, if Apache has a TLS port for nginx. |
@@ -817,7 +829,10 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Group` | Arg or nil | Worker group, the second argument of `user`. |
 | `.PIDFile` | Arg | Must match the PID file the apply engine uses. |
 | `.ErrorLog` | Arg | Main error log. |
-| `.AccessLog` | Arg or nil | http-level access log; nil turns it off. |
+| `.AccessLog` | Arg or nil | http-level access log; nil turns it off unless `.DomLog` is set. |
+| `.DomLog` | object or nil | The access log of the requests nginx answers itself, sent to the relay (N-8, [domlogs.md](domlogs.md)). |
+| `.DomLog.Prefix` | Arg | Prefix of its variables, log format and syslog tag. |
+| `.DomLog.Socket` | Arg | Datagram socket of `fngx domlog`. |
 | `.MimeTypes` | Arg | MIME types file installed with nginx. |
 | `.Temp` | object or nil | Temporary directories, when the server sets one. |
 | `.Temp.ClientBody` | Arg | `client_body_temp_path`. |

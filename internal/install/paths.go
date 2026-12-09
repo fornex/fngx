@@ -62,6 +62,9 @@ type Paths struct {
 	// Program is the installed fngx program, which the hook script and
 	// the hook units run.
 	Program string
+	// DomLogSocket is the socket nginx sends the requests it answers
+	// itself to, for cPanel's access logs (N-8, domlog.go).
+	DomLogSocket string
 	// Hook queue (A-2): entries in QueueDir, written in QueueTmp.
 	QueueDir string
 	QueueTmp string
@@ -148,9 +151,10 @@ func DefaultPaths() Paths {
 		State:    "/var/lib/" + n,
 		Backups:  "/root",
 		// install.sh copies the program here (docs/install.md).
-		Program:  "/usr/local/sbin/" + n,
-		QueueDir: hooks.DefaultQueueDir,
-		QueueTmp: hooks.DefaultQueueTmp,
+		Program:      "/usr/local/sbin/" + n,
+		DomLogSocket: "/run/" + n + "/domlog.sock",
+		QueueDir:     hooks.DefaultQueueDir,
+		QueueTmp:     hooks.DefaultQueueTmp,
 
 		Unit:         "/etc/systemd/system/" + UnitName,
 		PHPUnit:      path.Join(phpfpm.DefaultUnitDir, phpfpm.UnitTemplate),

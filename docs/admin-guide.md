@@ -289,9 +289,11 @@ fngx logs -n 50 journal            # last 50 lines of the journal
 fngx logs -domain example.com      # the logs of one domain
 ```
 
-cPanel's access logs of a domain are written by Apache, so they do not
-contain the requests nginx answers itself (nginx mode, static files in
-hybrid mode).
+cPanel's access logs of a domain hold every request: Apache writes those
+it answers, and nginx those it answers itself (nginx mode, static files in
+hybrid mode, cache hits), so bandwidth and statistics count both
+([domlogs.md](domlogs.md)). Lines reach the files with a delay, when
+cPanel processes the logs.
 
 ## When something goes wrong
 

@@ -97,6 +97,7 @@ command you run by hand. The default paths are proposals of the developer
 | [`respdiff`](#fngx-respdiff) | record and compare how domains answer | [respdiff.md](respdiff.md) |
 | [`bench`](#fngx-bench) | measure rebuilds on a synthetic server | [scale.md](scale.md) |
 | [`hook`](#fngx-hook) | follow cPanel changes (run by cPanel and systemd) | [hooks.md](hooks.md) |
+| [`domlog`](#fngx-domlog) | write the requests nginx answers into cPanel's access logs (run by systemd) | [domlogs.md](domlogs.md) |
 | [`guard`](#fngx-guard) | firewall rule for Apache's internal ports (run by systemd and CSF) | [install.md](install.md#programs-on-the-server) |
 | [`whm`](#fngx-whm) | the WHM pages (run by WHM) | [whm.md](whm.md) |
 | [`cpanel`](#fngx-cpanel) | the client's pages (run by cPanel) | [cpanel.md](cpanel.md) |
@@ -573,6 +574,25 @@ everything in line at once ([hooks.md](hooks.md)).
 `drain` and `reconcile` also take `-settings`, `-root`, `-nginx`, `-pid`,
 `-log`, `-templates`, `-crs-dir`, `-modsec-module`, `-modsec-log` and
 `-source`; `event` takes `-log`.
+
+## `fngx domlog`
+
+```
+fngx domlog [options]
+```
+
+Writes the requests nginx answers itself into the domains' cPanel access
+logs and bytes logs (N-8, [domlogs.md](domlogs.md)). It reads the lines
+nginx sends to a datagram socket and hands them to two `splitlogs`
+processes of cPanel, as Apache does. `fngx-domlog.service` runs it with the
+socket of `fngx-domlog.socket`; it runs until stopped. Not for hand use.
+
+| Option | Meaning |
+| --- | --- |
+| `-socket FILE` | socket to create when systemd passes none (default `/run/fngx/domlog.sock`) |
+| `-splitlogs FILE` | cPanel's `splitlogs` (default `/usr/local/cpanel/bin/splitlogs`) |
+| `-dir DIR` | directory of the access logs (default `/etc/apache2/logs/domlogs`) |
+| `-user NAME` | account of nginx's worker processes; only its lines and root's are taken (default `fngx-nginx`) |
 
 ## `fngx guard`
 

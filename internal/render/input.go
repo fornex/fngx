@@ -36,6 +36,9 @@ type Server struct {
 	ErrorLog string
 	// AccessLog is the http-level access log; empty turns it off.
 	AccessLog string
+	// DomLog, when set, makes nginx send the requests it answers itself
+	// to cPanel's access logs of the domains (N-8, domlog.go). nil: off.
+	DomLog *DomLog
 	// MimeTypes is the absolute path of the MIME types map installed with
 	// nginx. It lives outside the generated set.
 	MimeTypes string
@@ -272,6 +275,11 @@ type Domain struct {
 	// They are served only while the domain is blocked, so that they too
 	// answer 444 (U-16); otherwise they are not part of the vhost.
 	ServiceNames []model.Domain
+	// AccessLog and BytesLog are the access log (Apache's combined
+	// format) and the bytes log of the domain's virtual host in cPanel's
+	// data (customlog). With Server.DomLog, the requests nginx answers
+	// itself go there (N-8). Empty: unknown.
+	AccessLog, BytesLog string
 	// ServiceSubdomains are the cPanel service subdomains of the domain
 	// (cpanel., webmail. and so on) that Apache answers for it (M-2,
 	// services.go). They get a server block of their own that passes
@@ -424,6 +432,7 @@ func (s *Server) Validate() error {
 	if s.AccessLog != "" {
 		add(checkPath("access log", s.AccessLog))
 	}
+	add(checkDomLog(s.DomLog))
 	add(checkPath("mime types", s.MimeTypes))
 	if s.TempDir != "" {
 		add(checkPath("temp dir", s.TempDir))

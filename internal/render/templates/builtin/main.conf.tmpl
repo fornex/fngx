@@ -37,9 +37,9 @@ http {
 {{- range .Tuning}}
     {{.Name}}{{range .Args}} {{.}}{{end}};
 {{- end}}
-{{- with .AccessLog}}
-    access_log {{.}};
-{{- else}}
+{{- if .AccessLog}}
+    access_log {{.AccessLog}};
+{{- else if not .DomLog}}
     access_log off;
 {{- end}}
 {{- with .Temp}}
@@ -94,6 +94,53 @@ http {
         "~^cloudflare:" "$http_cf_connecting_ip, $remote_addr";
         default $proxy_add_x_forwarded_for;
     }
+{{- with .DomLog}}
+
+    # cPanel's access logs (N-8, docs/domlogs.md). Apache logs every
+    # request it gets; nginx sends one line for each request it answers
+    # itself to "fngx domlog", which writes it with cPanel's splitlogs
+    # into the same files. A domain's server block sets ${{.Prefix}} to
+    # the log name ("domlog" helper), and ${{.Prefix}}_all to 1 in nginx
+    # mode, where Apache gets nothing. Elsewhere the defaults below leave
+    # them empty. In proxy and hybrid mode a request is sent only when it
+    # went to no upstream (answered by nginx or from the cache), so none
+    # is counted twice.
+    map $server_port ${{.Prefix}} {
+        default "";
+    }
+    map $server_port ${{.Prefix}}_all {
+        default "";
+    }
+    map "${{.Prefix}}:${{.Prefix}}_all:$upstream_addr" ${{.Prefix}}_if {
+        "~^:" 0;
+        "~^[^:]+:1:" 1;
+        "~^[^:]+::$" 1;
+        default 0;
+    }
+    # splitlogs writes a line of port 443 to <name>-ssl_log, others to
+    # <name>; Apache's lines name its own ports.
+    map $https ${{.Prefix}}_port {
+        on 443;
+        default 80;
+    }
+    # The visitor address Apache logs (M-6): CF-Connecting-IP for a
+    # request from Cloudflare, the connecting address otherwise.
+    map "$apache_client:$http_cf_connecting_ip" ${{.Prefix}}_addr {
+        "~^cloudflare:[0-9A-Fa-f.:]+$" $http_cf_connecting_ip;
+        default $remote_addr;
+    }
+    # Apache's %b: "-" for no body.
+    map $body_bytes_sent ${{.Prefix}}_size {
+        "0" "-";
+        default $body_bytes_sent;
+    }
+    # Name, port, time, bytes received and sent (for the bytes log), then
+    # the line in Apache's combined format.
+    log_format {{.Prefix}} escape=default
+        '${{.Prefix}} ${{.Prefix}}_port $msec $request_length $bytes_sent '
+        '${{.Prefix}}_addr - $remote_user [$time_local] "$request" $status ${{.Prefix}}_size "$http_referer" "$http_user_agent"';
+    access_log syslog:server=unix:{{.Socket}},nohostname,tag={{.Prefix}} {{.Prefix}} if=${{.Prefix}}_if;
+{{- end}}
 
     # Default servers: requests whose Host matches no domain. HTTPS
     # handshakes without a known name are rejected so that no domain's

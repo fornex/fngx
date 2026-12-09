@@ -597,7 +597,7 @@ func TestUpgradeNginxTestFailure(t *testing.T) {
 	if _, err := r.installer(t).Install(ctx); err == nil {
 		t.Fatal("upgrade succeeded")
 	}
-	if r.srv.called("systemctl restart") != 0 || !r.srv.units[UnitName].active {
+	if r.srv.called("systemctl restart -- "+UnitName) != 0 || !r.srv.units[UnitName].active {
 		t.Error("nginx was restarted or stopped")
 	}
 	assertApache(t, r.srv, "0.0.0.0:9080", "0.0.0.0:9443", 9080, 9443)

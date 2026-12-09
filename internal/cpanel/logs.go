@@ -11,15 +11,43 @@ import (
 	"github.com/fornex/fngx/internal/model"
 )
 
-// logFile is the customlog part of a virtual host file. cPanel lists the
-// access log in Apache's "combined" format and the "-bytes_log" it counts
-// bandwidth from (observed on the test server,
-// docs/discovery/cpnginx-behaviour.md).
+// customLog is one entry of the customlog list of a virtual host file.
+// cPanel lists the access log in Apache's "combined" format and the
+// "-bytes_log" it counts bandwidth from, in the HTTP file only (observed
+// with cPanel 134 on the test server, docs/discovery/cpanel.md):
+//
+//	customlog:
+//	  - format: combined
+//	    target: /etc/apache2/logs/domlogs/example.com
+//	  - format: "\"%{%s}t %I .\\n%{%s}t %O .\""
+//	    target: /etc/apache2/logs/domlogs/example.com-bytes_log
+type customLog struct {
+	Format string `yaml:"format"`
+	Target string `yaml:"target"`
+}
+
+// logFile is the customlog part of a virtual host file.
 type logFile struct {
-	CustomLog []struct {
-		Format string `yaml:"format"`
-		Target string `yaml:"target"`
-	} `yaml:"customlog"`
+	CustomLog []customLog `yaml:"customlog"`
+}
+
+// logTargets returns the access log (format "combined") and the bytes log
+// (a format with Apache's %O, bytes sent) of a customlog list, as clean
+// absolute paths, or "" for one that is missing (N-8).
+func logTargets(list []customLog) (access, bytes string) {
+	for _, l := range list {
+		t := l.Target
+		if !path.IsAbs(t) || path.Clean(t) != t {
+			continue
+		}
+		switch {
+		case l.Format == "combined" && access == "":
+			access = t
+		case strings.Contains(l.Format, "%O") && bytes == "":
+			bytes = t
+		}
+	}
+	return access, bytes
 }
 
 // AccessLogs returns the access logs cPanel's Apache writes for domain d

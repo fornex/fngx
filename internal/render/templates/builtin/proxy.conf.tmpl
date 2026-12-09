@@ -18,6 +18,7 @@ server {
 {{- template "tls" .}}
     root {{$.Root}};
     disable_symlinks if_not_owner;
+{{- template "domlog" .}}
 {{- template "firewall" .}}
 {{- template "cache" .}}
 {{- template "site" .}}

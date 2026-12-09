@@ -59,8 +59,7 @@ Also included:
 
 Not done yet, among others: buttons to purge the cache in WHM and cPanel
 (the command line does it), WHM pages for account settings,
-php.ini lists and domain states, and requests nginx answers itself in
-cPanel's access logs.
+php.ini lists and domain states.
 
 ## Planned targets
 

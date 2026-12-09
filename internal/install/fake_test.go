@@ -111,6 +111,8 @@ type fakeUnit struct {
 	failed     bool
 	execPath   string
 	startFails bool
+	// runs: the content of the program when the unit was last started.
+	runs string
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -233,6 +235,21 @@ func (s *fakeServer) Run(_ context.Context, name string, args ...string) ([]byte
 		return []byte("nginx version: nginx/1.30.8\n"), nil
 	case "ss":
 		return []byte(s.ss()), nil
+	case "readlink":
+		// Only the relay's process (MainPID 4242) is known; a program
+		// replaced since it started is "deleted" (proc(5)).
+		a := strings.Join(args, " ")
+		if a == "-f -- "+p.Program {
+			return []byte(p.Program + "\n"), nil
+		}
+		u := s.units[DomLogServiceName]
+		if a != "-- /proc/4242/exe" || u == nil || !u.active {
+			return nil, fmt.Errorf("readlink: %v: no such file", args)
+		}
+		if u.runs != s.read(p.Program) {
+			return []byte(p.Program + " (deleted)\n"), nil
+		}
+		return []byte(p.Program + "\n"), nil
 	case "iptables", "ip6tables":
 		if len(args) > 0 && args[0] == "-w" {
 			return s.guardCmd(filepath.Base(name), args[1:])
@@ -425,7 +442,7 @@ func (s *fakeServer) systemctl(args []string) ([]byte, error) {
 	switch args[0] {
 	case "daemon-reload":
 		p := DefaultPaths()
-		for _, name := range []string{UnitName, QueuePathName, QueueServiceName, ReconcileServiceName, ReconcileTimerName} {
+		for _, name := range []string{UnitName, QueuePathName, QueueServiceName, ReconcileServiceName, ReconcileTimerName, DomLogSocketName, DomLogServiceName} {
 			u := s.unit(name)
 			u.loaded = s.has(filepath.Join(p.SystemdDir, name))
 			if !u.loaded {
@@ -434,6 +451,12 @@ func (s *fakeServer) systemctl(args []string) ([]byte, error) {
 		}
 		return nil, nil
 	case "show":
+		if slices.Contains(args, "--property=MainPID") {
+			if u := s.units[units[0]]; u != nil && u.active {
+				return []byte("4242\n"), nil
+			}
+			return []byte("0\n"), nil
+		}
 		u := s.units[units[0]]
 		if u == nil || !u.loaded {
 			active := "inactive"
@@ -467,26 +490,29 @@ func (s *fakeServer) systemctl(args []string) ([]byte, error) {
 		}
 		return []byte("inactive\n"), fmt.Errorf("exit status 3")
 	case "enable", "disable", "restart", "start", "stop":
-		u := s.units[units[0]]
-		if u == nil || !u.loaded {
-			return nil, fmt.Errorf("Unit %s not found", units[0])
-		}
-		now := slices.Contains(args, "--now")
-		switch args[0] {
-		case "enable":
-			u.enabled = true
-		case "disable":
-			u.enabled = false
-		}
-		if (args[0] == "enable" && now) || args[0] == "start" || args[0] == "restart" {
-			if units[0] == UnitName && (u.startFails || (s.apacheUp && (slices.Contains(s.apacheListen, 80) || slices.Contains(s.apacheListen, 443)))) {
-				u.active = false
-				return nil, fmt.Errorf("Job for %s failed", units[0])
+		for _, name := range units {
+			u := s.units[name]
+			if u == nil || !u.loaded {
+				return nil, fmt.Errorf("Unit %s not found", name)
 			}
-			u.active = true
-		}
-		if (args[0] == "disable" && now) || args[0] == "stop" {
-			u.active = false
+			now := slices.Contains(args, "--now")
+			switch args[0] {
+			case "enable":
+				u.enabled = true
+			case "disable":
+				u.enabled = false
+			}
+			if (args[0] == "enable" && now) || args[0] == "start" || args[0] == "restart" {
+				if name == UnitName && (u.startFails || (s.apacheUp && (slices.Contains(s.apacheListen, 80) || slices.Contains(s.apacheListen, 443)))) {
+					u.active = false
+					return nil, fmt.Errorf("Job for %s failed", name)
+				}
+				u.active = true
+				u.runs = s.read(DefaultPaths().Program)
+			}
+			if (args[0] == "disable" && now) || args[0] == "stop" {
+				u.active = false
+			}
 		}
 		return nil, nil
 	}

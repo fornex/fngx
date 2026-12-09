@@ -844,6 +844,10 @@ func (o *op) prepare(u model.User, ud *userData, sd *Domain) {
 		ApacheIP: sd.ApacheIP,
 		TLS:      sd.TLS,
 		Settings: eff,
+		// The requests nginx answers itself go to cPanel's access logs
+		// (N-8).
+		AccessLog: sd.AccessLog,
+		BytesLog:  sd.BytesLog,
 		// cPanel's service subdomains go to Apache in every mode (M-2).
 		ServiceSubdomains: sd.ServiceSubdomains,
 	}

@@ -942,7 +942,7 @@ removed afterwards; the sorted `manage_hooks list` matched the snapshot.
 | 13 | Custom chkservd service shows in Service Manager and `servicestatus` | I-6 | Not documented |
 | 14 | AutoSSL DCV in each mode, including nginx mode with redirects and `.htaccess` | M-2 | Only Apache case documented |
 | 15 | `cpanel.`, `webmail.`, `whm.` and other service subdomains in each mode | M-2 | Served by Apache config per docs |
-| 16 | Bandwidth and stats in proxy, hybrid and nginx modes; whether nginx must write domlogs | N-8 | Not documented. Proxy and hybrid behind Cpnginx observed in [cpnginx-behaviour.md](cpnginx-behaviour.md#logs-bandwidth-and-statistics-n-8); nginx mode not |
+| 16 | Bandwidth and stats in proxy, hybrid and nginx modes; whether nginx must write domlogs | N-8 | Not documented by cPanel. Proxy and hybrid behind Cpnginx observed in [cpnginx-behaviour.md](cpnginx-behaviour.md#logs-bandwidth-and-statistics-n-8). fngx's design and the check in all modes: [domlogs.md](../domlogs.md), [n8-domlogs.md](../testing/n8-domlogs.md) |
 | 17 | Real names of the per-domain PHP-FPM YAML and socket paths | PHP-1, PHP-2 | Pages disagree |
 | 18 | Effect of plugin-owned pools vs cPanel pools on MultiPHP Manager | PHP-4 | Design check |
 | 19 | Detection of ea-nginx, Engintron, LiteSpeed on a real server | I-4 | Partly documented |

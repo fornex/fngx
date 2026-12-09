@@ -550,6 +550,9 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 		if w := backendWarning(s, d); w != "" {
 			res.Warnings = append(res.Warnings, w)
 		}
+		if w := domLogWarning(s, d, vhostData(u, d.Name)); w != "" {
+			res.Warnings = append(res.Warnings, w)
+		}
 		if h != "" {
 			hashes[h] = d.Name
 		}
