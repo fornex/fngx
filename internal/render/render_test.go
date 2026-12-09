@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -598,6 +599,26 @@ func TestTemplateDocs(t *testing.T) {
 	for _, w := range want {
 		if !bytes.Contains(doc, []byte("`"+w+"`")) {
 			t.Errorf("docs/templates.md does not document `%s`", w)
+		}
+	}
+	// N-10: the template functions and the helpers of common.tmpl, which
+	// custom templates may call, each have a row of their own.
+	for name := range funcs() {
+		if !bytes.Contains(doc, []byte("| `"+name+" ")) {
+			t.Errorf("docs/templates.md does not document the template function %q", name)
+		}
+	}
+	common, err := builtinFS.ReadFile(builtinDir + "/" + commonTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helpers := regexp.MustCompile(`\{\{-? *define "([^"]+)"`).FindAllSubmatch(common, -1)
+	if len(helpers) == 0 {
+		t.Fatal("no helper templates found in " + commonTemplate)
+	}
+	for _, m := range helpers {
+		if !bytes.Contains(doc, []byte("| `"+string(m[1])+"` |")) {
+			t.Errorf("docs/templates.md does not document the helper template %q", m[1])
 		}
 	}
 }

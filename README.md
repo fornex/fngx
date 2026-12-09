@@ -31,22 +31,30 @@ Apache and its logs see the visitor's real address, also behind
 Cloudflare, and scripts of other accounts on the same server cannot
 pass off another one.
 
-ModSecurity 3 with the [OWASP Core Rule Set](https://coreruleset.org/)
-can be switched on per domain; it is off after installation, and the rule
-set is downloaded and verified by `fngx modsecurity crs install` or from
-the WHM ModSecurity page ([docs/modsecurity.md](docs/modsecurity.md)).
+Also included:
 
-In WHM, the admin sets the server defaults, the firewall and ModSecurity
-(with its rule set and audit log), decides
-which settings accounts and clients may change, blocks addresses, changes
-the mode, PHP version, cache, proxy values, firewall, modules and own
-nginx rules of each domain, rebuilds every domain, reloads or restarts
-nginx and PHP-FPM, edits the vhost and application templates, and reads
-the server's and each domain's logs ([docs/whm.md](docs/whm.md)).
-
-Planned features: request limits and blocking, proxy and FastCGI caching,
-the rest of the WHM pages and the cPanel pages, a command-line tool, and
-automatic migration from Cpnginx.
+- **Cache**: proxy cache for proxy and hybrid mode, FastCGI cache for
+  nginx mode, off until the admin allows it
+  ([docs/cache.md](docs/cache.md)).
+- **Firewall**: request and connection limits, filters for common attacks,
+  and blocked addresses per server or per domain
+  ([docs/firewall.md](docs/firewall.md)).
+- **ModSecurity 3** with the [OWASP Core Rule Set](https://coreruleset.org/),
+  per domain, off after installation
+  ([docs/modsecurity.md](docs/modsecurity.md)).
+- **WHM pages** for the admin: server defaults and which settings clients
+  may change, every domain's settings, templates, services and logs
+  ([docs/whm.md](docs/whm.md)).
+- **cPanel page** for clients: the settings of their own domains that the
+  admin leaves to them ([docs/cpanel.md](docs/cpanel.md)).
+- **Command-line tool** `fngx`: install, enable and disable, rebuild,
+  PHP versions, cache purge, ModSecurity, blocked addresses, templates,
+  logs and more ([docs/cli.md](docs/cli.md)).
+- **Automatic updates from cPanel**: new, changed and removed accounts,
+  domains and certificates are applied through cPanel hooks
+  ([docs/hooks.md](docs/hooks.md)).
+- **Migration from Cpnginx**: its settings move into fngx
+  ([docs/migrate.md](docs/migrate.md)).
 
 ## Planned targets
 
@@ -70,6 +78,24 @@ Details: [docs/install.md](docs/install.md). How releases are made and
 checked: [docs/releases.md](docs/releases.md). How long rebuilds take with
 10 000 domains, and `fngx bench` to measure it on a server:
 [docs/scale.md](docs/scale.md).
+
+## Documentation
+
+- [Administrator's guide](docs/admin-guide.md): install, choose modes,
+  PHP, cache, security, clients' rights, upgrade, remove, troubleshooting.
+- [Guide for website owners](docs/user-guide.md): the cPanel page and what
+  each mode means for a site.
+- [Command-line reference](docs/cli.md): every `fngx` command and option.
+- [Templates](docs/templates.md): how the nginx configuration is
+  generated, and the variables and helpers of custom templates.
+- Reference pages for each part: [install](docs/install.md),
+  [WHM](docs/whm.md), [cPanel](docs/cpanel.md), [rebuild](docs/rebuild.md),
+  [PHP-FPM](docs/php-fpm.md), [cache](docs/cache.md),
+  [firewall](docs/firewall.md), [ModSecurity](docs/modsecurity.md),
+  [domain states](docs/domain-state.md), [cPanel hooks](docs/hooks.md),
+  [migration from Cpnginx](docs/migrate.md), [respdiff](docs/respdiff.md),
+  [scale](docs/scale.md), [building nginx](docs/build.md),
+  [releases](docs/releases.md).
 
 ## Building from source
 

@@ -279,6 +279,11 @@ Notes per application:
 
 ### Where the template goes and what it may contain
 
+An application template is plain nginx configuration, not a Go template:
+it is written to `apps/<name>.conf` as it is, so it has no variables or
+functions. Everything that differs per domain (the socket, the request
+limit, the cache) comes from the nginx template around it.
+
 The nginx template includes `apps/<name>.conf` inside each server block,
 after the firewall, the cache, the site features (redirects, hotlink
 protection), ModSecurity, the hidden-file check and the admin and client
@@ -357,6 +362,31 @@ Template functions:
 | --- | --- |
 | `q "text"` | Makes a literal string from the template an `Arg`; rendering fails if it contains a refused character. |
 | `join .List " "` | Prints a list of `Arg` values separated by the given string. |
+| `burst .N` | The `burst=` parameter of a `limit_req` directive, with its leading space, for a pointer to a number; nothing for nil or 0, since nginx refuses `burst=0`. The built-in firewall and request limit files use it; vhost data has no value for it. |
+
+### Helper templates
+
+`common.tmpl` defines these helpers; custom templates call them with
+`{{template "NAME" .}}` (or `$` for the root object). Inside
+`{{range .Servers}}` the dot is one server block (`.Servers[]` above).
+
+| Helper | Called with | Writes | Required |
+| --- | --- | --- | --- |
+| `listen` | server | `listen` lines, with `ssl` for HTTPS, and the `quic` lines | no |
+| `tls` | server | certificate, key, `http2` and `Alt-Svc` of the HTTPS block, and the certificate hash as a comment | no, but see `.Servers[].CertVersion` |
+| `firewall` | server | the firewall includes of the block | in every server block, before other rewrite directives |
+| `firewall_http` | root | the domain's http-level firewall include | outside the server blocks, before the first one |
+| `cache` | server | the domain's server-level cache include | in every server block while the cache or browser expiry is on |
+| `cache_http` | root | the domain's http-level cache include | outside the server blocks while the cache or browser expiry is on |
+| `site` | server | the redirect, hotlink and listing, and tuning includes | in every server block while one of them applies |
+| `modsecurity` | server | the domain's ModSecurity include | in every server block while ModSecurity is on |
+| `media` | root | MP4 and FLV locations at server level (hybrid mode) | no |
+| `media_nested` | root | the same, nested in `location /` (nginx mode) | no |
+| `includes` | server | the admin rewrite, admin include and client rules, in that order | no, but without it those rules are not used |
+| `proxy` | server | `proxy_pass` to Apache with `proxy_bind`, the proxy snippet, the TLS options and the request limit | no, but see `.Servers[].BackendBind` and `limit` |
+| `limit` | server | the request limit include | in every location that passes requests to a backend, while the domain is limited |
+
+The rules for the required ones are in [Custom templates](#custom-templates-t-3).
 
 Admin texts (T-6) and application templates are trusted and are not checked
 beyond being UTF-8 without NUL bytes. Each goes into its own file that the
