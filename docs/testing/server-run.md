@@ -94,6 +94,10 @@ started by hand: see D3.
 Rows of the parity list in SPEC section 17. "All modes" means the check was
 repeated on the proxy, hybrid and nginx domains.
 
+The rows that did not pass here (6, 8, 11, 14, 15, 32–35, 37, 38, 42–44)
+and D4 were checked again on 9 December 2026:
+[parity-rerun.md](parity-rerun.md).
+
 | Row | Feature | What was done | Expected | Observed | Result |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Virtual host templates | Custom `proxy.conf.tmpl` (built-in copy plus a header) given with `-templates`; then a copy with an unknown directive | Proxy domains use the custom template; a broken one fails only its domains | Header present on both proxy domains, absent on nginx mode; broken template: the 2 proxy domains failed `nginx -t` with the message and kept their configuration, the 3 others were applied | pass |
