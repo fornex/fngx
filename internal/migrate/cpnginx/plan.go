@@ -133,10 +133,12 @@ func Map(d *Data, accounts Accounts, srv model.Server, existing map[model.Domain
 // server and user layers (PHP-3). On the test server Cpnginx 13.7 wrote
 // the server values into its PHP-FPM pools so that a site could not change
 // them with ini_set, which is what php_admin_ini does; the user values
-// were not seen in the pools (docs/testing/cpnginx-migrate.md).
+// were not seen in the pools (docs/discovery/cpnginx-settings.md). Moving
+// the user values anyway is the developer's proposal: the admin set them
+// for that user.
 func (p *Plan) mapPHPINI(d *Data, accounts Accounts) {
 	if len(d.ServerINI) > 0 {
-		list := p.iniEntries(d.ServerINI, "", "fpmini.json")
+		list := p.iniEntries(d.ServerINI, LevelError, "fpmini.json")
 		if len(list) > 0 {
 			srv := &p.Server.Defaults.PHPSettings
 			var cur []model.INIEntry
@@ -144,33 +146,60 @@ func (p *Plan) mapPHPINI(d *Data, accounts Accounts) {
 				cur = *srv.AdminINI
 			}
 			merged := mergeINI(cur, list)
-			srv.AdminINI = &merged
-			p.note(LevelInfo, "", "fpmini.json", "%d server php.ini values moved to the server's php_admin_ini; they apply to PHP of domains in nginx mode, as in Cpnginx", len(list))
+			if len(merged) > model.MaxINIEntries {
+				p.note(LevelError, "", "fpmini.json", "%d server php.ini entries with the plugin's own; more than %d, not moved", len(merged), model.MaxINIEntries)
+			} else {
+				srv.AdminINI = &merged
+				p.note(LevelInfo, "", "fpmini.json", "%d server php.ini values moved to the server's php_admin_ini; they apply to PHP of domains in nginx mode, as in Cpnginx", len(list))
+			}
 		}
 	}
-	users := make([]string, 0, len(d.UserINI))
+	users := make([]string, 0, len(d.UserINI)+len(d.UserINIProblems))
 	for u := range d.UserINI {
 		users = append(users, u)
 	}
+	for u := range d.UserINIProblems {
+		users = append(users, u)
+	}
 	slices.Sort(users)
+	userLayer := p.Server.AccessFor(model.FieldPHPAdminINI)
 	for _, u := range users {
 		key := u + ".fpm.json"
 		if _, ok := accounts[model.User(u)]; !ok {
 			p.note(LevelInfo, "", key, "php.ini values of %q, which is not a cPanel account; skipped", u)
 			continue
 		}
-		list := p.iniEntries(d.UserINI[u], "", key)
+		if pr, ok := d.UserINIProblems[u]; ok {
+			p.note(LevelWarning, "", key, "not read, so the php.ini values of user %q are not moved: %s", u, pr)
+			continue
+		}
+		// The page saves its whole form: values equal to the server's are
+		// left to the server layer, so a later server change reaches the
+		// user.
+		own := map[string]string{}
+		for k, v := range d.UserINI[u] {
+			if sv, ok := d.ServerINI[k]; !ok || strings.TrimSpace(sv) != strings.TrimSpace(v) {
+				own[k] = v
+			}
+		}
+		list := p.iniEntries(own, LevelWarning, key)
 		if len(list) == 0 {
+			if len(own) == 0 && len(d.UserINI[u]) > 0 {
+				p.note(LevelInfo, "", key, "php.ini values of user %q are those of the server; nothing of the user's own to move", u)
+			}
 			continue
 		}
 		p.UserAdminINI[model.User(u)] = list
-		p.note(LevelWarning, "", key, "%d php.ini values of user %q moved to the user's php_admin_ini; Cpnginx 13.7 did not apply such values on the test server, so PHP of this user's domains in nginx mode may change", len(list), u)
+		p.note(LevelWarning, "", key, "%d php.ini values of user %q that differ from the server's moved to the user's php_admin_ini (%s); Cpnginx 13.7 did not apply such values on the test server, so PHP of this user's domains in nginx mode may change", len(list), u, iniNames(list))
+		if userLayer != model.AccessAdmin && userLayer != model.AccessClient {
+			p.note(LevelWarning, "", key, "php_admin_ini is set on the server layer only (access %q), so the values of user %q have no effect", userLayer, u)
+		}
 	}
 }
 
 // iniEntries turns php.ini values into entries sorted by directive. A
-// value the plugin cannot write is reported and left out.
-func (p *Plan) iniEntries(m map[string]string, dom, key string) []model.INIEntry {
+// value the plugin cannot write is reported at level l and left out.
+func (p *Plan) iniEntries(m map[string]string, l Level, key string) []model.INIEntry {
 	names := make([]string, 0, len(m))
 	for n := range m {
 		names = append(names, n)
@@ -180,12 +209,22 @@ func (p *Plan) iniEntries(m map[string]string, dom, key string) []model.INIEntry
 	for _, n := range names {
 		e := model.INIEntry(n + "=" + strings.TrimSpace(m[n]))
 		if err := e.Validate(); err != nil {
-			p.note(LevelError, dom, key, "php.ini value %q not moved: %v", short(n), err)
+			p.note(l, "", key, "php.ini value %q not moved: %v", short(n), err)
 			continue
 		}
 		out = append(out, e)
 	}
 	return out
+}
+
+// iniNames lists the directives of list, comma-separated.
+func iniNames(list []model.INIEntry) string {
+	names := make([]string, len(list))
+	for i, e := range list {
+		n, _ := e.Split()
+		names[i] = string(n)
+	}
+	return strings.Join(names, ", ")
 }
 
 // mergeINI returns cur with the directives of add set to add's values:

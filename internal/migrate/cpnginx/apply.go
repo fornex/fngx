@@ -23,9 +23,10 @@ import (
 )
 
 // Apply writes the plan: the server layer, the layer of every mapped
-// domain, the users' php.ini lists and the admin rules. The migration is the source of truth for
-// the domains it maps: an existing domain layer is replaced. The caller
-// holds the settings lock.
+// domain, the users' php.ini lists and the admin rules. The migration is
+// the source of truth for the domains it maps: an existing domain layer
+// is replaced. A user's php.ini list is merged into the user's layer,
+// which keeps its other settings. The caller holds the settings lock.
 func Apply(p *Plan, st *store.Store, rules *adminrules.Store) error {
 	if err := st.SaveServer(p.Server); err != nil {
 		return fmt.Errorf("server settings: %w", err)

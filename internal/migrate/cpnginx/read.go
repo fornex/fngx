@@ -107,6 +107,10 @@ type Data struct {
 	// /etc/cpnginx/domains/<user>.fpm.json, by user and directive. Cpnginx
 	// writes this file from its "User Custom PHP-FPM INI" page.
 	UserINI map[string]map[string]string
+	// UserINIProblems holds, by user, why a user's php.ini file could not
+	// be read. Such a file only concerns that user, so it does not stop
+	// the migration as Problems do.
+	UserINIProblems map[string]string
 	// Templates maps a template name of templates.json to its group:
 	// "vhost", "apps" or "custom".
 	Templates map[string]string
@@ -185,7 +189,7 @@ func Read(fsys fs.FS, owners Owners) (*Data, error) {
 	d := &Data{
 		Admin: map[string]Values{}, Client: map[string]ClientFile{}, Rules: map[string]Rules{},
 		Templates: map[string]string{}, DomainProblems: map[string][]string{}, Files: map[string][]byte{},
-		UserINI: map[string]map[string]string{},
+		UserINI: map[string]map[string]string{}, UserINIProblems: map[string]string{},
 	}
 	raw, err := d.read(fsys, dataDir+"/settings.json", maxDataFile)
 	if err != nil {
@@ -334,7 +338,7 @@ func (d *Data) readUserINI(fsys fs.FS, p, user string) {
 	}
 	v, err := parseValues(raw)
 	if err != nil {
-		d.problem("%s: %v", p, err)
+		d.UserINIProblems[user] = err.Error()
 		return
 	}
 	d.UserINI[user] = iniValues(v)
