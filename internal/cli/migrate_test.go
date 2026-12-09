@@ -24,9 +24,9 @@ func TestMigrateCpnginx(t *testing.T) {
 	dir := t.TempDir()
 	from := filepath.Join(dir, "server")
 	files := map[string]string{
-		"etc/cpnginx/data/settings.json":       `{"WEB_SERVER":["hybrid"],"PROXY_CACHE":["1"],"MOD_SECURITY":["1"]}`,
-		"etc/cpnginx/data/firewall.json":       `{"USER_AGENT_ATTACK_PROTECTION":["1"]}`,
-		"home/alice/.cpnginx/example.com.json": `{"WEB_SERVER":["proxy"],"PROXY_CACHE":["1"]}`,
+		"etc/cpnginx/data/settings.json":          `{"WEB_SERVER":["hybrid"],"PROXY_CACHE":["1"],"MOD_SECURITY":["1"]}`,
+		"etc/cpnginx/data/firewall.json":          `{"USER_AGENT_ATTACK_PROTECTION":["1"]}`,
+		"home/alice/.cpnginx/example.com.json":    `{"WEB_SERVER":["proxy"],"PROXY_CACHE":["1"]}`,
 		"home/alice/.cpnginx/nx.example.com.json": `{"WEB_SERVER":["nginx"],"PHP_FPM":["ea-php83"]}`,
 		// Cpnginx keeps settings for an addon's service name too.
 		"etc/cpnginx/domains/addon.example.com.json": `{"MAX_BODY_SIZE":["10m"]}`,
