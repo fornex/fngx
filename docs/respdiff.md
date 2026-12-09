@@ -60,6 +60,7 @@ In short:
 | Security header removed (HSTS, CSP, X-Frame-Options, ...) | critical |
 | Body changed, baseline proved it stable | critical |
 | Answers stable before, varying after (flaky backend) | critical |
+| The same, on an error page (status 400 and up, unchanged) whose repeats differ only in the body: Apache's error pages carry the time | warning |
 | Body changed and the page title changed or the size changed more than twofold (or became empty) | critical |
 | Body changed otherwise, baseline taken with `-repeat 1` | warning |
 | Body changed otherwise on a page that varies between identical requests | info |

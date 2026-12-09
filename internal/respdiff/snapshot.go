@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -109,10 +110,23 @@ type BodyInfo struct {
 	// Stable is set when the snapshot was taken with Repeat >= 2: true
 	// when every repeat returned the same status and normalized body.
 	Stable *bool `json:"stable,omitempty"`
-	// Unstable says how a repeat differed when Stable is false.
+	// Unstable says how a repeat differed when Stable is false: "repeat N
+	// failed: KIND", "repeat N returned status S", or, when no repeat
+	// failed or changed the status, "repeat N " + unstableBody for the
+	// first repeat with another body. Compare matches the last form.
 	Unstable string `json:"unstable,omitempty"`
 	// Title is the normalized HTML <title>, if any.
 	Title string `json:"title,omitempty"`
+}
+
+// unstableBody ends BodyInfo.Unstable when the repeats had the same
+// status and no failure, only another body. Snapshots store the text, so
+// it must not change.
+const unstableBody = "returned another body"
+
+// unstableBodyOnly reports whether the repeats differed only in the body.
+func unstableBodyOnly(unstable string) bool {
+	return strings.HasSuffix(unstable, " "+unstableBody)
 }
 
 // TLSInfo describes the TLS connection and the server certificate.

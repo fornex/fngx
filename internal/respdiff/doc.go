@@ -48,5 +48,9 @@
 // proved the body stable, informational when it proved it unstable, and
 // warnings otherwise; a changed page title or a more than twofold change
 // in size is critical either way, and so is an answer that was stable
-// before and varies after.
+// before and varies after. On redirect and error pages with the same
+// status the body counts for less (info and warning), and a body that
+// varies between repeats of an error page is a warning, since such pages
+// often carry the time; a varying status, a failure or a varying
+// redirect stays critical.
 package respdiff
