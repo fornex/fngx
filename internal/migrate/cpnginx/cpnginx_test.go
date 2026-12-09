@@ -521,8 +521,8 @@ func tarNames(t *testing.T, name string) []string {
 }
 
 // U-5, U-8, I-11: site features of a client file move when they differ
-// from the server's; an unknown www redirect value is reported, not
-// guessed.
+// from the server's; the www redirects move, an unknown www redirect value
+// is reported, not guessed.
 func TestMapSiteFeatures(t *testing.T) {
 	fsys := serverFS()
 	fsys["home/user1/.cpnginx/example.com.json"] = file(client("proxy",
@@ -543,6 +543,23 @@ func TestMapSiteFeatures(t *testing.T) {
 	}
 	if n := notes(p, "odd.example.org", "WWW_REDIRECTION"); len(n) != 1 || n[0].Level != LevelWarning {
 		t.Errorf("unknown www value: %+v", n)
+	}
+	// The two redirecting values of Cpnginx's form, as observed with
+	// Cpnginx 13.7; the server's value is "none", so both are written.
+	fsys = serverFS()
+	fsys["home/user1/.cpnginx/example.com.json"] = file(client("proxy", `,"WWW_REDIRECTION":["nontowww"]`))
+	fsys["home/user2/.cpnginx/odd.example.org.json"] = file(client("hybrid", `,"WWW_REDIRECTION":[" WWWtoNON "]`))
+	p = mustPlan(t, fsys)
+	if w := p.Domains["example.com"].WWWRedirect; w == nil || *w != model.WWWToWWW {
+		t.Errorf("nontowww: %v", w)
+	}
+	if w := p.Domains["odd.example.org"].WWWRedirect; w == nil || *w != model.WWWToBare {
+		t.Errorf("wwwtonon: %v", w)
+	}
+	for _, d := range []string{"example.com", "odd.example.org"} {
+		if n := notes(p, d, "WWW_REDIRECTION"); len(n) != 0 {
+			t.Errorf("%s: unexpected notes %+v", d, n)
+		}
 	}
 	// Domains with the server's values get none of their own.
 	if s := p.Domains["limited.example.com"].SiteSettings; s != (model.SiteSettings{}) {
