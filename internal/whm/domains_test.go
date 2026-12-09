@@ -115,7 +115,11 @@ func TestDomainAppTemplate(t *testing.T) {
 		t.Error("joomla offered although the lister failed")
 	}
 	// A tab without the field does not read the templates.
-	if body = r.get("page=domain&name=alice.example&tab=firewall").Body.String(); strings.Contains(body, "broken template") {
+	w := r.get("page=domain&name=alice.example&tab=firewall")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `name="fw_xss"`) {
+		t.Fatalf("firewall tab: status %d", w.Code)
+	}
+	if strings.Contains(w.Body.String(), "broken template") {
 		t.Error("the firewall tab read the application templates")
 	}
 }
