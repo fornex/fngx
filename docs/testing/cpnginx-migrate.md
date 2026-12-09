@@ -156,7 +156,7 @@ values move too.
 | ID | Requirement | Defect | Fix |
 | --- | --- | --- | --- |
 | D1 | U-8, I-8 | `WWW_REDIRECTION` values `nontowww` and `wwwtonon` were reported as unknown and not moved, so www redirects were lost | #71 (`feat/migrate-www-values`) |
-| D2 | PHP-3, I-8 | The server php.ini values (`fpmini.json`) were reported as not implemented, although PHP-3 exists; a user's php.ini file was read as a domain | #72 (`feat/migrate-php-ini`): server values to the server's `php_admin_ini`, a user's values that differ from the server's to the user's, with a warning that Cpnginx did not apply them (developer's proposal) |
+| D2 | PHP-3, I-8 | The server php.ini values (`fpmini.json`) were reported as not implemented, although PHP-3 exists; a user's php.ini file was read as a domain | #72 (`feat/migrate-php-ini`): server values to the server's `php_admin_ini`, a user's values that differ from the server's to the user's, with a warning that Cpnginx did not apply them (customer decision 89, 9 December 2026) |
 | D3 | U-12, PHP-2 | The report did not name PHP versions that rebuild cannot use, so the first rebuild left nginx-mode domains unapplied; a service name's settings were called "not a domain"; names were reported in map order, sometimes twice; a run in the same second failed on the backup name | #73 (`feat/migrate-report`) |
 | D4 | I-6, A-2 | While the plugin is disabled, the reconcile timer and hooks fail on every run, so domain changes do not reach the configuration that `enable` would put in front | #75 (`feat/disabled-render-ports`): while disabled, the configuration is rendered for Apache's internal ports; `uninstall` resets failed units |
 
