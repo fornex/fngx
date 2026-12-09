@@ -256,6 +256,17 @@ settings and configuration, which `enable` puts in front. `enable` uses the inte
 `-apache-http-port` or `-apache-https-port` is given. To change them,
 `disable` first: while nginx runs, they cannot change.
 
+While the plugin is disabled, cPanel lists Apache on 80 and 443 again,
+the ports nginx takes once enabled. The hooks, the periodic reconcile,
+`fngx rebuild` and the WHM and cPanel pages therefore render for the
+internal ports instead: those of the last enable, recorded in
+`/var/lib/fngx/install.json` (`apache_internal`), or 9080 and 9443 if
+the plugin was never enabled. Apache's `Listen` directives are read with
+the same ports moved. The configuration on disk is then the one `enable`
+will start nginx with; nginx is stopped, so nothing reloads. `enable`
+rebuilds every site with the ports it sets in any case, so a different
+`-apache-http-port` or `-apache-https-port` given to it is covered too.
+
 The operations ignore a lost SSH connection (SIGHUP) and go on to the end.
 Ctrl+C stops them and undoes what was done. For long operations on large
 servers, `screen` or `tmux` is still a good idea, to see the output.
@@ -537,6 +548,11 @@ its master process is missing and notifies the administrator.
    `enable` created it),
    `/run/fngx`, `/var/cache/fngx`, `/opt/fngx`, `/etc/fngx` and
    `/var/lib/fngx`.
+
+A removed unit that had failed (for example a reconcile that failed
+while the plugin was disabled) keeps systemd's "failed" state until the
+next boot; uninstall clears it with `systemctl reset-failed`, so
+`systemctl --failed` does not list units that no longer exist.
 
 What stays: the backup archive, the operation journal `/var/log/fngx/`, and
 the compiler and libraries that `build.sh` installed. Cpnginx leftovers

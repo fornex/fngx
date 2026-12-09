@@ -374,6 +374,13 @@ func (f *reconcileFlags) reconcile(ctx context.Context, target func(pipeline.Sou
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
+	// While the plugin is disabled, cPanel lists Apache on ports 80 and
+	// 443; the configuration is rendered for the internal ports enable
+	// moves it to, so enable finds it current (docs/hooks.md).
+	if src, err = renderSource(src, f.state); err != nil {
+		closeSrc()
+		return nil, err
+	}
 	pl, closeLog, err := newPipelineFrom(&f.p, src, extras, closeSrc, f.templates)
 	if err != nil {
 		return nil, err

@@ -46,7 +46,10 @@ Drains and reconciles wait while `install`, `enable`, `disable` or
 `uninstall` runs (they take its lock, `/var/lib/fngx/install.lock`): an
 enable rebuilds the configuration before it moves Apache to its internal
 ports, and a rebuild in between would read Apache's old ports from cPanel
-and send nginx's requests back to nginx. A hook run that waited through an
+and send nginx's requests back to nginx. Waiting also means a run reads
+the installer state as the operation left it: enabled, the ports cPanel
+lists are Apache's internal ones; disabled, the run takes the internal
+ports from the state (see "Registration"). A hook run that waited through an
 uninstall stops with an error and leaves its events, which the next drain
 drops.
 
@@ -178,7 +181,14 @@ and starts `fngx-queue.path` and `fngx-reconcile.timer`. Running it again
 adds what is missing and repairs registrations with a wrong stage or
 privilege setting; another program's hooks are not touched. `fngx disable`
 keeps the hooks: the settings of new domains stay current while Apache
-serves the sites, and `enable` applies them. `fngx uninstall` removes the
+serves the sites, and `enable` applies them. While disabled, cPanel lists
+Apache on 80 and 443, where nginx will listen; drains and reconciles
+render for Apache's internal ports instead, those of the last enable
+(`apache_internal` in `/var/lib/fngx/install.json`, else 9080 and 9443),
+so the generated configuration is the one `enable` starts nginx with
+([install.md](install.md#enabling-and-disabling-i-6)). Without that every
+domain would fail with "nginx listens there itself" and the reconcile
+service would fail every quarter of an hour. `fngx uninstall` removes the
 registrations right after disabling, before it saves the settings, then
 the units and the script, and the queue with the state directory. When
 the registrations cannot be removed, the script stays (cPanel would run

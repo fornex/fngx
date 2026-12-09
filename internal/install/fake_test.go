@@ -106,8 +106,11 @@ type fakeHook struct {
 
 type fakeUnit struct {
 	loaded, enabled, active bool
-	execPath                string
-	startFails              bool
+	// failed: systemd keeps a unit's "failed" state after it stops and
+	// after its file is removed, until "systemctl reset-failed".
+	failed     bool
+	execPath   string
+	startFails bool
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -433,7 +436,11 @@ func (s *fakeServer) systemctl(args []string) ([]byte, error) {
 	case "show":
 		u := s.units[units[0]]
 		if u == nil || !u.loaded {
-			return []byte("LoadState=not-found\nActiveState=inactive\nUnitFileState=\nFragmentPath=\nExecStart=\n"), nil
+			active := "inactive"
+			if u != nil && u.failed {
+				active = "failed"
+			}
+			return []byte("LoadState=not-found\nActiveState=" + active + "\nUnitFileState=\nFragmentPath=\nExecStart=\n"), nil
 		}
 		state := func(b bool, y, n string) string {
 			if b {
@@ -441,8 +448,19 @@ func (s *fakeServer) systemctl(args []string) ([]byte, error) {
 			}
 			return n
 		}
+		active := state(u.active, "active", "inactive")
+		if u.failed && !u.active {
+			active = "failed"
+		}
 		return []byte(fmt.Sprintf("LoadState=loaded\nActiveState=%s\nUnitFileState=%s\nFragmentPath=/etc/systemd/system/%s\nExecStart={ path=%s ; argv[]=%s ; ignore_errors=no }\n",
-			state(u.active, "active", "inactive"), state(u.enabled, "enabled", "disabled"), units[0], u.execPath, u.execPath)), nil
+			active, state(u.enabled, "enabled", "disabled"), units[0], u.execPath, u.execPath)), nil
+	case "reset-failed":
+		u := s.units[units[0]]
+		if u == nil || !u.loaded && !u.failed {
+			return nil, fmt.Errorf("unit %s not loaded", units[0])
+		}
+		u.failed = false
+		return nil, nil
 	case "is-active":
 		if u := s.units[units[0]]; u != nil && u.active {
 			return []byte("active\n"), nil

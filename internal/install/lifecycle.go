@@ -914,8 +914,10 @@ func (in *Installer) nginxSum() (string, error) {
 	return hex.EncodeToString(h[:]), nil
 }
 
-// apacheSource gives the first rebuild Apache's internal ports. The cPanel
-// data names Apache's address; the ports are the ones enable sets.
+// apacheSource gives a rebuild Apache's internal ports before Apache is on
+// them: enable's first rebuild, and every rebuild while the plugin is
+// disabled (RenderSource). The cPanel data names Apache's address; the
+// ports are the ones enable sets.
 type apacheSource struct {
 	pipeline.Source
 	http, https uint16
@@ -930,12 +932,56 @@ func (s apacheSource) Server(ctx context.Context) (pipeline.ServerData, error) {
 		return sd, errors.New("the cPanel data gives no address of Apache")
 	}
 	a := *sd.Apache
+	// cPanel writes Apache's Listen directives from the same Tweak
+	// Settings (internal/cpanel), so after the move they name the new
+	// ports where they name the current ones now.
+	move := map[uint16]uint16{a.HTTP.Port(): s.http}
 	a.HTTP = netip.AddrPortFrom(a.HTTP.Addr(), s.http)
 	if a.HTTPS.IsValid() {
+		move[a.HTTPS.Port()] = s.https
 		a.HTTPS = netip.AddrPortFrom(a.HTTPS.Addr(), s.https)
+	}
+	if a.Listen != nil {
+		a.Listen = make([]netip.AddrPort, len(sd.Apache.Listen))
+		for i, l := range sd.Apache.Listen {
+			if p, ok := move[l.Port()]; ok {
+				l = netip.AddrPortFrom(l.Addr(), p)
+			}
+			a.Listen[i] = l
+		}
 	}
 	sd.Apache = &a
 	return sd, nil
+}
+
+// RenderSource returns the cPanel data that a rebuild outside the
+// installer (rebuild, the hooks, the panels) renders with. While the
+// plugin is installed but disabled, cPanel lists Apache on its original
+// ports, 80 and 443, where nginx listens once enabled: rendered as they
+// are, every domain would fail with "nginx listens there itself". The
+// configuration is then rendered for the internal ports of the last
+// enable (State.ApacheInternal, else the defaults, as enable picks them),
+// so that it is current when enable puts nginx in front again. Enable
+// rebuilds everything with the ports it sets in any case. While enabled,
+// or not installed, src is returned as it is.
+func RenderSource(src pipeline.Source, st State) (pipeline.Source, error) {
+	if !st.Installed || st.Enabled {
+		return src, nil
+	}
+	h, s := uint16(DefaultApacheHTTPPort), uint16(DefaultApacheHTTPSPort)
+	if st.ApacheInternal != nil {
+		var err error
+		if h, s, err = st.ApacheInternal.ports(); err != nil {
+			return nil, fmt.Errorf("installer state: Apache's internal ports: %w", err)
+		}
+		if h == 0 || s == 0 {
+			return nil, fmt.Errorf("installer state: Apache's internal ports %s and %s: port 0", st.ApacheInternal.HTTP, st.ApacheInternal.HTTPS)
+		}
+	}
+	if err := checkInternalPorts(h, s); err != nil {
+		return nil, fmt.Errorf("installer state: %w", err)
+	}
+	return apacheSource{Source: src, http: h, https: s}, nil
 }
 
 // firstRebuild applies the configuration of every site before nginx

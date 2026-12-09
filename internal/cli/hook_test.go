@@ -326,9 +326,9 @@ func TestHookDrainDomainFailureIsNotServiceFailure(t *testing.T) {
 // "none" means the built-in templates.
 func TestResolveTemplates(t *testing.T) {
 	dir := t.TempDir()
-	old := templatesStateDir
-	templatesStateDir = dir
-	defer func() { templatesStateDir = old }()
+	old := installStateDir
+	installStateDir = dir
+	defer func() { installStateDir = old }()
 	if got := resolveTemplates(""); got != "" {
 		t.Errorf("without state: %q", got)
 	}

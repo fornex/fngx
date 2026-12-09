@@ -113,9 +113,12 @@ func (in *Installer) Uninstall(ctx context.Context) (string, error) {
 			changed = true
 		}
 		if changed {
-			return true, in.daemonReload(ctx)
+			if err := in.daemonReload(ctx); err != nil {
+				return true, err
+			}
 		}
-		return false, nil
+		reset, err := in.resetFailed(ctx, UnitName)
+		return changed || reset, err
 	})
 	// disable removed these; this is for a state file that was lost.
 	remove("remove the block of csfpost.sh", func(ctx context.Context) (bool, error) {
@@ -360,4 +363,29 @@ func (in *Installer) removePHPFPM(ctx context.Context) (bool, error) {
 		return true, in.daemonReload(ctx)
 	}
 	return false, nil
+}
+
+// resetFailed clears the "failed" state systemd keeps for a unit after it
+// is stopped and even after its file is removed: without it, "systemctl
+// --failed" lists the removed units of the plugin until the next boot.
+// A unit that is not failed is left alone, so the call is repeatable.
+func (in *Installer) resetFailed(ctx context.Context, names ...string) (bool, error) {
+	changed := false
+	var errs []error
+	for _, name := range names {
+		u, err := showUnit(ctx, in.sys, name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if u.Active != "failed" {
+			continue
+		}
+		if _, err := in.sys.Run(ctx, "systemctl", "reset-failed", "--", name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		changed = true
+	}
+	return changed, errors.Join(errs...)
 }

@@ -293,13 +293,19 @@ func adminRulesRoot(p *paths) string {
 }
 
 // newPipeline builds the pipeline of rebuild and domain. closeLog closes
-// the journal and the source.
+// the journal and the source. While the plugin is disabled it renders for
+// Apache's internal ports (renderSource).
 func newPipeline(p *paths, source, templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
 	src, extras, closeSrc, err := openSource(p, source)
 	if err != nil {
 		return nil, nil, fmt.Errorf("source: %w", err)
 	}
-	return newPipelineFrom(p, src, extras, closeSrc, templates)
+	rsrc, err := renderSource(src, installStateDir)
+	if err != nil {
+		closeSrc()
+		return nil, nil, err
+	}
+	return newPipelineFrom(p, rsrc, extras, closeSrc, templates)
 }
 
 // newPipelineFrom is newPipeline with the cPanel data and the extras
@@ -604,9 +610,26 @@ func isDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// templatesStateDir is the installer state directory that records the
-// templates directory of the installation; tests replace it.
-var templatesStateDir = install.DefaultPaths().State
+// installStateDir is the installer state directory, which records the
+// templates directory of the installation and whether the plugin is
+// enabled; tests replace it.
+var installStateDir = install.DefaultPaths().State
+
+// renderSource gives the pipeline the cPanel data for the installer state
+// in stateDir (install.RenderSource): while the plugin is disabled, with
+// Apache's internal ports instead of the ports cPanel lists.
+func renderSource(src pipeline.Source, stateDir string) (pipeline.Source, error) {
+	ip := install.DefaultPaths()
+	ip.State = stateDir
+	st, ok, err := install.ReadState(install.Host{}, ip)
+	if err != nil {
+		return nil, fmt.Errorf("installer state: %w", err)
+	}
+	if !ok {
+		return src, nil
+	}
+	return install.RenderSource(src, st)
+}
 
 // resolveTemplates returns the custom templates directory (T-3) to
 // render with: the one given, none for "none", else the one recorded by
@@ -618,7 +641,7 @@ func resolveTemplates(flag string) string {
 		return ""
 	case "":
 		ip := install.DefaultPaths()
-		ip.State = templatesStateDir
+		ip.State = installStateDir
 		if st, ok, err := install.ReadState(install.Host{}, ip); err == nil && ok {
 			return st.Templates
 		}
