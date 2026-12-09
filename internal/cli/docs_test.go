@@ -38,6 +38,7 @@ var docInvocations = map[string][][]string{
 	"whm":          {{"whm", "cgi"}, {"whm", "job"}},
 	"cpanel":       {{"cpanel", "serve"}},
 	"guard":        {{"guard"}},
+	"domlog":       {{"domlog"}},
 	"bench":        {{"bench"}},
 	"uninstall":    {{"uninstall"}},
 }

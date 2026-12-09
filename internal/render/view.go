@@ -109,6 +109,10 @@ type ServerData struct {
 	// nil when ModSecurity is off for the domain (S-2, S-4). Use the
 	// "modsecurity" helper.
 	ModSecurity *Arg
+	// DomLog names the domain's cPanel access log for the requests nginx
+	// answers itself, or nil (N-8). Use the "domlog" helper first in the
+	// server block.
+	DomLog *DomLogData
 }
 
 // ApacheData describes the backend (M-6).
@@ -246,6 +250,9 @@ type MainData struct {
 	// set with it.
 	ModSecModule *Arg
 	ModSecHTTP   *Arg
+	// DomLog is set when nginx sends the requests it answers itself to
+	// cPanel's access logs (N-8).
+	DomLog *DomLogMainData
 }
 
 // TempData holds the temporary directories, set when Server.TempDir is.
@@ -438,6 +445,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		files = append(files, includeFile{p, text})
 		return argPtr(mustArg("include", p))
 	}
+	domLog := buildDomLog(s, d)
 	var client *Arg
 	if d.Client != nil {
 		client = file("client.conf", d.Client.ConfigText())
@@ -456,6 +464,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 		Site:         siteInc,
 		Tuning:       httpTuning,
 		ModSecurity:  msInc,
+		DomLog:       domLog,
 	}
 	if v.Apache != nil {
 		v.Apache.backend(&httpSrv)
@@ -481,6 +490,7 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 			Site:         siteInc,
 			Tuning:       httpsTuning,
 			ModSecurity:  msInc,
+			DomLog:       domLog,
 		}
 		if s.HTTP3 {
 			tlsSrv.QUIC = tlsSrv.Listen
@@ -524,6 +534,7 @@ func buildMain(s *Server) *MainData {
 	if s.AccessLog != "" {
 		m.AccessLog = argPtr(mustArg("access log", s.AccessLog))
 	}
+	m.DomLog = buildDomLogMain(s)
 	if s.TempDir != "" {
 		t := func(name string) Arg { return mustArg("temp dir", s.TempDir+"/"+name) }
 		m.Temp = &TempData{

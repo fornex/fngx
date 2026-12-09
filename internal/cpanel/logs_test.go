@@ -29,3 +29,49 @@ func TestAccessLogs_U7(t *testing.T) {
 		t.Error("bad user accepted")
 	}
 }
+
+// N-8: Account passes on the access log and the bytes log of each domain's
+// virtual host, an addon domain's from the subdomain behind it.
+func TestAccountLogTargets(t *testing.T) {
+	s := open(t, "testdata/server")
+	a, err := s.Account(context.Background(), "user1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][2]string{
+		"example.com": {"/etc/apache2/logs/domlogs/example.com", "/etc/apache2/logs/domlogs/example.com-bytes_log"},
+		// The fixture's addon virtual host lists no bytes log.
+		"example.org": {"/etc/apache2/logs/domlogs/addon.example.com", ""},
+	}
+	seen := 0
+	for _, d := range a.Domains {
+		w, ok := want[string(d.Name)]
+		if !ok {
+			continue
+		}
+		seen++
+		if d.AccessLog != w[0] || d.BytesLog != w[1] {
+			t.Errorf("%s: %q, %q; want %q, %q", d.Name, d.AccessLog, d.BytesLog, w[0], w[1])
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("found %d of %d domains", seen, len(want))
+	}
+}
+
+func TestLogTargets(t *testing.T) {
+	for _, c := range []struct {
+		list          []customLog
+		access, bytes string
+	}{
+		{nil, "", ""},
+		{[]customLog{{"combined", "/l/a"}, {`"%{%s}t %I .\n%{%s}t %O ."`, "/l/a-bytes_log"}}, "/l/a", "/l/a-bytes_log"},
+		{[]customLog{{"combined", "l/a"}, {"combined", "/l/../a"}, {"combined", "/l/b"}}, "/l/b", ""},
+		{[]customLog{{"common", "/l/a"}}, "", ""},
+	} {
+		a, b := logTargets(c.list)
+		if a != c.access || b != c.bytes {
+			t.Errorf("%v: %q, %q; want %q, %q", c.list, a, b, c.access, c.bytes)
+		}
+	}
+}

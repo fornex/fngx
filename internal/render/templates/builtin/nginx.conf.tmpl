@@ -25,6 +25,7 @@ server {
     root {{$.Root}};
     index index.php index.html index.htm;
     disable_symlinks if_not_owner;
+{{- template "domlog" .}}
 {{- template "firewall" .}}
 {{- template "cache" .}}
 {{- template "site" .}}

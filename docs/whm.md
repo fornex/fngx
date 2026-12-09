@@ -342,9 +342,10 @@ cPanel's virtual host files), the lines of nginx's error log for its
 names, and its PHP error log in nginx mode (decision 62). The same lists
 are printed by `fngx logs` ([rebuild.md](rebuild.md#services-and-logs-u-6-u-7)).
 
-cPanel's access logs are written by Apache: requests nginx answers itself
-(every request in nginx mode, static files in hybrid mode) are not in them
-yet (N-8).
+cPanel's access logs hold the requests Apache answers and those nginx
+answers itself (every request in nginx mode, static files in hybrid mode,
+cache hits; N-8, [domlogs.md](domlogs.md)). The lines arrive in batches,
+as Apache's do.
 
 A log is opened without following a symbolic link and must be a regular
 file. The PHP error log, which is in a directory the account owns, must

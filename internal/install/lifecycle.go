@@ -359,6 +359,11 @@ func (in *Installer) Install(ctx context.Context) (Findings, error) {
 		if err := in.hookSteps(ctx, t, st.Templates); err != nil {
 			return err
 		}
+		// Before the first rebuild, which sends nginx's lines to the
+		// relay only when its unit exists.
+		if err := in.domLogSteps(ctx, t); err != nil {
+			return err
+		}
 		if err := in.whmSteps(ctx, t); err != nil {
 			return err
 		}

@@ -119,9 +119,9 @@ directory so that no link leads out of it). A log is opened without
 following a final symbolic link and must be a regular file with a single
 link; control characters in its lines are replaced.
 
-The access logs are written by Apache, so in nginx mode, and for the
-static files nginx serves in hybrid mode, they lack the requests nginx
-answered itself (an open part of N-8).
+The access logs hold the requests Apache answered and, through
+`fngx-domlog.service`, those nginx answered itself (N-8,
+[domlogs.md](domlogs.md)).
 
 `fngx domain block|limit on|off DOMAIN` changes a domain state and rebuilds
 the domain the same way; see [domain-state.md](domain-state.md).

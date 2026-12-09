@@ -23,6 +23,7 @@ import (
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/cpanel"
+	"github.com/fornex/fngx/internal/domlog"
 	"github.com/fornex/fngx/internal/install"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
@@ -129,6 +130,10 @@ cPanel data is removed by "all" and by naming it with "domain".
 Options go before the target:
 `, product.Name)
 }
+
+// domLogUnitDir is where the rebuild looks for the unit of the access
+// log relay (N-8); tests replace it.
+var domLogUnitDir = install.DefaultPaths().SystemdDir
 
 func newCmdFlags(name string, stderr io.Writer, usage func(io.Writer)) *flag.FlagSet {
 	fs := flag.NewFlagSet(product.Name+" "+name, flag.ContinueOnError)
@@ -355,6 +360,11 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 		// as "nobody", as they did before it existed, so a rebuild does
 		// not fail on a server that has not been enabled again since.
 		srv.User, srv.Group = render.NginxGroup, ""
+	}
+	if install.DomLogInstalled(install.Host{}, domLogUnitDir) {
+		// N-8: the relay runs (install writes its unit before the first
+		// rebuild); without it nginx would log an alert per request.
+		srv.DomLog = &render.DomLog{Socket: install.DefaultPaths().DomLogSocket, Dir: domlog.DefaultDir}
 	}
 	logger := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if ex, ok := extras.(serverExtras); ok {

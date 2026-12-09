@@ -96,6 +96,10 @@ type Domain struct {
 	ApacheIP netip.Addr
 	// TLS is the installed certificate, nil if there is none.
 	TLS *render.TLS
+	// AccessLog and BytesLog are the access log and the bytes log of the
+	// domain's virtual host in cPanel's data, empty if unknown
+	// (render.Domain.AccessLog, N-8).
+	AccessLog, BytesLog string
 	// ServiceName is the cPanel service name of the domain, empty if it has
 	// none or it equals Name: the "servername" of its cPanel virtual host,
 	// which for an addon domain is the subdomain behind it (see

@@ -41,6 +41,22 @@ Directive references:
 {{- end}}
 
 {{- /*
+cPanel's access log (N-8, docs/domlogs.md). "domlog" goes into every server
+block before the firewall and any other rewrite module directive or include:
+"set" runs in order with them, and a request answered before it would not be
+logged. Called with a ServerData value. A template that leaves it out keeps
+working; the rebuild warns that the domain's requests miss the access log.
+*/ -}}
+{{- define "domlog"}}
+{{- with .DomLog}}
+    set ${{.Prefix}} {{.Name}};
+{{- if .All}}
+    set ${{.Prefix}}_all 1;
+{{- end}}
+{{- end}}
+{{- end}}
+
+{{- /*
 Firewall (S-5, S-6, docs/firewall.md). "firewall" goes into every server
 block, before any other rewrite module directive and before the admin and
 client includes, so that its checks run first; it is called with a ServerData
