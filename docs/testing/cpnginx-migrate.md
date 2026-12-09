@@ -3,8 +3,9 @@
 A switch from Cpnginx to the plugin, run end to end on the cPanel test
 server: Cpnginx was installed fresh and configured to use every setting
 the migration reads (I-8, I-9); the answers of all sites were recorded; the
-switch followed decision 31; the answers were compared with Apache's
-(decision of 9 December 2026: Apache is the reference); the server was
+switch followed decision 31 (save Cpnginx's settings, remove Cpnginx with
+its own command, then install the plugin); the answers were compared with
+Apache's (decision of 9 December 2026: Apache is the reference); the server was
 then put back as it was before the run. Defects found are listed with the
 pull requests that fix them.
 
@@ -19,12 +20,15 @@ of a production server.
   the server itself with `curl --resolve` and `fngx respdiff`.
 - Before the run the plugin (`f2ba90f`) was installed and enabled, with one
   existing account in proxy mode. The plugin was removed with
-  `fngx uninstall` before Cpnginx was installed, as decision 78 requires.
+  `fngx uninstall` before Cpnginx was installed, as decision 78
+  (a fresh Cpnginx on the test server, installed as its documentation says)
+  requires.
 - Cpnginx 13.7 was installed with its documented installer and no licence
   key. Settings were made in its WHM pages and, where the pages store them,
   read back from its data files. The ModSecurity module of Cpnginx was not
   installed, so its switch was not tested.
-- Four test accounts held 13 sites: main, addon, sub and parked domains.
+- Four test accounts held 11 sites (main, addon, sub and parked domains);
+  with the existing account's site, 12 sites.
   The mode settings covered proxy, hybrid and nginx; two application
   templates (WordPress, and Magento 2, which has no equivalent); the
   `req_limit` and `suspend` templates; one custom template; admin
@@ -33,11 +37,17 @@ of a production server.
   default mode, default PHP, body size, proxy tuning, cache values, the
   static file list, the server php.ini values and one user's php.ini
   values. Each site had a self-signed certificate. 14 paths were requested
-  per name over HTTP and HTTPS: 476 requests per snapshot.
-- Switch, as in decision 31: copy Cpnginx's files → `fngx migrate -dry-run
+  per name over HTTP and HTTPS, for 17 names (the 12 sites, 3 addon service
+  names and 2 `www.` names): 476 targets per snapshot, each requested twice
+  to see whether the answer is stable.
+- Switch: copy Cpnginx's files → `fngx migrate -dry-run
   cpnginx` → `install.py remove` → `install.sh -- -clean-cpnginx` (build of
   `main` at `6868eed`) → `fngx migrate -from COPY cpnginx` →
   `fngx php add` for the three versions → `fngx rebuild all`.
+- This order differs from docs/migrate.md, which writes the settings before
+  Cpnginx is removed, so that `install` finds them. Here `migrate` ran
+  after `install` (from the copy) and replaced the proxy mode that
+  `install` had given every domain. The documented order was not run.
 - During the removal of Cpnginx and the installation, a probe asked one
   site over HTTP and one over HTTPS every 0.5 s.
 
@@ -45,16 +55,17 @@ of a production server.
 
 | Step | What was observed | Result |
 | --- | --- | --- |
-| Dry run (release build) | 0 errors, 10 warnings, 11 domains mapped. Two values were not moved although Cpnginx had used them: the www redirects and the php.ini values (D1, D2). A user's php.ini file was taken for a domain named `<user>.fpm` (D2). Settings of an addon's service name were called "not a domain in cPanel" (D3) | partial |
+| Dry run (`6868eed`) | 0 errors, 10 warnings, 11 domains mapped. Two values were not moved although Cpnginx had used them: the www redirects and the php.ini values (D1, D2). A user's php.ini file was taken for a domain named `<user>.fpm` (D2). Settings of an addon's service name were called "not a domain in cPanel" (D3) | partial |
 | `install.py remove` | 19 s. Sites did not answer for 3.2 s (both probes); then Apache answered alone | pass |
 | `install.sh -- -clean-cpnginx` | 820 s in all, nginx build 299 s. Sites did not answer for about 10 s while Apache moved to its internal ports and nginx started (docs/install.md gives 7.6 s for one site). `install` warned that new domains get nginx mode without a PHP version set up | pass |
 | `migrate -from` | 0.11 s; 11 domain files, 6 admin rule files. No failed probe | pass |
 | First `rebuild all` | The two nginx-mode domains were not applied: their PHP versions were not set up yet. The migration report had not said so (D3). After `fngx php add ea-php81 ea-php82 ea-php83`: 11 applied, about 3 s | partial |
-| Second and third `migrate` (same build, then the fixed build twice) | Settings files unchanged by a repeated run (checksums). The fixed build changed only what the fixes add. A run within the same second as the previous one failed on the backup name (D3) | pass |
+| `migrate` again: once with `6868eed`, then twice with the fixes of D1 and D2 | Settings files unchanged by a repeated run with the same build (checksums). The first run with the fixes changed only what they add. One run, started within the same second as the previous one, failed on the backup name and wrote nothing (D3); run again a second later, it changed nothing | partial |
 
 Downtime in total: about 3 s at the removal of Cpnginx and about 10 s at
 the installation. Between the two, Apache served the sites alone for
-7.5 min (the nginx build).
+7.5 min: the first part of the installation (build dependencies and the
+nginx build), until Apache moved to its internal ports.
 
 ## Answers compared with Apache
 
@@ -62,34 +73,36 @@ Apache's answers were recorded right after Cpnginx's removal, while Apache
 served the sites alone on ports 80 and 443. Cpnginx's own answers, recorded
 just before, were not usable as a reference: Cpnginx answered `445` to most
 requests of that snapshot (10 requests per second, 8 at a time). With the
-request limits configured as above this is probably its limit; that was not
-confirmed. With the same rates the plugin did not limit the snapshot (see
-"Known differences").
+per-address limit of 20 r/s configured (see "Known differences") this is
+probably that limit without a burst, so that 8 requests arriving together
+are rejected; that was not confirmed. With the same rates the plugin did
+not limit the snapshot.
 
-After the switch, with the fixes of D1 and D2: 476 requests, 186 with a
+After the switch, with the fixes of D1 and D2: 476 targets, 186 with a
 critical difference, 225 with warnings only, 65 with info only. Every
 difference is explained below. None is a defect of the migration.
 
 | Difference | Sites | Explanation |
 | --- | --- | --- |
 | `X-Frame-Options: SAMEORIGIN`, `X-XSS-Protection: 1; mode=block` added | all except the blocked one | Expected: the firewall switches moved from Cpnginx (`XFRAME_ATTACK_PROTECTION`, `XSS_PROTECTION`) |
-| Connection closed without an answer | the `suspend` site | Expected: `suspend` becomes the blocked state, answered with 444 (decision 32) |
-| `445` on some requests | the `req_limit` site | Expected: `req_limit` becomes the request-limited state (decision 32). Which requests hit the limit depends on timing |
+| Connection closed without an answer | the `suspend` site | Expected: `suspend` becomes the blocked state, answered with 444 (decisions 28 and 32) |
+| `445` on some requests | the `req_limit` site | Expected: `req_limit` becomes the request-limited state, answered with 445 (decisions 29 and 32). Which requests hit the limit depends on timing |
 | `301` to `https://www.` | the site with HTTPS and www redirects | Expected: `HTTPS_REDIRECTION` and `WWW_REDIRECTION` (`nontowww`) moved. Cpnginx redirected the same way |
 | `/admin-rw` and `/admin-inc` answer `302` and `200` instead of `404` | the hybrid site with admin rules | Expected: the admin `.rewrite` and `.include` files moved |
 | `/old`, `/pretty/x`, `/dir/` answer differently; `404` becomes `200` | the two sites in nginx mode | Known mode difference: nginx mode does not read `.htaccess`; the WordPress template passes unknown paths to `index.php`; nginx's directory listing differs from Apache's |
 | `ini.php` shows other values | the nginx-mode sites | Expected: the server's and the user's php.ini values moved (`memory_limit`, `max_execution_time` and others, unchangeable with `ini_set`). Apache's PHP never had them |
 | `Cache-Control`, `Pragma` missing; `charset` missing or different in `Content-Type` on error pages and listings | nginx-mode and hybrid sites | Known mode difference: these pages come from nginx, not from Apache's error documents |
 | Body "varies" between two identical requests | Apache's error pages | Not a difference: cPanel's error page contains the request time to the second (two requests 1 s apart differ in that line only) |
-| HTTPS to an addon's service name (`addon.main`) fails in the TLS handshake; HTTP is served | 3 addon domains | Known limitation, documented in docs/cpanel-source.md ("Serving the service name"): a customer decision. Apache answered it. Cpnginx's own settings for the service name are not moved (they now get a clear line in the report, D3) |
+| HTTPS to an addon's service name (`addon.main`) fails in the TLS handshake; HTTP is served | 3 addon domains | Known limitation, documented in docs/cpanel-source.md ("Serving the service name"), awaiting the customer's decision. Apache answered it. Cpnginx's own settings for the service name are not moved (they now get a clear line in the report, D3) |
 | `www.addon.main` follows the addon domain's settings (here: HTTPS redirect) | 1 addon domain | Expected: the name belongs to the addon domain's virtual host in cPanel, as it does for Apache |
 
 Known differences that the comparison does not show, because Cpnginx was
 not the reference:
 
 - Request limits. Cpnginx probably rejected the snapshot's requests with
-  its limit of 20 r/s per address (`445`, see above). The plugin moves the rates but adds its default bursts (20 per
-  address, 200 per domain, docs/firewall.md) and answers `429`. Cpnginx's
+  its limit of 20 r/s per address (`445`, see above). The plugin moves the
+  rates but adds its default bursts (20 per address, 200 per domain,
+  docs/firewall.md) and answers `429`. Cpnginx's
   burst is not documented. A server that relied on Cpnginx rejecting
   short bursts needs `fw_req_ip_burst` and `fw_req_host_burst` set by
   hand.
@@ -133,7 +146,7 @@ values move too.
 
 | Check | What was observed | Result |
 | --- | --- | --- |
-| `fngx disable` | Apache back on 80 and 443. Its answers equal the reference: 476 requests, all critical lines are the request time in cPanel's error pages | pass |
+| `fngx disable` | Apache back on 80 and 443. Its answers equal the reference: 476 targets, all critical lines are the request time in cPanel's error pages | pass |
 | `enable` and `disable` again, probed | No answer for 9.3 s at `enable` and 8.5 s at `disable` (docs/install.md: 7.6 s and 10 s) | pass |
 | Reconcile while disabled | The reconcile timer kept running and failed every time: the configuration was rendered with Apache's ports 80/443, which nginx itself listens on ("nginx listens there itself"). The unit stayed "failed" after `uninstall` | fail (D4) |
 | `fngx uninstall` | Apache on 80 and 443, plugin files and units removed, backup archive written | pass |
@@ -149,6 +162,8 @@ values move too.
 
 ## Not checked
 
+- The documented order of docs/migrate.md (migrate before removing
+  Cpnginx), in which `install` keeps the migrated modes.
 - Production settings (Q-5).
 - Cpnginx's ModSecurity, which was not installed.
 - Going back to Cpnginx after the switch.

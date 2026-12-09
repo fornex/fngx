@@ -11,7 +11,8 @@ The order chosen by the customer (28 November 2026): save Cpnginx's
 settings, remove Cpnginx with its own documented command, then install the
 plugin. The sites are served by Apache alone for the time between the two
 steps, and there are two short interruptions of a few seconds while Apache
-and then nginx restart (about 8 s each on the test server).
+and then nginx restart (on the test server 3 s at the removal of Cpnginx
+and about 10 s at the installation).
 
 As root:
 
@@ -41,9 +42,9 @@ cd /home/cpnginx-VERSION && python3 install.py remove
 #    without settings.
 ./install.sh -- -clean-cpnginx
 
-# 5a. Set up the PHP versions the report names for nginx mode, then apply.
-fngx php add ea-php81 ea-php83
-fngx rebuild all
+# 5a. Set up the PHP versions that domains in nginx mode use (php add
+#     applies the configuration afterwards).
+fngx php add VERSION...
 
 # 6. Record again and compare.
 fngx respdiff snapshot -server SERVER_IP -targets domains.txt -out after.json
