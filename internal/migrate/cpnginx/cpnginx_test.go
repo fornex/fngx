@@ -560,28 +560,71 @@ func TestMapUnknownNames(t *testing.T) {
 	}
 }
 
-// PHP-2: versions that domains in nginx mode get but that are not set up
-// are reported once per version with the domains; set-up versions, other
-// modes and domains without a version are not.
+// PHP-2: versions that domains in nginx mode get but that rebuild cannot
+// use are reported once per version and reason, with the domains; the
+// account's existing layer counts as in rebuild; set-up versions, other
+// modes and domains without a version are not reported.
 func TestCheckPHP(t *testing.T) {
 	nginx, hybrid := model.ModeNginx, model.ModeHybrid
-	v81, v83 := model.PHPVersion("ea-php81"), model.PHPVersion("ea-php83")
-	p := &Plan{Domains: map[model.Domain]model.Settings{
-		"b.example.com": {Mode: &nginx},
-		"a.example.com": {Mode: &nginx},
-		"c.example.com": {Mode: &nginx, PHPVersion: &v83},
-		"d.example.com": {Mode: &hybrid},
-	}}
-	p.Server.Defaults.PHPVersion = &v81
-	p.CheckPHP(func(v model.PHPVersion) bool { return v == v83 })
-	if len(p.Notes) != 1 || p.Notes[0].Level != LevelWarning || p.Notes[0].Key != "PHP_FPM" ||
-		!strings.Contains(p.Notes[0].Msg, "ea-php81 is not set up") || !strings.Contains(p.Notes[0].Msg, "a.example.com, b.example.com until") ||
-		!strings.Contains(p.Notes[0].Msg, "php add ea-php81") {
-		t.Errorf("notes: %+v", p.Notes)
+	v74, v81, v83, bad := model.PHPVersion("ea-php74"), model.PHPVersion("ea-php81"), model.PHPVersion("ea-php83"), model.PHPVersion("ea-php8.3")
+	accts := Accounts{"user1": {"a.example.com", "b.example.com", "c.example.com"}, "user2": {"d.example.com", "e.example.com", "f.example.com"}}
+	check := func(v model.PHPVersion) error {
+		switch v {
+		case v83:
+			return nil
+		case bad:
+			return errors.New("want two or three digits")
+		}
+		return ErrPHPNotSetUp
+	}
+	plan := func() *Plan {
+		p := &Plan{Domains: map[model.Domain]model.Settings{
+			"b.example.com": {Mode: &nginx},
+			"a.example.com": {Mode: &nginx},
+			"c.example.com": {Mode: &nginx, PHPVersion: &v83},
+			"d.example.com": {Mode: &hybrid},
+			"e.example.com": {Mode: &nginx},
+			"f.example.com": {Mode: &nginx, PHPVersion: &bad},
+		}}
+		p.Server.Defaults.PHPVersion = &v81
+		return p
+	}
+	// user2's own version wins over the server's for e, as in rebuild.
+	users := map[model.User]model.Settings{"user2": {PHPVersion: &v74}}
+	p := plan()
+	p.CheckPHP(accts, users, check, nil)
+	var msgs []string
+	for _, n := range p.Notes {
+		if n.Level != LevelWarning || n.Key != "PHP_FPM" {
+			t.Errorf("note %+v", n)
+		}
+		msgs = append(msgs, n.Msg)
+	}
+	if len(msgs) != 3 ||
+		!strings.Contains(msgs[0], "ea-php74 is not set up") || !strings.Contains(msgs[0], "apply e.example.com until") ||
+		!strings.Contains(msgs[1], "ea-php8.3 cannot be used") || !strings.Contains(msgs[1], "two or three digits") || !strings.Contains(msgs[1], "f.example.com") ||
+		!strings.Contains(msgs[2], "ea-php81 is not set up") || !strings.Contains(msgs[2], "apply a.example.com, b.example.com until") || !strings.Contains(msgs[2], "php add ea-php81") {
+		t.Errorf("notes: %q", msgs)
+	}
+
+	// A version locked to the server layer ignores the domain's own.
+	p = plan()
+	p.Server.Access = map[model.Field]model.Access{model.FieldPHPVersion: model.AccessLocked}
+	p.CheckPHP(accts, nil, check, nil)
+	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0].Msg, "ea-php81 is not set up") ||
+		!strings.Contains(p.Notes[0].Msg, "a.example.com, b.example.com, c.example.com, e.example.com, f.example.com") {
+		t.Errorf("locked: %+v", p.Notes)
+	}
+
+	// Without a check, one note says why.
+	p = plan()
+	p.CheckPHP(accts, users, nil, errors.New("no manager"))
+	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0].Msg, "not checked: no manager") {
+		t.Errorf("unchecked: %+v", p.Notes)
 	}
 
 	p = &Plan{Domains: map[model.Domain]model.Settings{"a.example.com": {Mode: &nginx}}}
-	p.CheckPHP(func(model.PHPVersion) bool { return false })
+	p.CheckPHP(accts, nil, check, errors.New("no manager"))
 	if len(p.Notes) != 0 {
 		t.Errorf("domain without a version: %+v", p.Notes)
 	}

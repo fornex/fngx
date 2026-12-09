@@ -108,7 +108,12 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 		return fail(ExitError, fmt.Errorf("settings: %w", err))
 	}
 	plan := cpnginx.Map(data, accounts, srv, existing)
-	plan.CheckPHP(phpSetUp())
+	userLayers, err := st.LoadAllUsers()
+	if err != nil {
+		return fail(ExitError, fmt.Errorf("settings: %w", err))
+	}
+	check, checkErr := phpCheck()
+	plan.CheckPHP(accounts, userLayers, check, checkErr)
 	printMigration(stdout, plan, *asJSON)
 
 	errCount := plan.Count(cpnginx.LevelError)
@@ -171,18 +176,25 @@ func readAccounts(ctx context.Context, p *paths, fixtureFile string) (cpnginx.Ac
 	return out, services, errors.Join(errs...)
 }
 
-// phpSetUp tells the migration which PHP versions are set up for nginx
-// mode. When the PHP-FPM manager cannot be opened every version counts as
-// set up: rebuild reports a missing one in any case.
-var phpSetUp = func() func(model.PHPVersion) bool {
+// phpCheck returns the check of PHP versions for the migration report:
+// nil for a version set up for nginx mode, cpnginx.ErrPHPNotSetUp for one
+// that is not, the parse error for a name that is no such version. The
+// error says why no check is possible; tests replace it.
+var phpCheck = func() (func(model.PHPVersion) error, error) {
 	m, err := newPHPManager(phpfpm.DefaultRoot)
-	return func(v model.PHPVersion) bool {
-		if err != nil {
-			return true
-		}
-		pv, perr := phpfpm.ParseVersion(v)
-		return perr != nil || m.IsSetUp(pv)
+	if err != nil {
+		return nil, err
 	}
+	return func(v model.PHPVersion) error {
+		pv, err := phpfpm.ParseVersion(v)
+		if err != nil {
+			return err
+		}
+		if !m.IsSetUp(pv) {
+			return cpnginx.ErrPHPNotSetUp
+		}
+		return nil
+	}, nil
 }
 
 func printMigration(w io.Writer, p *cpnginx.Plan, asJSON bool) {

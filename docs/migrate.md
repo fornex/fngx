@@ -79,11 +79,13 @@ service name (the subdomain behind it) are reported as such and not moved:
 the addon domain's own settings are.
 
 The report also names every PHP version that domains in nginx mode get from
-the migrated settings but that is not set up for nginx mode yet, with those
-domains: `rebuild` cannot apply them until `fngx php add VERSION` sets the
-version up ([php-fpm.md](php-fpm.md)). A domain without a version of its own
-or of the server uses the one MultiPHP gives it, which the migration does
-not check.
+the migrated settings and their accounts' existing settings, as `rebuild`
+resolves them, but that `rebuild` cannot use, with those domains: a version
+not set up for nginx mode yet, which `fngx php add VERSION` sets up
+([php-fpm.md](php-fpm.md)), or a name that is no PHP version of nginx mode.
+A domain without a version on any layer uses the one MultiPHP gives it,
+which the migration does not check. When the versions cannot be checked at
+all, the report says so.
 
 Before writing, the command saves into
 `/root/fngx-cpnginx-backup-TIME.tar.gz` (mode 0600, I-10) the Cpnginx files

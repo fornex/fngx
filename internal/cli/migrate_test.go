@@ -8,17 +8,26 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/fornex/fngx/internal/migrate/cpnginx"
+	"github.com/fornex/fngx/internal/model"
 )
 
 // U-12, I-10: a dry run reports and writes nothing; a real run backs up
 // and writes the settings.
 func TestMigrateCpnginx(t *testing.T) {
+	old := phpCheck
+	t.Cleanup(func() { phpCheck = old })
+	phpCheck = func() (func(model.PHPVersion) error, error) {
+		return func(model.PHPVersion) error { return cpnginx.ErrPHPNotSetUp }, nil
+	}
 	dir := t.TempDir()
 	from := filepath.Join(dir, "server")
 	files := map[string]string{
 		"etc/cpnginx/data/settings.json":       `{"WEB_SERVER":["hybrid"],"PROXY_CACHE":["1"],"MOD_SECURITY":["1"]}`,
 		"etc/cpnginx/data/firewall.json":       `{"USER_AGENT_ATTACK_PROTECTION":["1"]}`,
 		"home/alice/.cpnginx/example.com.json": `{"WEB_SERVER":["proxy"],"PROXY_CACHE":["1"]}`,
+		"home/alice/.cpnginx/nx.example.com.json": `{"WEB_SERVER":["nginx"],"PHP_FPM":["ea-php83"]}`,
 		// Cpnginx keeps settings for an addon's service name too.
 		"etc/cpnginx/domains/addon.example.com.json": `{"MAX_BODY_SIZE":["10m"]}`,
 	}
@@ -32,7 +41,7 @@ func TestMigrateCpnginx(t *testing.T) {
 		}
 	}
 	source := filepath.Join(dir, "cpanel.json")
-	if err := os.WriteFile(source, []byte(`{"accounts":[{"user":"alice","domains":[{"name":"example.com"},`+
+	if err := os.WriteFile(source, []byte(`{"accounts":[{"user":"alice","domains":[{"name":"example.com"},{"name":"nx.example.com"},`+
 		`{"name":"addon.example.org","kind":"addon","service_name":"addon.example.com"}]}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +51,9 @@ func TestMigrateCpnginx(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code := Run(append(append([]string{"migrate"}, base...), "-dry-run", "cpnginx"), &out, &errOut)
-	if code != ExitOK || !strings.Contains(out.String(), "2 domains mapped") || !strings.Contains(out.String(), "MOD_SECURITY") ||
-		!strings.Contains(out.String(), "addon.example.com: has Cpnginx settings but is the service name of addon domain addon.example.org") {
+	if code != ExitOK || !strings.Contains(out.String(), "3 domains mapped") || !strings.Contains(out.String(), "MOD_SECURITY") ||
+		!strings.Contains(out.String(), "addon.example.com: has Cpnginx settings but is the service name of addon domain addon.example.org") ||
+		!strings.Contains(out.String(), `ea-php83 is not set up for nginx mode; rebuild cannot apply nx.example.com until "fngx php add ea-php83"`) {
 		t.Fatalf("dry run: %d\n%s%s", code, out.String(), errOut.String())
 	}
 	if _, err := os.Stat(filepath.Join(settings, "domains", "example.com")); !os.IsNotExist(err) {

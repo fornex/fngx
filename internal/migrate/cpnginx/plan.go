@@ -4,6 +4,7 @@ package cpnginx
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -255,26 +256,66 @@ func mergeINI(cur, add []model.INIEntry) []model.INIEntry {
 	return append(out, add...)
 }
 
+// ErrPHPNotSetUp is what the check given to CheckPHP returns for a
+// version that is not set up for nginx mode.
+var ErrPHPNotSetUp = errors.New("not set up")
+
 // CheckPHP reports the PHP versions that domains in nginx mode get from
-// the plan but that are not set up for nginx mode (PHP-2): rebuild cannot
-// apply such a domain until the version is set up with "php add". setUp
-// tells whether a version is set up. A domain without a version of its
-// own or of the server uses the version MultiPHP gives it, which is not
-// known here.
-func (p *Plan) CheckPHP(setUp func(model.PHPVersion) bool) {
-	missing := map[model.PHPVersion][]string{}
+// the plan, with their accounts' existing settings, but that rebuild
+// cannot use (PHP-2): versions that are not set up yet, which "php add"
+// sets up, and names that are no PHP version of nginx mode. check returns
+// nil for a usable version and ErrPHPNotSetUp for one that is not set up;
+// checkErr, when not nil, says why no version could be checked. A domain
+// without a version from any layer uses the version MultiPHP gives it,
+// which is not known here.
+func (p *Plan) CheckPHP(accounts Accounts, users map[model.User]model.Settings, check func(model.PHPVersion) error, checkErr error) {
+	type problem struct {
+		v      model.PHPVersion
+		reason string
+	}
+	owner := map[model.Domain]model.User{}
+	for u, doms := range accounts {
+		for _, d := range doms {
+			owner[d] = u
+		}
+	}
+	bad := map[problem][]string{}
 	for dom, s := range p.Domains {
-		e := model.Resolve(p.Server, model.Settings{}, s)
+		e := model.Resolve(p.Server, users[owner[dom]], s)
 		v := e.PHPVersion.Value
-		if e.Mode.Value != model.ModeNginx || v == "" || setUp(v) {
+		if e.Mode.Value != model.ModeNginx || v == "" {
 			continue
 		}
-		missing[v] = append(missing[v], string(dom))
+		if checkErr != nil {
+			bad[problem{v, ""}] = append(bad[problem{v, ""}], string(dom))
+			continue
+		}
+		err := check(v)
+		switch {
+		case err == nil:
+			continue
+		case errors.Is(err, ErrPHPNotSetUp):
+			bad[problem{v, ErrPHPNotSetUp.Error()}] = append(bad[problem{v, ErrPHPNotSetUp.Error()}], string(dom))
+		default:
+			bad[problem{v, err.Error()}] = append(bad[problem{v, err.Error()}], string(dom))
+		}
 	}
-	for _, v := range slices.Sorted(maps.Keys(missing)) {
-		doms := missing[v]
+	if checkErr != nil && len(bad) > 0 {
+		p.note(LevelWarning, "", "PHP_FPM", "PHP versions of domains in nginx mode not checked: %v", checkErr)
+		return
+	}
+	keys := slices.SortedFunc(maps.Keys(bad), func(a, b problem) int {
+		return strings.Compare(string(a.v)+"\x00"+a.reason, string(b.v)+"\x00"+b.reason)
+	})
+	for _, k := range keys {
+		doms := bad[k]
 		slices.Sort(doms)
-		p.note(LevelWarning, "", "PHP_FPM", "%s is not set up for nginx mode; rebuild cannot apply %s until \"%s php add %s\" sets it up", v, strings.Join(doms, ", "), product.Name, v)
+		list := strings.Join(doms, ", ")
+		if k.reason == ErrPHPNotSetUp.Error() {
+			p.note(LevelWarning, "", "PHP_FPM", "%s is not set up for nginx mode; rebuild cannot apply %s until \"%s php add %s\" sets it up", k.v, list, product.Name, k.v)
+			continue
+		}
+		p.note(LevelWarning, "", "PHP_FPM", "%s cannot be used in nginx mode (%s); rebuild cannot apply %s until another version is set", k.v, k.reason, list)
 	}
 }
 
