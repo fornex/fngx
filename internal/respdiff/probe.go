@@ -381,16 +381,6 @@ func tlsInfo(cs tls.ConnectionState) *TLSInfo {
 	return info
 }
 
-// unstableBody ends BodyInfo.Unstable when a repeat had the same status
-// and no error, only another body. Snapshots store the text, so it must
-// not change.
-const unstableBody = "returned another body"
-
-// unstableBodyOnly reports whether a repeat differed only in its body.
-func unstableBodyOnly(unstable string) bool {
-	return strings.HasSuffix(unstable, " "+unstableBody)
-}
-
 // probe requests one target over one scheme Repeat times and returns the
 // first result, with Body.Stable set when Repeat >= 2.
 func (p *prober) probe(ctx context.Context, t Target, scheme string) Result {
@@ -398,8 +388,12 @@ func (p *prober) probe(ctx context.Context, t Target, scheme string) Result {
 	if p.cfg.Repeat < 2 || first.Body == nil || first.Error != nil {
 		return first
 	}
+	// The repeats stop at a failure or another status. A repeat that only
+	// returned another body does not stop them: the comparison rates a
+	// varying body on an error page lower than a varying status, so a
+	// later status difference must not be hidden behind it.
 	stable := true
-	for n := 1; n < p.cfg.Repeat && stable; n++ {
+	for n := 1; n < p.cfg.Repeat; n++ {
 		r := p.attempt(ctx, t, scheme)
 		switch {
 		case r.Error != nil:
@@ -407,11 +401,16 @@ func (p *prober) probe(ctx context.Context, t Target, scheme string) Result {
 		case r.Status != first.Status:
 			first.Body.Unstable = fmt.Sprintf("repeat %d returned status %d", n+1, r.Status)
 		case r.Body == nil || r.Body.NormSHA256 != first.Body.NormSHA256:
-			first.Body.Unstable = fmt.Sprintf("repeat %d %s", n+1, unstableBody)
+			if stable {
+				first.Body.Unstable = fmt.Sprintf("repeat %d %s", n+1, unstableBody)
+			}
+			stable = false
+			continue
 		default:
 			continue
 		}
 		stable = false
+		break
 	}
 	first.Body.Stable = &stable
 	return first

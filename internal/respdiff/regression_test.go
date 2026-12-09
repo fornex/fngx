@@ -86,6 +86,28 @@ func TestErrorPageWithTime_Q5(t *testing.T) {
 	if got := fields(rep); got["body.stability"] != SevCritical {
 		t.Errorf("error page with a varying status: %v", got)
 	}
+
+	// With three requests a body difference on the second one must not
+	// hide a status difference on the third.
+	cfg.Repeat = 3
+	var m atomic.Int64
+	sw.set(func(w http.ResponseWriter, _ *http.Request) {
+		k := m.Add(1)
+		if k%3 == 0 {
+			w.WriteHeader(http.StatusBadGateway)
+		} else {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		fmt.Fprintf(w, "<title>404 Not Found</title> on 09-Dec-2026 14:17:%02d UTC", 30+k)
+	})
+	after := take(t, cfg, "example.com")
+	if u := after.Results[0].Body.Unstable; u != "repeat 3 returned status 502" {
+		t.Errorf("unstable = %q", u)
+	}
+	rep = compare(t, before, after)
+	if got := fields(rep); got["body.stability"] != SevCritical {
+		t.Errorf("status on the third repeat hidden: %v", got)
+	}
 }
 
 // TestBrokenPageWithoutRepeat_I11: with a baseline of one request per
@@ -260,14 +282,14 @@ func TestReviewCompareCases(t *testing.T) {
 				r.Body.Unstable = "repeat 2 returned another body"
 			}),
 			map[string]Severity{"body.stability": SevWarning}},
-		{"redirect body varies after",
+		{"redirect body varies after (target may vary)",
 			ok("http", func(r *Result) { r.Status = 302 }),
 			ok("http", func(r *Result) {
 				r.Status = 302
 				r.Body.Stable = new(false)
 				r.Body.Unstable = "repeat 2 returned another body"
 			}),
-			map[string]Severity{"body.stability": SevInfo}},
+			map[string]Severity{"body.stability": SevCritical}},
 		{"error page status varies after",
 			ok("http", func(r *Result) { r.Status = 404 }),
 			ok("http", func(r *Result) {
