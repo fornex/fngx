@@ -21,7 +21,7 @@ import (
 // mode, PHP version, cache and the values of requests to Apache.
 func DomainPage() []Group {
 	return []Group{
-		{ID: "general", Fields: slices.Clone(generalFields)},
+		{ID: "general", Fields: append(slices.Clone(generalFields), appTemplateField)},
 		{ID: "cache", Fields: slices.Clone(cacheFields)},
 		{ID: "tuning", Fields: slices.Clone(tuningFields)},
 	}

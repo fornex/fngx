@@ -87,13 +87,10 @@ field **Mode**. The change is applied at once.
   ([templates.md](templates.md#static-files-in-hybrid-mode-m-7)).
 - **nginx** does not use Apache for the domain. `.htaccess` is ignored
   completely; rewrite rules come from an application template
-  (WordPress, Joomla, Drupal, Laravel, OpenCart, React, or your own)
+  (WordPress, Joomla, Drupal, Laravel, OpenCart, React, or your own),
+  chosen in the field **Application template** on the same tab
   ([templates.md](templates.md#application-templates-t-2)). The domain's
   PHP version must be set up first (next section).
-
-The application template of a domain is chosen by its owner on the cPanel
-page. The WHM domain page has no field for it in this version: you set
-only the server default, in **Server settings**, group **Mode and PHP**.
 
 Before you switch a site to hybrid or nginx, check what its `.htaccess`
 does. To compare how a site answers before and after, use

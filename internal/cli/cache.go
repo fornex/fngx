@@ -39,17 +39,17 @@ type purgeResult struct {
 
 func runCache(args []string, stdout, stderr io.Writer) int {
 	fs := newCmdFlags("cache", stderr, cacheUsage)
+	dir := fs.String("cache-dir", render.DefaultServer().CacheDir, "cache root directory")
+	asJSON := fs.Bool("json", false, "print the result as JSON")
 	if len(args) == 0 || args[0] != "purge" {
 		if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-			cacheUsage(stdout)
+			printHelp(fs, cacheUsage, stdout)
 			return ExitOK
 		}
 		fmt.Fprintf(stderr, "%s cache: want \"purge\"\n", product.Name)
 		fs.Usage()
 		return ExitUsage
 	}
-	dir := fs.String("cache-dir", render.DefaultServer().CacheDir, "cache root directory")
-	asJSON := fs.Bool("json", false, "print the result as JSON")
 	if code, ok := parseFlags(fs, args[1:]); !ok {
 		return code
 	}
