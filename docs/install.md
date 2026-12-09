@@ -258,8 +258,9 @@ settings and configuration, which `enable` puts in front. `enable` uses the inte
 
 While the plugin is disabled, cPanel lists Apache on 80 and 443 again,
 the ports nginx takes once enabled. The hooks, the periodic reconcile,
-`fngx rebuild` and the WHM and cPanel pages therefore render for the
-internal ports instead: those of the last enable, recorded in
+`fngx rebuild`, `fngx domain`, `fngx modsecurity` and the WHM and cPanel
+pages therefore render for the internal ports instead, reading the state
+when the rebuild starts under its lock: those of the last enable, recorded in
 `/var/lib/fngx/install.json` (`apache_internal`), or 9080 and 9443 if
 the plugin was never enabled. Apache's `Listen` directives are read with
 the same ports moved. The configuration on disk is then the one `enable`

@@ -97,11 +97,20 @@ func TestRebuildDisabled(t *testing.T) {
 	old := installStateDir
 	installStateDir = filepath.Join(e.dir, "state")
 	defer func() { installStateDir = old }()
+	// Enabled, the cPanel data is rendered as it is (and fails here,
+	// since it lists Apache where nginx listens).
+	e.writeStateJSON(t, strings.Replace(disabledState, `"enabled": false`, `"enabled": true`, 1))
 	rebuild := func() (int, string) {
 		var out, errOut bytes.Buffer
 		args := append(append([]string{"rebuild"}, e.args...), "-source", filepath.Join(e.dir, "source.json"), "all")
 		code := Run(args, &out, &errOut)
 		return code, out.String() + errOut.String()
+	}
+	if code, out := rebuild(); code == ExitOK || !strings.Contains(out, "nginx listens there itself") {
+		t.Fatalf("enabled: %d\n%s", code, out)
+	}
+	if err := os.Remove(filepath.Join(e.dir, "state", "install.json")); err != nil {
+		t.Fatal(err)
 	}
 	if code, out := rebuild(); code == ExitOK || !strings.Contains(out, "nginx listens there itself") {
 		t.Fatalf("without state: %d\n%s", code, out)
@@ -117,5 +126,39 @@ func TestRebuildDisabled(t *testing.T) {
 	e.writeStateJSON(t, `{"installed": true, "apache_internal": {"http": "0.0.0.0:80", "https": "0.0.0.0:9443"}}`)
 	if code, out := rebuild(); code == ExitOK || !strings.Contains(out, "installer state") {
 		t.Errorf("bad state: %d\n%s", code, out)
+	}
+}
+
+// stateSource reads the installer state when the pipeline asks for the
+// server data (under the pipeline lock), not when the pipeline is built:
+// an enable that saved new internal ports before its own rebuild is
+// followed by a waiting rebuild with the same ports.
+func TestStateSourceReadsLate(t *testing.T) {
+	e := newCLIEnv(t, disabledFixture)
+	src, _, closeSrc, err := openSource(&paths{settings: filepath.Join(e.dir, "settings")}, filepath.Join(e.dir, "source.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSrc()
+	s := stateSource{Source: src, dir: filepath.Join(e.dir, "state")}
+	e.writeStateJSON(t, disabledState)
+	port := func() uint16 {
+		t.Helper()
+		sd, err := s.Server(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sd.Apache.HTTP.Port()
+	}
+	if p := port(); p != 9080 {
+		t.Errorf("port = %d, want 9080", p)
+	}
+	e.writeStateJSON(t, strings.Replace(disabledState, `"http": "0.0.0.0:9080"`, `"http": "0.0.0.0:7080"`, 1))
+	if p := port(); p != 7080 {
+		t.Errorf("port after enable saved new ports = %d, want 7080", p)
+	}
+	e.writeStateJSON(t, strings.Replace(disabledState, `"enabled": false`, `"enabled": true`, 1))
+	if p := port(); p != 80 {
+		t.Errorf("port when enabled = %d, want the cPanel data's 80", p)
 	}
 }

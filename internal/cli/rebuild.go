@@ -294,18 +294,13 @@ func adminRulesRoot(p *paths) string {
 
 // newPipeline builds the pipeline of rebuild and domain. closeLog closes
 // the journal and the source. While the plugin is disabled it renders for
-// Apache's internal ports (renderSource).
+// Apache's internal ports (stateSource).
 func newPipeline(p *paths, source, templates string) (pl *pipeline.Pipeline, closeLog func(), err error) {
 	src, extras, closeSrc, err := openSource(p, source)
 	if err != nil {
 		return nil, nil, fmt.Errorf("source: %w", err)
 	}
-	rsrc, err := renderSource(src, installStateDir)
-	if err != nil {
-		closeSrc()
-		return nil, nil, err
-	}
-	return newPipelineFrom(p, rsrc, extras, closeSrc, templates)
+	return newPipelineFrom(p, stateSource{Source: src, dir: installStateDir}, extras, closeSrc, templates)
 }
 
 // newPipelineFrom is newPipeline with the cPanel data and the extras
@@ -629,6 +624,26 @@ func renderSource(src pipeline.Source, stateDir string) (pipeline.Source, error)
 		return src, nil
 	}
 	return install.RenderSource(src, st)
+}
+
+// stateSource reads the installer state in dir each time the pipeline
+// asks for the server data, which it does under its own lock, and renders
+// as renderSource says. Read when the pipeline is built instead, the
+// state could be older than the rebuild: an enable with new internal
+// ports saves them, then rebuilds every site under the pipeline lock; a
+// rebuild that had read the old ports and waited for the lock would apply
+// them after it, and nginx would pass to ports Apache no longer uses.
+type stateSource struct {
+	pipeline.Source
+	dir string
+}
+
+func (s stateSource) Server(ctx context.Context) (pipeline.ServerData, error) {
+	src, err := renderSource(s.Source, s.dir)
+	if err != nil {
+		return pipeline.ServerData{}, err
+	}
+	return src.Server(ctx)
 }
 
 // resolveTemplates returns the custom templates directory (T-3) to

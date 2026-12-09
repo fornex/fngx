@@ -369,13 +369,15 @@ func (in *Installer) removePHPFPM(ctx context.Context) (bool, error) {
 // is stopped and even after its file is removed: without it, "systemctl
 // --failed" lists the removed units of the plugin until the next boot.
 // A unit that is not failed is left alone, so the call is repeatable.
+// It is only cosmetic: a unit whose state cannot be read is skipped,
+// with a warning, rather than failing the removal.
 func (in *Installer) resetFailed(ctx context.Context, names ...string) (bool, error) {
 	changed := false
 	var errs []error
 	for _, name := range names {
 		u, err := showUnit(ctx, in.sys, name)
 		if err != nil {
-			errs = append(errs, err)
+			fmt.Fprintf(in.cfg.Out, "    warning: %s: %v\n", name, err)
 			continue
 		}
 		if u.Active != "failed" {
