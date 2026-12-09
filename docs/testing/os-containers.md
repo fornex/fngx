@@ -45,6 +45,14 @@ generator, the settings model, ModSecurity and the apply engine, and by
 hand (`workflow_dispatch`). It does not run on every change of fngx: the
 nginx build takes about ten minutes per OS.
 
+The script deletes fngx's settings, cache and rule set and installs
+packages, so it refuses to run (exit code 2) outside a container (no
+`/.dockerenv`, which Docker creates, and no `/run/.containerenv`, which
+Podman creates in each container, [podman-run(1)](https://docs.podman.io/en/latest/markdown/podman-run.1.html))
+and on a server with cPanel (`/usr/local/cpanel` exists).
+`OS_CHECK_FORCE=1` skips both refusals, for a machine that is thrown away
+afterwards.
+
 Package installation is retried up to three times: once a full run through
 `run-in-container.sh` stopped at `apt-get update` on a mirror that was
 being synced. That run also showed that the wiring works: build, smoke

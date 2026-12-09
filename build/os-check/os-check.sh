@@ -17,13 +17,29 @@
 # PRODUCT (default fngx) must be the product name compiled into the binary:
 # the paths below and the binary's defaults must agree.
 #
+# It deletes /etc/$PRODUCT/settings, /var/cache/$PRODUCT and
+# /opt/$PRODUCT/crs, so it refuses to run outside a container (no
+# /.dockerenv of Docker and no /run/.containerenv of Podman) and on a
+# server with cPanel (/usr/local/cpanel). OS_CHECK_FORCE=1 skips both
+# refusals: only for a machine that is thrown away afterwards.
+#
 # Supported: AlmaLinux 9 and Ubuntu 24.04 (other EL and Ubuntu releases may
 # work but are not checked). Exit code 0 when every check passed.
 
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -eq 1 ] || { sed -n '13,21p' "$0" >&2; exit 2; }
+[ $# -eq 1 ] || { sed -n '13,27p' "$0" >&2; exit 2; }
+if [ "${OS_CHECK_FORCE:-}" != 1 ]; then
+	if [ ! -e /.dockerenv ] && [ ! -e /run/.containerenv ]; then
+		echo "error: not in a container (no /.dockerenv or /run/.containerenv): this check deletes fngx settings; set OS_CHECK_FORCE=1 to run it on a throwaway machine" >&2
+		exit 2
+	fi
+	if [ -e /usr/local/cpanel ]; then
+		echo "error: /usr/local/cpanel exists: this check deletes fngx settings and must not run on a cPanel server; set OS_CHECK_FORCE=1 to run it on a throwaway machine" >&2
+		exit 2
+	fi
+fi
 FNGX="$1"
 [ -x "$FNGX" ] || { echo "error: $FNGX is not executable" >&2; exit 2; }
 [ "$(id -u)" -eq 0 ] || { echo "error: run as root" >&2; exit 2; }
