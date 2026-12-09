@@ -170,6 +170,9 @@ type UnitError struct {
 // TestError means the configuration did not pass "nginx -t" and nothing was
 // applied (T-9). Output is the nginx output with the candidate directory
 // stripped from paths, so that it names files relative to the generation.
+// When the changed units were not the cause it can hold two outputs: that
+// of the change, then that of the change with the changed units at their
+// live version, after a line with liveUnitsLabel.
 type TestError struct {
 	Output string
 }

@@ -197,6 +197,10 @@ func (e *Engine) settle(ctx context.Context, c *candidate, ch *Change, res *Resu
 	return nil
 }
 
+// liveUnitsLabel separates the two outputs of withLiveUnits. Changed units
+// that are new have no live version and are left out of that test.
+const liveUnitsLabel = "with the changed units at their live version (new ones left out) instead:"
+
 // withLiveUnits is the output of a change that failed for a reason other
 // than its units: the output of the change, then the output of the same
 // change with the changed units at their live version if it differs.
@@ -204,7 +208,7 @@ func withLiveUnits(change, live string) string {
 	if strings.TrimSpace(live) == strings.TrimSpace(change) {
 		return change
 	}
-	return strings.TrimRight(change, "\n") + "\nwith the changed units at their live version instead: " + strings.TrimLeft(live, "\n")
+	return strings.TrimRight(change, "\n") + "\n" + liveUnitsLabel + "\n" + strings.TrimLeft(live, "\n")
 }
 
 // attribute returns the changed unit, currently at its new version, whose
