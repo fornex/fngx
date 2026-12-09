@@ -279,6 +279,104 @@ func TestApplyBrokenCommonFileAppliesNothing(t *testing.T) { // N-3, N-4
 	}
 }
 
+// TestApplyBrokenCommonFileNamesTheCause: when the change fails for a
+// reason outside its units and the live units do not fit the new common
+// files, the error still names the failure of the change itself. Seen in
+// the container check on AlmaLinux 9 and Ubuntu 24.04 (Q-10): nginx's
+// temporary directory was missing, and the error named the ModSecurity
+// directive of a live domain instead, because the change also dropped the
+// module.
+func TestApplyBrokenCommonFileNamesTheCause(t *testing.T) { // T-9, N-3, N-4
+	env := newEnv(t)
+	e := env.engine(t)
+	ctx := context.Background()
+	module := File{Path: "snippets/module.conf", Data: []byte("PROVIDES modsecurity")}
+	if _, err := e.Apply(ctx, Change{Full: true, Common: []File{mainFile(), module}, Units: []Unit{unit("a", "NEEDS modsecurity"), unit("b", "x")}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.Apply(ctx, Change{
+		Full:   true,
+		Common: []File{mainFile(), {Path: "snippets/module.conf", Data: []byte("HIDDEN")}},
+		Units:  []Unit{unit("a", "y"), unit("b", "x")},
+	})
+	var te *TestError
+	if !errors.As(err, &te) {
+		t.Fatalf("err = %v, want *TestError", err)
+	}
+	change, live, ok := strings.Cut(te.Output, "\n"+liveUnitsLabel+"\n")
+	if !ok {
+		t.Fatalf("output = %q, want both outputs", te.Output)
+	}
+	if !strings.Contains(change, "could not build something") || strings.Contains(change, "modsecurity") {
+		t.Fatalf("output of the change = %q, want the failure of the change itself", change)
+	}
+	if !strings.Contains(live, `unknown directive "modsecurity" in vhosts/a.conf:1`) {
+		t.Fatalf("output with the live units = %q", live)
+	}
+	if env.live(t) != "gen-000000001" {
+		t.Fatal("live changed")
+	}
+}
+
+// TestApplyBrokenCommonFileAfterRejection: a unit named by the failure is
+// rejected first; the output of the change is then the one without it, and
+// a new unit is left out of the test with the live units.
+func TestApplyBrokenCommonFileAfterRejection(t *testing.T) { // T-9, N-4
+	env := newEnv(t)
+	e := env.engine(t)
+	ctx := context.Background()
+	module := File{Path: "snippets/module.conf", Data: []byte("PROVIDES modsecurity")}
+	if _, err := e.Apply(ctx, Change{Full: true, Common: []File{mainFile(), module}, Units: []Unit{unit("a", "NEEDS modsecurity"), unit("b", "x")}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.Apply(ctx, Change{
+		Full:   true,
+		Common: []File{mainFile(), {Path: "snippets/module.conf", Data: []byte("HIDDEN")}},
+		Units:  []Unit{unit("a", "y"), unit("b", "BROKEN"), unit("c", "DUP c")},
+	})
+	var te *TestError
+	if !errors.As(err, &te) {
+		t.Fatalf("err = %v, want *TestError", err)
+	}
+	change, live, ok := strings.Cut(te.Output, "\n"+liveUnitsLabel+"\n")
+	if !ok {
+		t.Fatalf("output = %q, want both outputs", te.Output)
+	}
+	// b was named by the first failure and rejected before the revert.
+	if strings.Contains(change, "BROKEN") || !strings.Contains(change, "could not build something") {
+		t.Fatalf("output of the change = %q", change)
+	}
+	// With the live units: a needs the module, b is live, c is new and out.
+	if !strings.Contains(live, `unknown directive "modsecurity" in vhosts/a.conf:1`) || strings.Contains(live, "BROKEN") {
+		t.Fatalf("output with the live units = %q", live)
+	}
+	if env.live(t) != "gen-000000001" {
+		t.Fatal("live changed")
+	}
+}
+
+// TestApplyBrokenCommonFileSameOutput: when the live units fail the same
+// way, the output is given once.
+func TestApplyBrokenCommonFileSameOutput(t *testing.T) { // T-9, N-4
+	env := newEnv(t)
+	e := env.engine(t)
+	ctx := context.Background()
+	if _, err := e.Apply(ctx, full(unit("a", "x"))); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.Apply(ctx, Change{
+		Common: []File{{Path: "snippets/common.conf", Data: []byte("HIDDEN")}},
+		Units:  []Unit{unit("a", "y")},
+	})
+	var te *TestError
+	if !errors.As(err, &te) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(te.Output, liveUnitsLabel) || strings.Count(te.Output, "could not build something") != 1 {
+		t.Fatalf("output = %q", te.Output)
+	}
+}
+
 func TestApplyAllUnitsRejected(t *testing.T) { // N-4
 	env := newEnv(t)
 	e := env.engine(t)

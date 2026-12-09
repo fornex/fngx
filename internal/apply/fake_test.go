@@ -22,7 +22,10 @@ import (
 //     nginx reports most errors;
 //   - a line "HIDDEN" is an error reported without a file name;
 //   - two files with the same "DUP <name>" line conflict, reported without a
-//     file name (like a duplicate definition that is detected late).
+//     file name (like a duplicate definition that is detected late);
+//   - a line "NEEDS <name>" is an unknown directive unless some file has a
+//     line "PROVIDES <name>" (like a directive of a module that the main
+//     file loads).
 //
 // Reload records which generation the live link resolves to.
 type fakeNginx struct {
@@ -71,6 +74,8 @@ func (f *fakeNginx) Test(_ context.Context, conf string) (string, error) {
 	dir := filepath.Dir(conf)
 	var out strings.Builder
 	dups := map[string]string{}
+	provides := map[string]bool{}
+	var needs []string // "name\tfile:line"
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -89,6 +94,12 @@ func (f *fakeNginx) Test(_ context.Context, conf string) (string, error) {
 			case "HIDDEN":
 				out.WriteString("nginx: [emerg] could not build something\n")
 			}
+			if name, ok := strings.CutPrefix(line, "PROVIDES "); ok {
+				provides[name] = true
+			}
+			if name, ok := strings.CutPrefix(line, "NEEDS "); ok {
+				needs = append(needs, fmt.Sprintf("%s\t%s:%d", name, p, i+1))
+			}
 		}
 		for _, m := range dupRe.FindAllStringSubmatch(string(data), -1) {
 			if _, ok := dups[m[1]]; ok {
@@ -100,6 +111,12 @@ func (f *fakeNginx) Test(_ context.Context, conf string) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	for _, n := range needs {
+		name, where, _ := strings.Cut(n, "\t")
+		if !provides[name] {
+			fmt.Fprintf(&out, "nginx: [emerg] unknown directive %q in %s\n", name, where)
+		}
 	}
 	if out.Len() > 0 {
 		fmt.Fprintf(&out, "nginx: configuration file %s test failed\n", conf)
