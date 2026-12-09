@@ -65,6 +65,7 @@
   "layer.user": "account",
   "layer.domain": "domain",
 
+  "warn.app_templates": "The application templates could not be listed: %s",
   "warn.php_versions": "The PHP versions set up for nginx mode could not be listed: %s",
 
   "group.general": "Mode and PHP",

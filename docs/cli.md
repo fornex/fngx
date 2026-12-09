@@ -10,14 +10,14 @@ and the nginx configuration, and most of them reload nginx.
 
 ```sh
 fngx help                 # list the commands
-fngx COMMAND -h           # usage of one command
-fngx php add -h           # options of a subcommand
-fngx service reload nginx -h
+fngx COMMAND -h           # usage and options of one command
+fngx respdiff snapshot -h # options of a subcommand that has its own
 fngx version              # or: fngx -v, fngx --version
 ```
 
-Some commands list their options only for a subcommand, as in the last
-two lines. The program's own help is the final word. A test
+`respdiff` and `hook` have different options per subcommand, so they list
+them only for a subcommand, as in the last line. The program's own help is
+the final word. A test
 (`internal/cli/docs_test.go`) compares this page with it and fails when a
 command or option is missing here, or when a section names an option its
 command does not take; the subcommands it checks are listed in the test.

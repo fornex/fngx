@@ -58,8 +58,7 @@ Also included:
   ([docs/migrate.md](docs/migrate.md)).
 
 Not done yet, among others: buttons to purge the cache in WHM and cPanel
-(the command line does it), choosing a domain's application template in
-WHM (the client does it in cPanel), WHM pages for account settings,
+(the command line does it), WHM pages for account settings,
 php.ini lists and domain states.
 
 ## Planned targets

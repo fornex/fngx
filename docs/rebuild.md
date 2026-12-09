@@ -41,7 +41,7 @@ are put back as they were (A-5). The HTTPS parts are used only while the
 domain has a certificate. The WHM domain page edits the same files
 ([whm.md](whm.md#domains-u-2)).
 
-> **Not ready for production.** Client rules (T-7) come from
+> **Other inputs.** Client rules (T-7) come from
 > `settings/client-rules/` (written by the cPanel page, [cpanel.md](cpanel.md#own-rules-t-7)).
 > Application templates (T-2) are built in;
 > the admin's own are read from `apps/` of the templates directory

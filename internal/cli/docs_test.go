@@ -132,3 +132,17 @@ func TestCLIDocs(t *testing.T) {
 		}
 	}
 }
+
+// "fngx COMMAND -h" that shows an options heading lists the options under
+// it (php, cache, service, whm and cpanel once printed an empty list).
+func TestHelpOptionsNotEmpty(t *testing.T) {
+	heading := regexp.MustCompile(`(?m)^Options[^\n]*:$`)
+	for _, c := range commands() {
+		var out, errOut bytes.Buffer
+		code := Run([]string{c.name, "-h"}, &out, &errOut)
+		help := out.String() + errOut.String()
+		if heading.MatchString(help) && (code != ExitOK || !flagLine.MatchString(help)) {
+			t.Errorf("%s -h: code %d, options heading without options:\n%s", c.name, code, help)
+		}
+	}
+}

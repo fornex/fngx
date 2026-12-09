@@ -179,7 +179,8 @@ again.
 
 The domain page has tabs (customer decision 64), each a form of its own:
 
-- **General**: mode, PHP version, cache, request limits and Apache.
+- **General**: mode, PHP version, application template (the built-in
+  ones and the admin's), cache, request limits and Apache.
 - **Firewall** (U-3): the domain's switches of the nginx firewall
   ([firewall.md](firewall.md)) and a link to its blocked addresses. The
   rates and the signature lists are the server's.

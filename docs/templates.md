@@ -342,7 +342,8 @@ built-in ones.
 ### Who selects a template (T-4)
 
 The domain's owner selects any built-in template and any of the admin's
-in cPanel; the administrator can take the choice away with the access
+in cPanel, and the administrator on the WHM domain page (tab General) or
+as the server default; the administrator can take the client's choice away with the access
 level of the `app_template` setting, as for other settings (proposal of
 the developer; not decided by the customer). CMS detection (T-10) only
 suggests a template; it never sets one ([cms-detection.md](cms-detection.md)).
