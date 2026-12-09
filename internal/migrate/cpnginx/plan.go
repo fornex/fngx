@@ -144,9 +144,9 @@ func Map(d *Data, accounts Accounts, srv model.Server, existing map[model.Domain
 // server and user layers (PHP-3). On the test server Cpnginx 13.7 wrote
 // the server values into its PHP-FPM pools so that a site could not change
 // them with ini_set, which is what php_admin_ini does; the user values
-// were not seen in the pools (docs/discovery/cpnginx-settings.md). Moving
-// the user values anyway is the developer's proposal: the admin set them
-// for that user.
+// were not seen in the pools (docs/discovery/cpnginx-settings.md). The
+// user values are moved anyway, with a warning: the admin set them for
+// that user (customer decision 89, 9 December 2026).
 func (p *Plan) mapPHPINI(d *Data, accounts Accounts) {
 	if len(d.ServerINI) > 0 {
 		list := p.iniEntries(d.ServerINI, LevelError, "fpmini.json")
