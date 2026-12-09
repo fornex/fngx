@@ -108,6 +108,29 @@ func TestErrorPageWithTime_Q5(t *testing.T) {
 	if got := fields(rep); got["body.stability"] != SevCritical {
 		t.Errorf("status on the third repeat hidden: %v", got)
 	}
+
+	// The same with a failed third request.
+	m.Store(0)
+	sw.set(func(w http.ResponseWriter, _ *http.Request) {
+		k := m.Add(1)
+		if k%3 == 0 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, "<title>404 Not Found</title> on 09-Dec-2026 14:17:%02d UTC", 30+k)
+	})
+	after = take(t, cfg, "example.com")
+	if u := after.Results[0].Body.Unstable; !strings.HasPrefix(u, "repeat 3 failed: ") {
+		t.Errorf("unstable = %q", u)
+	}
+	rep = compare(t, before, after)
+	if got := fields(rep); got["body.stability"] != SevCritical {
+		t.Errorf("failure on the third repeat hidden: %v", got)
+	}
 }
 
 // TestBrokenPageWithoutRepeat_I11: with a baseline of one request per
