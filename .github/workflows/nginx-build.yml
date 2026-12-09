@@ -12,6 +12,7 @@ on:
     branches: [main]
     paths:
       - "build/nginx/**"
+      - "build/os-check/**"
       # The ModSecurity live tests depend on the whole generator, the
       # settings model and the apply engine.
       - "internal/modsec/**"
@@ -22,6 +23,7 @@ on:
   pull_request:
     paths:
       - "build/nginx/**"
+      - "build/os-check/**"
       # The ModSecurity live tests depend on the whole generator, the
       # settings model and the apply engine.
       - "internal/modsec/**"
@@ -52,7 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: shellcheck --version && shellcheck -x build/nginx/*.sh
+        run: shellcheck --version && shellcheck -x build/nginx/*.sh build/os-check/*.sh
       - name: Product name matches internal/product
         run: |
           go_name="$(sed -n 's/^const Name = "\(.*\)"$/\1/p' internal/product/product.go)"
@@ -64,6 +66,8 @@ jobs:
           done
 
   build:
+    # The name stays "build (IMAGE)" with the os_check entries below.
+    name: build (${{ matrix.image }})
     needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -71,6 +75,12 @@ jobs:
       fail-fast: false
       matrix:
         image: ["almalinux:8", "almalinux:9", "almalinux:10", "ubuntu:22.04", "ubuntu:24.04"]
+        # The OS check without cPanel (Q-10, decision 91).
+        include:
+          - image: "almalinux:9"
+            os_check: true
+          - image: "ubuntu:24.04"
+            os_check: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -83,11 +93,17 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tests"
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/tests/render.test" ./internal/render
+      - name: Build fngx for the OS check
+        if: matrix.os_check
+        run: |
+          mkdir -p "$RUNNER_TEMP/os-check"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/os-check/fngx" ./cmd/fngx
       - name: Build, smoke test and ModSecurity live test in ${{ matrix.image }}
         env:
           IMAGE: ${{ matrix.image }}
           NGINX_VERSION_INPUT: ${{ inputs.nginx_version }}
           GO_TESTS: ${{ runner.temp }}/tests
+          OS_CHECK: ${{ matrix.os_check && format('{0}/os-check', runner.temp) || '' }}
         run: |
           args=()
           if [ -n "${NGINX_VERSION_INPUT:-}" ]; then

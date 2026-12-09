@@ -15,6 +15,11 @@
 #             with "go test -c ./internal/render"); after the smoke tests it
 #             runs the ModSecurity live tests against the built nginx (S-1
 #             to S-4). They download the pinned OWASP CRS releases.
+#   OS_CHECK  directory with a Linux fngx binary, fngx; at the end runs
+#             build/os-check/os-check.sh with it: fngx against the
+#             distribution's Apache and PHP-FPM without cPanel (Q-10,
+#             docs/testing/os-containers.md). almalinux:9 and ubuntu:24.04
+#             are the checked images.
 #
 # CloudLinux images are not freely available: CloudLinux must be checked on
 # a real server.
@@ -25,7 +30,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM="${PLATFORM:-linux/amd64}"
 ENGINE="${ENGINE:-docker}"
 
-[ $# -ge 1 ] || { sed -n '4,16p' "$0" >&2; exit 2; }
+[ $# -ge 1 ] || { sed -n '4,22p' "$0" >&2; exit 2; }
 IMAGE="$1"
 shift
 
@@ -60,6 +65,15 @@ if [ -n "${GO_TESTS:-}" ]; then
 		-e NGINX_TEST_MODSECURITY=1 -e NGINX_TEST_REQUIRED=1 -e NGINX_TEST_REQUIRE_HTTP3=1
 		-e "NGINX_TEST_BINARY=/opt/$product/nginx/sbin/nginx")
 	script="$script"' && cd /tmp && /tests/render.test -test.run "ModSec.*Live" -test.v'
+fi
+if [ -n "${OS_CHECK:-}" ]; then
+	[ -x "$OS_CHECK/fngx" ] || { echo "error: $OS_CHECK/fngx not found" >&2; exit 2; }
+	os_check_dir="$(cd "$SCRIPT_DIR/../os-check" && pwd)"
+	mkdir "$snapshot/os-check"
+	cp -R "$os_check_dir/." "$snapshot/os-check/"
+	chmod -R a+rX "$snapshot/os-check"
+	test_args+=(-v "$(cd "$OS_CHECK" && pwd):/os-check-bin:ro")
+	script="$script"' && /src/os-check/os-check.sh /os-check-bin/fngx'
 fi
 "$ENGINE" run --rm --platform "$PLATFORM" ${env_args[@]+"${env_args[@]}"} ${test_args[@]+"${test_args[@]}"} \
 	-v "$snapshot:/src:ro" \
