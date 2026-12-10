@@ -18,12 +18,17 @@ addresses below are the documentation addresses actually used.
 | 2. Visitors from another host | Checked over IPv4 from the workstation; not over IPv6 (no global IPv6 address on the server) |
 | 3. Cpnginx: migrate before removal, ModSecurity, way back | See [item 3](#3-switching-from-cpnginx-in-the-documented-order) |
 | 4. Team Manager | The licence still has no `teams` feature |
+| 5. Main domain change (A-2, steps of #85) | cPanel renames the subdomains of the old main domain; settings, admin and client rules follow. A defect blocked the change on a small server; fixed here |
 
-One defect was found and fixed in this change, on the side of item 3: the
-requests nginx answers itself were not written into cPanel's access logs
-for subdomains and addon domains (N-8), because cPanel 134 names a log
-only in the virtual host file of an account's main domain. See
-[the access logs of subdomains](#access-logs-of-subdomains-and-addon-domains-n-8).
+Two defects were found and fixed in this change:
+
+- The requests nginx answers itself were not written into cPanel's access
+  logs for subdomains and addon domains (N-8), because cPanel 134 names a
+  log only in the virtual host file of an account's main domain. See
+  [the access logs of subdomains](#access-logs-of-subdomains-and-addon-domains-n-8).
+- A main domain change was refused as a mass removal when the account
+  held most of the server's domains, on every reconcile (A-2). See
+  [item 5](#5-main-domain-change-a-2).
 
 ## How this was run
 
@@ -304,3 +309,53 @@ and that whether it picks up its old settings was not tested.
 | ModSecurity | The reinstalled nginx was built without the module, so `nginxctl nginxbuild --enable-modsec` is needed again. After it (6 min, exit 0) and a rebuild of the domains, Cpnginx's configuration had `modsecurity on` for the server and `SecRuleEngine Off` for the subdomain only, as before the switch. No rules were installed (see Setup), so enforcement was not tested | pass |
 
 docs/migrate.md now describes these steps.
+
+## 5. Main domain change (A-2)
+
+The steps written for the change that makes settings follow an account's
+main domain, run with the build of this change on top of it (`main` at
+`1b7a1af`), with a temporary account whose main domain was `old.test`
+with the subdomain `sub.old.test` (names here are placeholders). The
+server then had three domains: this account's two and the existing one.
+
+| Step | Observed | Result |
+| --- | --- | --- |
+| 1. Record | `.domain-names.json` had the account with `main` and both names | pass |
+| 2. Settings of the old names | Main domain: nginx mode, PHP set up, WordPress template, a denied address, ModSecurity off, an admin `http-include` and a client rule (`add_header` lines; the mode, template and client rule were written into the settings files, not through the WHM and cPanel pages); subdomain: hybrid. Both headers answered | done |
+| 3. `modifyacct DNS=new.test` | `Account Modified` | done |
+| 4. First reconcile (hook) | **Refused**: "refusing to remove more than half of the configured domains: 2 of 3 would be removed"; the moves were undone, nothing applied, and every later reconcile would be refused the same way, so the new names were never served (defect, below) | fail |
+| 4. With the fix | `fngx hook reconcile`: both names moved and applied, the old names removed. The new name's settings file had mode, PHP, template, `fw_deny`, `modsecurity: false`; `firewall deny list`, `rules show`, `client-rules show` matched; the admin and client rule directories had the new name | pass |
+| 5. Request | `Host: new.test`: `200` with both headers; no old name left in the live configuration | pass |
+| 6. Subdomains | **cPanel renamed the subdomain**: the account's `main` file listed `sub.new.test`, the userdata files were renamed; `sub.new.test` got the hybrid mode of `sub.old.test` | pass |
+| 7. Account removed and created again with another domain | The new main domain got the default mode; the old name's settings file stayed; the record held only the new name | pass |
+| 8. Missed hook (`fngx-queue.path` stopped) | `fngx hook reconcile` moved the admin rule and applied the new name with it (`200` with the header); the queued event, drained after the path unit was started again, changed nothing | pass |
+| 9. Rename and main domain change in one `modifyacct` | The user layer, the client rules under the new account name and the new main domain's settings all followed; the client rule answered | pass |
+| 10. Back | Account removed, its settings, rules and the PHP version removed; the server compared with the snapshot taken before the run | pass |
+
+The defect: the guard against mass removal counted the old names as
+domains no longer in cPanel. On a server where one account holds most of
+the domains (here two of three) a main domain change was refused on
+every reconcile; the new names were served by nobody but Apache. Fixed
+in `internal/pipeline`: names cPanel renamed with the main domain are not
+counted (`TestMainDomainChangeNotMassRemoval`). `install.sh` with the
+change pending still stopped, because `install` runs `rebuild all`,
+which does not follow renames; the next reconcile then applied it. Not
+changed here: a pending rename while the plugin is installed again is
+unlikely.
+
+Also seen: after the account was removed and created again under the same
+name, the client rules of the removed account's domain stayed in that
+account's directory (they name a domain the new account does not have, so
+they are not used). That matches the decision to keep the data of removed
+domains.
+
+## End state
+
+The plugin at this change's build, the existing site in proxy mode, Apache
+on its internal ports, the relay writing nginx's lines into the domain's
+`-ssl_log`. Compared with the snapshot of the start: the same ports,
+units, RPMs, hooks, accounts, Apache `Listen` lines and virtual hosts,
+iptables rules; different are the binary, the configuration generations,
+the hostname certificate (item 1) and `install.json`. The Cpnginx files
+this run created and the temporary files were removed.
+
