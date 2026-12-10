@@ -193,7 +193,11 @@ The server's own name gets the certificate cPanel installs for its services
 with the same hash. cPanel renews it during `upcp` (documented: [Automatic
 Hostname SSL Certificate Replacement](https://docs.cpanel.net/knowledge-base/dns/automatic-hostname-ssl-certificate-replacement/)),
 and no event reports the renewal or a change of the hostname: the
-`System` `upcp` event and the reconcile pick both up.
+`System` `upcp` event and the reconcile pick both up. Observed on the
+test server: a certificate `checkallsslcerts` got from Let's Encrypt for
+the hostname, through nginx in front of Apache, was served after the next
+reconcile or the next `rebuild` of any domain
+([testing/server-checks-2.md](testing/server-checks-2.md)).
 
 ### Large removals
 

@@ -158,6 +158,14 @@ type Apache struct {
 }
 
 // listens reports whether Apache accepts connections on ap.
+//
+// An unspecified address covers only its own family: "Listen [::]:port"
+// alone does not take IPv4 connections. cPanel's Apache is built with
+// IPv4-mapped addresses disabled ("httpd -V": "APR_HAVE_IPV6 (IPv4-mapped
+// addresses disabled)"), so its IPv6 sockets are IPv6-only; on the test
+// server an Apache with only "Listen [::]:19080" refused connections to
+// 127.0.0.1 and the main IPv4 address on that port. cPanel itself adds
+// "[::]" only next to IPv4 addresses (docs/testing/server-checks-2.md).
 func (a *Apache) listens(ap netip.AddrPort) bool {
 	if len(a.Listen) == 0 {
 		return true

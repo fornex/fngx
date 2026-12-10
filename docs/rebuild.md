@@ -111,8 +111,10 @@ are nginx's `error.log` and `access.log` in `/var/log/fngx/nginx/`, the
 journal, Apache's `/etc/apache2/logs/error_log` and the log of each
 PHP-FPM master. With `-domain`: the domain's access logs as cPanel's
 virtual host files name them (the `combined` customlog targets, such as
-`/etc/apache2/logs/domlogs/<domain>` and `<domain>-ssl_log`; only files in
-a domlogs directory are read), the lines of nginx's error log whose
+`/etc/apache2/logs/domlogs/<domain>` and `<domain>-ssl_log`; a file without
+customlog, which cPanel 134 writes for subdomains and for every HTTPS
+file, gets the log Apache's `splitlogs` writes for that virtual host; only
+files in a domlogs directory are read), the lines of nginx's error log whose
 `host` is one of the domain's names, and the PHP error log of nginx mode
 (`<home>/logs/<domain with _>.php.error.log`, opened inside the home
 directory so that no link leads out of it). A log is opened without

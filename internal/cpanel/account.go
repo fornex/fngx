@@ -264,7 +264,7 @@ func (s *Source) domain(u model.User, rawName string, kind render.Kind, rawVhost
 		}
 	}
 
-	d.AccessLog, d.BytesLog = logTargets(vh.CustomLog)
+	d.AccessLog, d.BytesLog = vhostLogTargets(vhost, vh.CustomLog)
 
 	ssl, err := s.isRegular(vhPath + "_SSL")
 	if err != nil {

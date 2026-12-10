@@ -31,6 +31,36 @@ type logFile struct {
 	CustomLog []customLog `yaml:"customlog"`
 }
 
+// domlogsDir is where cPanel's Apache writes the access logs of the
+// virtual hosts without a customlog of their own: httpd.conf pipes every
+// request to "splitlogs --dir=/etc/apache2/logs/domlogs", once for the
+// access log and once with "--suffix=-bytes_log", and splitlogs writes
+// DIR/<virtual host>, DIR/<virtual host>-ssl_log for the TLS port and
+// DIR/<virtual host>-bytes_log (docs/domlogs.md). cPanel 134 writes a
+// customlog list only into the HTTP file of an account's main domain; the
+// files of subdomains and of the subdomains behind addon domains, and
+// every _SSL file, have none, and Apache still logged their requests
+// there (observed, docs/testing/server-checks-2.md).
+const domlogsDir = "/etc/apache2/logs/domlogs"
+
+// Suffixes splitlogs adds to the name of a virtual host.
+const (
+	sslLogSuffix   = "-ssl_log"
+	bytesLogSuffix = "-bytes_log"
+)
+
+// vhostLogTargets returns the access log and the bytes log of a virtual
+// host file: those its customlog list names, or, when the file has no
+// customlog list at all, where splitlogs writes them (domlogsDir). A list
+// that names other files is taken as it is (N-8).
+func vhostLogTargets(vhost model.Domain, list []customLog) (access, bytes string) {
+	if len(list) == 0 {
+		access = path.Join(domlogsDir, string(vhost))
+		return access, access + bytesLogSuffix
+	}
+	return logTargets(list)
+}
+
 // logTargets returns the access log (format "combined") and the bytes log
 // (a format with Apache's %O, bytes sent) of a customlog list, as clean
 // absolute paths, or "" for one that is missing (N-8).
@@ -53,7 +83,8 @@ func logTargets(list []customLog) (access, bytes string) {
 // AccessLogs returns the access logs cPanel's Apache writes for domain d
 // of account u (U-7): the "combined" customlog targets of the domain's
 // virtual host, first the HTTP one, then the HTTPS one if the domain has
-// one. Only clean absolute paths are returned. It is not part of Account,
+// one; for a file without a customlog list, where splitlogs writes its
+// log (domlogsDir). Only clean absolute paths are returned. It is not part of Account,
 // so that a rebuild does not read the HTTPS file of every domain.
 func (s *Source) AccessLogs(_ context.Context, u model.User, d model.Domain) ([]string, error) {
 	if err := u.Validate(); err != nil {
@@ -88,6 +119,16 @@ func (s *Source) AccessLogs(_ context.Context, u model.User, d model.Domain) ([]
 		var lf logFile
 		if err := s.readYAML(f, &lf); err != nil {
 			return nil, err
+		}
+		if len(lf.CustomLog) == 0 {
+			// Where splitlogs writes the log of this virtual host
+			// (domlogsDir).
+			t := path.Join(domlogsDir, string(vh))
+			if f != base {
+				t += sslLogSuffix
+			}
+			out = append(out, t)
+			continue
 		}
 		for _, l := range lf.CustomLog {
 			t := l.Target

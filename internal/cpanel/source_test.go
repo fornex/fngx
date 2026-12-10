@@ -148,6 +148,10 @@ func TestAccountA1(t *testing.T) {
 			Aliases:  doms("www.shop.example.com"),
 			ApacheIP: main,
 			TLS:      tls("shop.example.com"),
+			// No customlog in the fixture, as cPanel 134 writes it for a
+			// subdomain: where splitlogs writes the log (N-8).
+			AccessLog: "/etc/apache2/logs/domlogs/shop.example.com",
+			BytesLog:  "/etc/apache2/logs/domlogs/shop.example.com-bytes_log",
 		},
 	}}
 	if !reflect.DeepEqual(a, want) {
@@ -162,9 +166,11 @@ func TestAccountA1(t *testing.T) {
 	// behind by unsuspending, does not (user1 has it).
 	want = pipeline.Account{User: "user2", Suspended: true, Domains: []pipeline.Domain{{
 		Name: "example.info", Kind: render.KindMain, DocRoot: "/home/user2/public_html",
-		Aliases:  doms("mail.example.info", "www.example.info"),
-		IPs:      []netip.Addr{netip.MustParseAddr("192.0.2.20")},
-		ApacheIP: netip.MustParseAddr("192.0.2.20"),
+		Aliases:   doms("mail.example.info", "www.example.info"),
+		IPs:       []netip.Addr{netip.MustParseAddr("192.0.2.20")},
+		ApacheIP:  netip.MustParseAddr("192.0.2.20"),
+		AccessLog: "/etc/apache2/logs/domlogs/example.info",
+		BytesLog:  "/etc/apache2/logs/domlogs/example.info-bytes_log",
 	}}}
 	if !reflect.DeepEqual(a, want) {
 		t.Errorf("Account(user2) =\n%+v\nwant\n%+v", a, want)

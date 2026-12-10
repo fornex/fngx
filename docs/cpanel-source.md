@@ -78,9 +78,17 @@ otherwise.
   0.0.0.0:9080` and `Listen [::]:9080`; with `apache_port=<main
   address>:9080` it writes `Listen <main address>:9080`, `Listen
   127.0.0.1:9080` and `Listen [::]:9080` (observed; the same for
-  `apache_ssl_port`). A comment cPanel writes there says that with Apache
-  reserved addresses every other address gets a `Listen` line instead
-  (not tried). Only `httpd.conf` is read, not the files it includes, and
+  `apache_ssl_port`). With Apache reserved addresses
+  (`/etc/apache_reservedips`) cPanel ignores those keys and writes
+  `Listen 127.0.0.1:9080`, a line for every other address of the server
+  and `Listen [::]:9080` (observed; the reserved address gets none).
+  nginx then passes unknown names on the reserved address to Apache's own
+  address, with a warning in `rebuild` (observed; no domain was put on a
+  reserved address). A `Listen [::]:port`
+  covers IPv6 only: cPanel's Apache is built with IPv4-mapped addresses
+  disabled, and an Apache with only that line refused IPv4 connections
+  (observed, [testing/server-checks-2.md](testing/server-checks-2.md)).
+  Only `httpd.conf` is read, not the files it includes, and
   conditional sections are not evaluated, as for IPv6 above. A `Listen`
   that is not `[address:]port` makes the whole list unknown, and Apache
   is then taken to listen everywhere.
@@ -216,7 +224,14 @@ in that search, the domain fails instead of being removed.
 - **IPv6.** Dedicated IPv6 addresses are not read: `listips` is in the
   IPv4 section of the API reference
   ([listips](https://api.docs.cpanel.net/specifications/whm.openapi/ipv4-address-settings/ips-listips)),
-  and on the test server it listed only the IPv4 address.
+  and on the test server it listed only the IPv4 address. cPanel keeps an
+  account's IPv6 address in the `ipv6` key of the userdata and binds the
+  virtual hosts to the main IPv4 address and that IPv6 address. Such a
+  domain is served on both through nginx and reaches Apache on its IPv4
+  address, with the visitor's IPv6 address passed on; but nginx listens on
+  the IPv6 wildcard, so the other sites of the server also answer on that
+  address, where Apache answers with the owner's site
+  ([testing/server-checks-2.md](testing/server-checks-2.md)).
 - **Serving the service name.** Apache serves an addon domain under its
   service name (`addon.example.com`) too; nginx serves it only to block
   it. Serving it normally needs the pipeline to check it the way it checks
