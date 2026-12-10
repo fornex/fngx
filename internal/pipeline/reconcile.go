@@ -27,6 +27,10 @@ import (
 // created again under the same name gets back its mode and states
 // (customer decision on removed domains, docs/hooks.md).
 //
+// Before registration, domains cPanel renamed together with their
+// account's main domain take their data to the new name (NamesFile); a
+// move whose new name is not applied is undone after the rebuild (A-5).
+//
 // Registration happens before the rebuild reads anything, so a domain
 // registered here is rendered in the same operation. An account that
 // cannot be read registers nothing and is reported by the rebuild. A
@@ -36,14 +40,25 @@ import (
 func (p *Pipeline) Reconcile(ctx context.Context, t Target) (*Report, error) {
 	var registered []model.Domain
 	var warnings []string
+	var rn *renames
 	h := &hook{
 		before: func(log *slog.Logger) error {
+			if err := t.validate(); err != nil {
+				return err
+			}
+			rn, warnings = p.followRenames(ctx, t, log)
 			var err error
-			registered, warnings, err = p.register(ctx, t, log)
+			var w []string
+			registered, w, err = p.register(ctx, t, log)
+			warnings = append(warnings, w...)
+			if err != nil {
+				warnings = append(warnings, rn.finish(nil, err, log)...)
+			}
 			return err
 		},
-		after: func(rep *Report, err error, _ *slog.Logger) error {
+		after: func(rep *Report, err error, log *slog.Logger) error {
 			rep.Registered = registered
+			warnings = append(warnings, rn.finish(rep, err, log)...)
 			rep.Warnings = append(warnings, rep.Warnings...)
 			return err
 		},

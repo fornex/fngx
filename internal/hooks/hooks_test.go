@@ -109,6 +109,27 @@ func TestParseModifyRename(t *testing.T) {
 	}
 }
 
+// Accounts::Modify that changes only the main domain. The fixture
+// whostmgr-modify-domain.json is not captured: it is the observed payload
+// of whostmgr-modify.json with the name unchanged ("newuser" equals
+// "user", which was observed when the name stays) and "DNS" set to the
+// new main domain, the parameter of modifyacct that changes it
+// (https://api.docs.cpanel.net/openapi/whm/operation/modifyacct/). The
+// old main domain is in neither: the entry is a full reconcile without a
+// rename, and the reconcile finds the old name itself
+// (pipeline.NamesFile).
+func TestParseModifyMainDomain(t *testing.T) {
+	f, err := os.Open(filepath.Join("testdata", "whostmgr-modify-domain.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	e, err := Parse(f, now)
+	if err != nil || !e.Full || e.Rename != nil || e.Reason != "" || e.Event != "Whostmgr::Accounts::Modify" {
+		t.Fatalf("entry %+v, %v", e, err)
+	}
+}
+
 // The drain moves renamed accounts, in the order of the events, before it
 // runs the batch; a failed move is logged and returned, and the batch
 // still runs.
@@ -138,6 +159,46 @@ func TestDrainRename(t *testing.T) {
 		t.Errorf("drain error %v, want the failed rename", err)
 	}
 	if want := []string{"rename a>b", "rename b>c", "run full=true"}; !slices.Equal(log, want) {
+		t.Errorf("calls %v, want %v", log, want)
+	}
+}
+
+// New accounts are reported after the renames and before the batch runs,
+// so that what the plugin remembers of a removed account of the same name
+// is dropped first; other events with users are not.
+func TestDrainCreated(t *testing.T) {
+	q := newQueue(t)
+	r := Rename{From: "a", To: "b"}
+	for i, e := range []Entry{
+		{Event: "Whostmgr::Accounts::Create", Users: []model.User{"a"}},
+		{Event: "Whostmgr::Domain::park", Users: []model.User{"c"}},
+		{Event: "Whostmgr::Accounts::Modify", Full: true, Rename: &r},
+	} {
+		e.Time = now.Add(time.Duration(i) * time.Second)
+		if err := q.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log []string
+	d := &Drainer{
+		Queue: q, Log: slog.New(slog.DiscardHandler),
+		Rename: func(_ context.Context, r Rename) error {
+			log = append(log, "rename "+string(r.From)+">"+string(r.To))
+			return nil
+		},
+		Created: func(_ context.Context, users []model.User) error {
+			log = append(log, fmt.Sprintf("created %v", users))
+			return errors.New("disk full")
+		},
+		Run: func(context.Context, Batch) error {
+			log = append(log, "run")
+			return nil
+		},
+	}
+	if _, err := d.Drain(context.Background()); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("drain error %v", err)
+	}
+	if want := []string{"rename a>b", "created [a]", "run"}; !slices.Equal(log, want) {
 		t.Errorf("calls %v, want %v", log, want)
 	}
 }

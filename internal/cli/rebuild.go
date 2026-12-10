@@ -384,6 +384,10 @@ func newPipelineFrom(p *paths, src pipeline.Source, extras pipeline.Extras, clos
 	pcfg := pipeline.Config{
 		Store: st, Source: src, Extras: extras, Renderer: r, Server: srv, Engine: eng,
 		Logger: logger, ModSecurity: p.modsecInput,
+		DomainData: []pipeline.DomainData{
+			{What: "admin rules", Move: adminrules.Open(adminRulesRoot(p)).MoveDomain},
+			{What: "client rules", Move: clientrules.Open(clientRulesRoot(p)).MoveDomain},
+		},
 	}
 	if rcfg.Custom != nil {
 		// The templates are read again under the lock, so that a change

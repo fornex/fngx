@@ -65,6 +65,13 @@ type Config struct {
 	// generates no ModSecurity, so a missing or broken rule set never
 	// fails the domains.
 	ModSecurity func(ctx context.Context) (*render.ModSecInput, error)
+	// DomainData is the data of a domain kept outside its settings layer
+	// that follows the domain when Reconcile finds cPanel renamed it with
+	// its account's main domain (NamesFile).
+	DomainData []DomainData
+	// NamesPath overrides the record of the accounts' main domains;
+	// default Store.Root()/NamesFile.
+	NamesPath string
 }
 
 // Pipeline rebuilds the nginx configuration from the settings, the cPanel

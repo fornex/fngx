@@ -296,6 +296,9 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 		Rename: func(ctx context.Context, r hooks.Rename) error {
 			return renameAccount(ctx, &f.p, r, logger)
 		},
+		Created: func(ctx context.Context, users []model.User) error {
+			return forgetAccounts(ctx, &f.p, users)
+		},
 	}
 	rounds, err := d.Drain(ctx)
 	if err != nil {
@@ -408,6 +411,18 @@ func (f *reconcileFlags) print(w io.Writer, rep *pipeline.Report) {
 	printReport(w, rep)
 }
 
+// forgetAccounts drops the main domain records of new accounts
+// (pipeline.ForgetAccountNames) under the settings lock: a new account
+// with the name of a removed one must not take over its domains' data.
+func forgetAccounts(ctx context.Context, p *paths, users []model.User) error {
+	unlock, err := apply.Lock(ctx, filepath.Join(p.settings, pipeline.LockName))
+	if err != nil {
+		return fmt.Errorf("settings lock: %w", err)
+	}
+	defer func() { _ = unlock() }()
+	return pipeline.ForgetAccountNames(filepath.Join(p.settings, pipeline.NamesFile), users)
+}
+
 // renameAccount moves the account's settings layer and client rules to
 // its new name (docs/hooks.md), under the settings lock, so that no change
 // from WHM or cPanel lands between the checks and the moves. Data the new
@@ -429,6 +444,11 @@ func renameAccount(ctx context.Context, p *paths, r hooks.Rename, log *slog.Logg
 	}{
 		{"settings", st.RenameUser},
 		{"client rules", clientrules.Open(clientRulesRoot(p)).RenameUser},
+		{"main domain record", func(from, to model.User) (bool, string, error) {
+			// Reconcile follows a main domain changed by the same action
+			// under the account's new name (pipeline.NamesFile).
+			return false, "", pipeline.RenameAccountNames(filepath.Join(p.settings, pipeline.NamesFile), from, to)
+		}},
 	} {
 		moved, aside, err := m.move(r.From, r.To)
 		if aside != "" {

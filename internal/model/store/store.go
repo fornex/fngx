@@ -32,6 +32,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fornex/fngx/internal/fsmove"
 	"github.com/fornex/fngx/internal/model"
 )
 
@@ -276,6 +277,22 @@ func (s *Store) DeleteDomain(d model.Domain) error {
 		return err
 	}
 	return remove(p)
+}
+
+// MoveDomain moves the layer of domain from to domain to, when cPanel
+// renamed the domain (an account's main domain, docs/hooks.md). It returns
+// nil when from has no layer. A layer that to has already is moved aside to
+// a dot file, which the store never reads; Undo puts everything back.
+func (s *Store) MoveDomain(from, to model.Domain) (*fsmove.Moved, error) {
+	src, err := s.domainPath(from)
+	if err != nil {
+		return nil, err
+	}
+	dst, err := s.domainPath(to)
+	if err != nil {
+		return nil, err
+	}
+	return fsmove.Move(src, dst)
 }
 
 // CreateDomain registers a domain created after installation with the

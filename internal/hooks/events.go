@@ -80,7 +80,8 @@ var Events = []Event{
 	// modifyacct can rename the account and its main domain. The data
 	// has the old name ("user"), the new one ("newuser", also when it is
 	// the same) and the new main domain ("DNS"), not the old one
-	// (observed, cPanel 134).
+	// (observed, cPanel 134): the reconcile finds the old main domain in
+	// its own record (pipeline.NamesFile).
 	{Category: "Whostmgr", Name: "Accounts::Modify", Kind: KindFull, Rename: &[2]string{"user", "newuser"}},
 	{Category: "Whostmgr", Name: "Accounts::Remove", Kind: KindFull},
 	// "user" of these two events is the caller ("root"); the account is
