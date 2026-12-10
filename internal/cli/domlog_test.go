@@ -16,7 +16,8 @@ type fakeAccounts struct {
 	t       time.Time
 }
 
-func (a *fakeAccounts) filter(name string) *uidFilter {
+func (a *fakeAccounts) filter() *uidFilter {
+	const name = "fngx-nginx"
 	f := &uidFilter{
 		user: name,
 		look: func(string) (*user.User, error) {
@@ -37,7 +38,7 @@ func (a *fakeAccounts) filter(name string) *uidFilter {
 // account appearing, not after a minute.
 func TestUIDFilterAccountCreatedAfterStart(t *testing.T) {
 	a := &fakeAccounts{t: time.Unix(1_800_000_000, 0)}
-	f := a.filter("fngx-nginx")
+	f := a.filter()
 	if !f.allowed(0) {
 		t.Fatal("root refused")
 	}
@@ -59,7 +60,7 @@ func TestUIDFilterAccountCreatedAfterStart(t *testing.T) {
 // the account up at most once a minute.
 func TestUIDFilterRefusedOnceAMinute(t *testing.T) {
 	a := &fakeAccounts{uid: "967", t: time.Unix(1_800_000_000, 0)}
-	f := a.filter("fngx-nginx")
+	f := a.filter()
 	if !f.allowed(967) {
 		t.Fatal("nginx's user refused")
 	}
@@ -78,7 +79,7 @@ func TestUIDFilterRefusedOnceAMinute(t *testing.T) {
 // root is never refused, and an account with user ID 0 adds nothing.
 func TestUIDFilterRootOnly(t *testing.T) {
 	a := &fakeAccounts{uid: "0", t: time.Unix(1_800_000_000, 0)}
-	f := a.filter("fngx-nginx")
+	f := a.filter()
 	if !f.allowed(0) || f.found {
 		t.Fatalf("allowed(0)=%v found=%v, want true, false", f.allowed(0), f.found)
 	}
@@ -88,7 +89,7 @@ func TestUIDFilterRootOnly(t *testing.T) {
 // unreadable for a moment) goes back to looking it up once a second.
 func TestUIDFilterAccountLost(t *testing.T) {
 	a := &fakeAccounts{uid: "967", t: time.Unix(1_800_000_000, 0)}
-	f := a.filter("fngx-nginx")
+	f := a.filter()
 	a.uid = ""
 	a.t = a.t.Add(time.Minute)
 	// Only a refused user ID makes it look the account up.
