@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/fornex/fngx/internal/domlog"
 	"github.com/fornex/fngx/internal/model"
 )
 
@@ -41,7 +42,7 @@ type logFile struct {
 // files of subdomains and of the subdomains behind addon domains, and
 // every _SSL file, have none, and Apache still logged their requests
 // there (observed, docs/testing/server-checks-2.md).
-const domlogsDir = "/etc/apache2/logs/domlogs"
+const domlogsDir = domlog.DefaultDir
 
 // Suffixes splitlogs adds to the name of a virtual host.
 const (

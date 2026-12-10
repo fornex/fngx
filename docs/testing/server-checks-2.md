@@ -213,8 +213,7 @@ seen.
 ## 4. Team Manager
 
 `/usr/local/cpanel/3rdparty/bin/perl -MCpanel::Server::Type -e '…
-has_feature("teams") … get_producttype()'` on 10 December 2026:
-`teams=0 product=STANDARD`. Unchanged; Team Manager stays unchecked
+has_feature("teams")'` on 10 December 2026: `teams=0`. Unchanged; Team Manager stays unchecked
 ([cpanel-leftovers.md](cpanel-leftovers.md)).
 
 ## 3. Switching from Cpnginx in the documented order
