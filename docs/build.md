@@ -31,7 +31,7 @@ build/nginx/run-in-container.sh almalinux:9
 | `keys/` | Public PGP keys of the nginx, OpenSSL and OWASP ModSecurity release signers. |
 | `smoke-test.sh` | Checks run after each build (see [Smoke tests](#smoke-tests)). |
 | `run-in-container.sh` | Runs `build.sh` and `smoke-test.sh` in a clean `almalinux:8/9/10` or `ubuntu:22.04/24.04` container; with `GO_TESTS` also the ModSecurity live tests ([modsecurity.md](modsecurity.md#testing)); with `OS_CHECK` also `build/os-check/os-check.sh`, fngx against the distribution's Apache and PHP-FPM without cPanel ([testing/os-containers.md](testing/os-containers.md)). |
-| [`.github/workflows/nginx-build.yml`](../.github/workflows/nginx-build.yml) | CI: shellcheck, then the container build for each image, and the OS check on `almalinux:9` and `ubuntu:24.04`. Runs on changes to `build/nginx/**`, `build/os-check/**` and the code the live tests use, and on manual dispatch (with an optional nginx version). |
+| [`.github/workflows/nginx-build.yml`](https://github.com/fornex/fngx/blob/main/.github/workflows/nginx-build.yml) | CI: shellcheck, then the container build for each image, and the OS check on `almalinux:9` and `ubuntu:24.04`. Runs on changes to `build/nginx/**`, `build/os-check/**` and the code the live tests use, and on manual dispatch (with an optional nginx version). |
 
 `build.sh` options: `--nginx-version`, `--product`, `--jobs`, `--workdir`
 (parent of a new build directory; must be root-owned and not writable by

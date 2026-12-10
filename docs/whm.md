@@ -366,7 +366,7 @@ it, falls back to English.
 To add a language or change texts, put a file `<language>.json` in
 `/etc/fngx/locale/`, for example `de.json` or `pt_br.json`. It is one JSON
 object of texts by key; the keys are those of
-[`internal/i18n/locales/en.json`](../internal/i18n/locales/en.json). A
+[`internal/i18n/locales/en.json`](https://github.com/fornex/fngx/blob/main/internal/i18n/locales/en.json). A
 file for a bundled language overrides only the texts it has. Keep the `%s`
 and `%d` placeholders in the same order. Keys starting with `_` are notes
 for translators. A file that cannot be read is skipped and logged in the

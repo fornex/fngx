@@ -1,0 +1,15 @@
+# Proposes updates of the actions pinned in .github/workflows: one pull
+# request a month for all of them, with the commit and the "# vX.Y.Z"
+# comment changed together. Go modules and the nginx build are updated by
+# hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

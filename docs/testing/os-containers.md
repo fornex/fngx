@@ -24,8 +24,8 @@ failure of the sites; it is described [below](#defect-found).
 
 ## How to run it
 
-The check is [`build/os-check/os-check.sh`](../../build/os-check/os-check.sh)
-with its fixture [`build/os-check/fixture.json`](../../build/os-check/fixture.json).
+The check is [`build/os-check/os-check.sh`](https://github.com/fornex/fngx/blob/main/build/os-check/os-check.sh)
+with its fixture [`build/os-check/fixture.json`](https://github.com/fornex/fngx/blob/main/build/os-check/fixture.json).
 It runs as root in a throwaway container after `build/nginx/build.sh`,
 with a Linux fngx binary as its argument. On a workstation with Docker:
 
@@ -37,7 +37,7 @@ OS_CHECK=/tmp/os-check-bin build/nginx/run-in-container.sh ubuntu:24.04
 ```
 
 CI runs it in the same jobs that build nginx
-([`.github/workflows/nginx-build.yml`](../../.github/workflows/nginx-build.yml)),
+([`.github/workflows/nginx-build.yml`](https://github.com/fornex/fngx/blob/main/.github/workflows/nginx-build.yml)),
 for `almalinux:9` and `ubuntu:24.04` only: the build is already done there,
 and the check adds about a minute (70 s per OS here under emulation). The
 workflow runs on changes to `build/nginx/`, `build/os-check/`, the

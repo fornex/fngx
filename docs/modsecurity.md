@@ -81,7 +81,7 @@ unknown domain. The paths options are those of `rebuild`, plus `-crs-dir`
 ## Settings
 
 Domain settings, with the usual layers server default → user → domain
-(A-3) and an access level each ([model](../internal/model/modsecurity.go)):
+(A-3) and an access level each ([model](https://github.com/fornex/fngx/blob/main/internal/model/modsecurity.go)):
 
 | Key | Values | Built-in | Access |
 | --- | --- | --- | --- |
@@ -233,7 +233,7 @@ Releases come from the CRS project's GitHub releases:
 checked twice, like the nginx sources in [build.md](build.md):
 
 1. **SHA-256** against the value pinned in
-   [`internal/modsec/crs.go`](../internal/modsec/crs.go), for the pinned
+   [`internal/modsec/crs.go`](https://github.com/fornex/fngx/blob/main/internal/modsec/crs.go), for the pinned
    releases; `-sha256` adds a check of your own.
 2. **PGP signature** with `gpg` in a temporary keyring that holds only the
    CRS signing key, `internal/modsec/crs-key.asc`; the signature's primary
@@ -350,7 +350,7 @@ large production server.
   `FNGX_CRS_LIVE`).
 - Live: `internal/render/modsecurity_live_test.go` needs nginx with the
   module and runs with `NGINX_TEST_MODSECURITY`. The nginx build workflow
-  ([nginx-build.yml](../.github/workflows/nginx-build.yml)) runs it after
+  ([nginx-build.yml](https://github.com/fornex/fngx/blob/main/.github/workflows/nginx-build.yml)) runs it after
   building nginx in each supported OS image
   (`build/nginx/run-in-container.sh` with `GO_TESTS`). It checks blocking,
   detection only, removed rules of a domain and of the server, a static
