@@ -83,3 +83,21 @@ func TestUIDFilterRootOnly(t *testing.T) {
 		t.Fatalf("allowed(0)=%v found=%v, want true, false", f.allowed(0), f.found)
 	}
 }
+
+// A lookup that stops finding the account (removed, or /etc/passwd
+// unreadable for a moment) goes back to looking it up once a second.
+func TestUIDFilterAccountLost(t *testing.T) {
+	a := &fakeAccounts{uid: "967", t: time.Unix(1_800_000_000, 0)}
+	f := a.filter("fngx-nginx")
+	a.uid = ""
+	a.t = a.t.Add(time.Minute)
+	// Only a refused user ID makes it look the account up.
+	if f.allowed(65534) || f.found || f.allowed(967) {
+		t.Fatal("old user ID still allowed after the account was gone")
+	}
+	a.uid = "968"
+	a.t = a.t.Add(time.Second)
+	if !f.allowed(968) {
+		t.Fatal("new account not taken a second later")
+	}
+}

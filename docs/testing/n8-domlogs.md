@@ -11,7 +11,7 @@ one domain; names and addresses are left out. The design is in
 
 The two items left open, the visitor address behind Cloudflare and
 `uninstall`, were checked on 10 December 2026 with a build of main; the
-second found a defect, fixed with this record (see
+second found a defect, fixed in the same change (see
 [Reinstall](#reinstall)).
 
 | Item | Result |
@@ -27,7 +27,7 @@ second found a defect, fixed with this record (see
 | Other accounts cannot write to the socket | Checked |
 | 10,000 domains | Checked on a separate directory: 20,000 lines a second, nothing dropped |
 | Visitor address from Cloudflare | Checked on 10 December 2026 in a simulation (no Cloudflare in front of the server): `CF-Connecting-IP` from a trusted range logged by nginx and Apache, ignored from other addresses; see [Visitor address behind Cloudflare](#visitor-address-behind-cloudflare-simulation) |
-| `uninstall` on the server | Checked on 10 December 2026: nginx, the relay and its `splitlogs` gone, Apache logs every request once; reinstalled, one line per request again; see [Uninstall and reinstall](#uninstall-and-reinstall) |
+| `uninstall` on the server | Checked on 10 December 2026: nginx, the relay and its `splitlogs` gone, Apache logs every request once; reinstalled, one line per request again after fixing a defect of the first minute; see [Uninstall and reinstall](#uninstall-and-reinstall) |
 
 ## Method
 
@@ -234,7 +234,8 @@ What was left on disk, against [install.md](../install.md#removing-i-7):
   (`./install.sh --uninstall` also deletes it);
 - `/var/log/fngx/`: the journal `apply.log`, the nginx and ModSecurity
   logs and the PHP-FPM logs of nginx mode (`php-fpm-ea-php8x.log`);
-  install.md names the journal and the nginx logs;
+  install.md now names all of them (its list of what stays named only
+  the journal);
 - `/root/fngx-backup-<time>.tar.gz`;
 - files cPanel and CloudLinux keep themselves: the version stamp
   `/var/cpanel/version/addons_update/whostmgr_fngx` of the WHM plugin
@@ -300,7 +301,7 @@ the state saved before it: the relay's units disabled and removed, the
 saved nginx build in `/opt/fngx`, the original program and `fngx
 install`, the saved settings directory, then `fngx rebuild all`. The
 program, nginx, every file of the live configuration, the unit files,
-the installer state (but its time) and Apache's `conf.d` and
+the installer state (except its time) and Apache's `conf.d` and
 `conf.modules.d` matched the saved copies. `httpd.conf` differed only in
 the order of the DCV conditions and `cloudflare.conf` only in its
 generation time, both rewritten by cPanel. The test files, the network

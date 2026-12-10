@@ -564,7 +564,8 @@ while the plugin was disabled) keeps systemd's "failed" state until the
 next boot; uninstall clears it with `systemctl reset-failed`, so
 `systemctl --failed` does not list units that no longer exist.
 
-What stays: the backup archive, the operation journal `/var/log/fngx/`, and
+What stays: the backup archive, `/var/log/fngx/` (the operation journal and
+the logs of nginx, ModSecurity and the PHP-FPM masters of nginx mode), and
 the compiler and libraries that `build.sh` installed. Cpnginx leftovers
 moved by `-clean-cpnginx` are not put back (they are in the archive) and
 `nginx.service` stays disabled.
