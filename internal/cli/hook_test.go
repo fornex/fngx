@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fornex/fngx/internal/adminrules"
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/clientrules"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/render"
 )
 
 const hookFixture = `{
@@ -245,6 +247,69 @@ func TestHookDrainRename(t *testing.T) {
 		t.Errorf("carol's rules: %q, %v", text, err)
 	}
 	if !strings.Contains(out, "(carol, ") {
+		t.Errorf("output:\n%s", out)
+	}
+}
+
+// The main domain changes together with the account's name
+// (Accounts::Modify with newuser and DNS): the reconcile a first drain
+// ran recorded a.test as alice's main domain, so the next drain moves the
+// settings, the admin's rules and the client's rules of a.test to n.test
+// (docs/hooks.md).
+func TestHookDrainMainDomain(t *testing.T) {
+	asRoot(t)
+	e := hookEnv(t, "", "false")
+	e.writeState(t, true)
+	if code, out, errOut := e.hook(t, "", "reconcile"); code != ExitOK {
+		t.Fatalf("reconcile: %d\n%s\n%s", code, out, errOut)
+	}
+	st, err := store.Open(filepath.Join(e.dir, "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid := model.ModeHybrid
+	if err := st.SaveDomain("a.test", model.Settings{Mode: &hybrid}); err != nil {
+		t.Fatal(err)
+	}
+	crules := clientrules.Open(filepath.Join(e.dir, "settings", "client-rules"))
+	if err := crules.Save("alice", "a.test", "expires 1h;\n"); err != nil {
+		t.Fatal(err)
+	}
+	arules := adminrules.Open(filepath.Join(e.dir, "settings", "admin-rules"))
+	if err := arules.Save("a.test", render.AdminRules{HTTPInclude: "add_header X-Admin 1;"}); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(e.dir, "source.json")
+	data, err := os.ReadFile(src) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := strings.Replace(string(data), `"user": "alice"`, `"user": "carol"`, 1)
+	next = strings.Replace(next, `"name": "a.test"`, `"name": "n.test"`, 1)
+	if err := os.WriteFile(src, []byte(next), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ev := `{"context":{"category":"Whostmgr","event":"Accounts::Modify","stage":"post"},"data":{"user":"alice","newuser":"carol","DNS":"n.test"}}`
+	if code, out, _ := e.hook(t, ev, "event"); code != ExitOK {
+		t.Fatalf("event: %d %q", code, out)
+	}
+	code, out, errOut := e.hook(t, "", "drain")
+	if code != ExitOK {
+		t.Fatalf("drain: %d\n%s\n%s", code, out, errOut)
+	}
+	if s, err := st.LoadDomain("n.test"); err != nil || s.Mode == nil || *s.Mode != model.ModeHybrid {
+		t.Errorf("n.test settings: %+v, %v", s, err)
+	}
+	if _, err := st.LoadDomain("a.test"); err == nil {
+		t.Error("a.test settings left behind")
+	}
+	if text, err := crules.Load("carol", "n.test"); err != nil || text != "expires 1h;\n" {
+		t.Errorf("client rules of n.test: %q, %v", text, err)
+	}
+	if r, err := arules.Load("n.test"); err != nil || r.HTTPInclude != "add_header X-Admin 1;" {
+		t.Errorf("admin rules of n.test: %+v, %v", r, err)
+	}
+	if strings.Contains(out, "registered  n.test") || !strings.Contains(out, "n.test") {
 		t.Errorf("output:\n%s", out)
 	}
 }

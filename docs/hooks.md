@@ -76,11 +76,76 @@ fngx-queue.service` and `journalctl -u fngx-reconcile.service`.
 | Account unsuspended | The domains are served in their own modes again. |
 | Account, subdomain or addon domain removed | The domain's configuration is removed. Its settings file is kept: a domain created again under the same name gets back its mode and states. |
 | Account renamed (WHM » Modify an Account, `whmapi1 modifyacct newuser=`) | The account's own settings (`/etc/fngx/settings/users/NAME`) and its clients' nginx rules (`/etc/fngx/settings/client-rules/NAME/`) move to the new name before the rebuild, under the settings lock. Settings or rules the new name has already were left by a removed account of that name (cPanel renames only to a free name): they are moved aside to `.NAME.replaced-TIME` in the same directory, which the plugin never reads, and the journal says so. A move that fails is logged and fails the queue service. |
-| Main domain of an account changed (`modifyacct DNS=`) | The new name is served, with the default mode for new domains (M-4); the old name is removed from nginx. The settings of the old name stay in its file and do not follow: the event does not say which domain was the main one, and cPanel no longer has it when the event runs. |
+| Main domain of an account changed (WHM » Modify an Account, `whmapi1 modifyacct DNS=`) | The settings of the old main domain and of each subdomain `x.OLD` that is now `x.NEW` move to the new names before the rebuild: the domain's settings file (mode, PHP, application template, cache, ModSecurity, firewall and the other keys of the domain layer), the admin's rules and the client's rules. The new names are not registered with the default mode; the old names leave nginx. See [Main domain changes](#main-domain-changes). |
 
 Decisions of the customer (28 November 2026): suspended accounts go to
 Apache; the settings of a removed domain are kept; new domains follow M-4
 (see [the PHP-FPM caveat](#new-domains-and-php-fpm)).
+
+### Main domain changes
+
+cPanel documents two ways to change an account's main domain: WHM's
+Modify an Account (the "Primary Domain" field,
+<https://docs.cpanel.net/whm/account-functions/modify-an-account/>) and
+the WHM API 1 function `modifyacct` with the parameter `DNS` (or its alias
+`domain`, <https://api.docs.cpanel.net/openapi/whm/operation/modifyacct/>).
+Their hook event is `Whostmgr` `Accounts::Modify`, with the stages `pre` and `post`
+([Whostmgr functions](https://api.docs.cpanel.net/guides/guide-to-standardized-hooks/guide-to-standardized-hooks-hookable-events/guide-to-standardized-hooks-whostmgr-functions/)).
+The documentation lists no other event for this change and no field for
+the old or the new main domain; the observed `post` data has the new main
+domain (`DNS`) and not the old one, and cPanel no longer has the old one
+when the event runs (see the table of events below).
+
+The plugin therefore keeps a record of its own:
+`/etc/fngx/settings/.domain-names.json` holds, for every account, its main
+domain and the subdomains of it as the last reconcile saw them. Every
+reconcile, the one a hook starts and the periodic one, compares the
+accounts it reads with the record, before it registers new domains:
+
+- When an account's main domain differs from the record, the old main
+  domain becomes the new one, and each recorded subdomain `x.OLD` becomes
+  `x.NEW` when the account now has `x.NEW` and no longer `x.OLD`.
+- A pair moves only when cPanel no longer has the old name anywhere (as a
+  domain, an alias or a service name of any account) and the new name was
+  not a domain of the account before. Otherwise the old name keeps its data
+  and the new name is a new domain.
+- What moves: the domain's settings file
+  (`/etc/fngx/settings/domains/NAME`), the admin's rules
+  (`/etc/fngx/settings/admin-rules/NAME/`) and the client's rules of the
+  account (`/etc/fngx/settings/client-rules/ACCOUNT/NAME.conf`). Data the
+  new name has already, a removed domain's kept by the customer decision
+  on removed domains, is moved aside to `.NAME.replaced-TIME` in the same
+  directory, which the plugin never reads, and the journal says so.
+- The moves and the rebuild run under the settings lock. When the new name
+  is not applied (it fails at any stage, or the whole operation fails), its
+  moves are undone (A-5), the old name's data is back, and the record stays
+  as it was, so the next reconcile tries again. The report and the journal
+  say so.
+- Run twice, a move finds nothing under the old name and does nothing;
+  once the new name is applied, the record has the new main domain.
+- A missed `Accounts::Modify` event changes nothing: the periodic reconcile
+  finds the change the same way.
+- When the same `modifyacct` also renames the account, the drain moves the
+  account's record to the new name with its settings, before the
+  reconcile. A rename the drain did not see (no event) is not followed: the
+  record of the old account name is dropped, and the new main domain is a
+  new domain.
+- The record starts with the first reconcile after the update to this
+  version; a main domain changed before that is not followed. A record
+  that cannot be read is reported and written again.
+
+Not moved, and why:
+
+- An addon domain keeps its name; only the subdomain behind it (its
+  service name, [cpanel-source.md](cpanel-source.md)) may be named after
+  the main domain, and that subdomain has no settings of its own.
+- The cache of the old name (`/var/cache/fngx/NAME`) is not moved: it is
+  keyed by the old host name and fills again under the new one.
+- Access logs are cPanel's files (`/etc/apache2/logs/domlogs`, N-8); cPanel
+  decides what happens to them.
+- Whether cPanel renames the subdomains of the old main domain is not
+  documented and not checked on a server (assumption): if it does, they
+  follow as above; if it does not, they keep their names and their data.
 
 ### New domains and PHP-FPM
 
@@ -211,7 +276,7 @@ and were not seen firing.
 | Category / event | Account taken from | Handled as | Status |
 | --- | --- | --- | --- |
 | `Whostmgr` `Accounts::Create` | `user` | that account | observed (`whmapi1 createacct`) |
-| `Whostmgr` `Accounts::Modify` | `user` (old name) and `newuser` (new name, the same when not renamed) for the rename only | every account (may rename) | observed (`whmapi1 modifyacct`, 8 December 2026): data `user`, `newuser`, `DNS` (the new main domain), `LOCALE`, `account_enhancements`; the old main domain is not in it. Domain change and rename were live within 3 seconds |
+| `Whostmgr` `Accounts::Modify` | `user` (old name) and `newuser` (new name, the same when not renamed) for the rename only | every account (may rename) | observed (`whmapi1 modifyacct`, 8 December 2026): data `user`, `newuser`, `DNS` (the new main domain), `LOCALE`, `account_enhancements`; the old main domain is not in it, so the reconcile finds it in its own record ([Main domain changes](#main-domain-changes)). Domain change and rename were live within 3 seconds |
 | `Whostmgr` `Accounts::Remove` | — | every account (removes domains) | observed (`whmapi1 removeacct`) |
 | `Whostmgr` `Accounts::suspendacct` | `args.user` (`user` is the caller, `root`) | that account | observed (`whmapi1 suspendacct`) |
 | `Whostmgr` `Accounts::unsuspendacct` | `args.user` | that account | observed (`whmapi1 unsuspendacct`) |
@@ -288,6 +353,7 @@ One server with a handful of domains says nothing about 10 000 (N-1).
 | `/usr/local/cpanel/3rdparty/bin/fngx-hook` | the script registered with cPanel (root, 0755, as cPanel requires) |
 | `/var/lib/fngx/queue/` | queued events, one file each |
 | `/var/lib/fngx/queue.tmp/` | queue files being written; `.lock` serializes drains |
+| `/etc/fngx/settings/.domain-names.json` | each account's main domain and its subdomains as the last reconcile saw them ([Main domain changes](#main-domain-changes)) |
 | `/etc/systemd/system/fngx-queue.path`, `fngx-queue.service` | the queue watcher and the drain |
 | `/etc/systemd/system/fngx-reconcile.timer`, `fngx-reconcile.service` | the periodic reconcile |
 

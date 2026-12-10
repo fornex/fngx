@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/fornex/fngx/internal/fsmove"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/userrules"
@@ -44,6 +45,22 @@ func (s *Store) path(u model.User, d model.Domain) (string, error) {
 		return "", err
 	}
 	return filepath.Join(s.root, string(u), string(d)+".conf"), nil
+}
+
+// MoveDomain moves the rules account u wrote for domain from to domain to,
+// when cPanel renamed the domain within the account (its main domain,
+// docs/hooks.md). It returns nil when there are none; rules u has for to
+// already are moved aside to a dot file, which Load never reads.
+func (s *Store) MoveDomain(u model.User, from, to model.Domain) (*fsmove.Moved, error) {
+	src, err := s.path(u, from)
+	if err != nil {
+		return nil, err
+	}
+	dst, err := s.path(u, to)
+	if err != nil {
+		return nil, err
+	}
+	return fsmove.Move(src, dst)
 }
 
 // Load returns the rules text account u wrote for d; "" when there is

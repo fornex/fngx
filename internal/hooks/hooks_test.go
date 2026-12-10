@@ -109,6 +109,27 @@ func TestParseModifyRename(t *testing.T) {
 	}
 }
 
+// Accounts::Modify that changes only the main domain. The fixture
+// whostmgr-modify-domain.json is not captured: it is the observed payload
+// of whostmgr-modify.json with the name unchanged ("newuser" equals
+// "user", which was observed when the name stays) and "DNS" set to the
+// new main domain, the parameter of modifyacct that changes it
+// (https://api.docs.cpanel.net/openapi/whm/operation/modifyacct/). The
+// old main domain is in neither: the entry is a full reconcile without a
+// rename, and the reconcile finds the old name itself
+// (pipeline.NamesFile).
+func TestParseModifyMainDomain(t *testing.T) {
+	f, err := os.Open(filepath.Join("testdata", "whostmgr-modify-domain.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	e, err := Parse(f, now)
+	if err != nil || !e.Full || e.Rename != nil || e.Reason != "" || e.Event != "Whostmgr::Accounts::Modify" {
+		t.Fatalf("entry %+v, %v", e, err)
+	}
+}
+
 // The drain moves renamed accounts, in the order of the events, before it
 // runs the batch; a failed move is logged and returned, and the batch
 // still runs.

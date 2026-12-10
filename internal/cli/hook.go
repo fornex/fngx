@@ -429,6 +429,11 @@ func renameAccount(ctx context.Context, p *paths, r hooks.Rename, log *slog.Logg
 	}{
 		{"settings", st.RenameUser},
 		{"client rules", clientrules.Open(clientRulesRoot(p)).RenameUser},
+		{"main domain record", func(from, to model.User) (bool, string, error) {
+			// Reconcile follows a main domain changed by the same action
+			// under the account's new name (pipeline.NamesFile).
+			return false, "", pipeline.RenameAccountNames(filepath.Join(p.settings, pipeline.NamesFile), from, to)
+		}},
 	} {
 		moved, aside, err := m.move(r.From, r.To)
 		if aside != "" {

@@ -111,6 +111,7 @@ type fxAccount struct {
 
 type fxDomain struct {
 	Name      string            `json:"name"`
+	Kind      string            `json:"kind,omitempty"`
 	Aliases   []string          `json:"aliases,omitempty"`
 	DocRoot   string            `json:"docroot"`
 	PHPSocket string            `json:"php_socket,omitempty"`
@@ -171,6 +172,8 @@ type env struct {
 	jmu     *sync.Mutex
 	// modsec is passed as Config.ModSecurity.
 	modsec func(context.Context) (*render.ModSecInput, error)
+	// domainData is passed as Config.DomainData.
+	domainData []pipeline.DomainData
 }
 
 type lockedWriter struct {
@@ -224,7 +227,7 @@ func (e *env) pipeline(src pipeline.Source, extras pipeline.Extras) *pipeline.Pi
 	p, err := pipeline.New(pipeline.Config{
 		Store: e.store, Source: src, Extras: extras, Renderer: r, Server: render.DefaultServer(),
 		Engine: e.engine, Logger: slog.New(slog.NewJSONHandler(lockedWriter{e.jmu, e.journal}, nil)),
-		ModSecurity: e.modsec,
+		ModSecurity: e.modsec, DomainData: e.domainData,
 	})
 	if err != nil {
 		e.t.Fatal(err)

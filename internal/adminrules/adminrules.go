@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/fornex/fngx/internal/fsmove"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/render"
@@ -50,6 +51,22 @@ func (s *Store) dir(d model.Domain) (string, error) {
 		return "", err
 	}
 	return filepath.Join(s.root, string(d)), nil
+}
+
+// MoveDomain moves the rules of domain from to domain to, when cPanel
+// renamed the domain (docs/hooks.md); the rules are the domain's, whoever
+// owns it. It returns nil when from has none; rules to has already are
+// moved aside to a dot directory, which Load never reads.
+func (s *Store) MoveDomain(_ model.User, from, to model.Domain) (*fsmove.Moved, error) {
+	src, err := s.dir(from)
+	if err != nil {
+		return nil, err
+	}
+	dst, err := s.dir(to)
+	if err != nil {
+		return nil, err
+	}
+	return fsmove.Move(src, dst)
 }
 
 // Load returns the rules of d; a domain without rules has the zero value.
