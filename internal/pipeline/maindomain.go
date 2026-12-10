@@ -46,6 +46,9 @@ type accountNames struct {
 	Main model.Domain `json:"main"`
 	// Names are Main and its subdomains that are domains of the account.
 	Names []model.Domain `json:"names"`
+	// All are every domain and alias of the account: a name in it is not
+	// taken for the new name of a renamed domain.
+	All []model.Domain `json:"all"`
 }
 
 type namesFile struct {
@@ -79,6 +82,9 @@ type renames struct {
 	// keep are accounts whose record stays as it was, so that the next
 	// reconcile tries their move again.
 	keep map[model.User]bool
+	// noSave: the record could not be read (not a broken file, which is
+	// written again), so it is left as it is.
+	noSave bool
 }
 
 func (p *Pipeline) namesPath() string {
@@ -98,7 +104,7 @@ func loadNames(path string) (map[model.User]accountNames, error) {
 	}
 	var f namesFile
 	if err := json.Unmarshal(data, &f); err != nil {
-		return map[model.User]accountNames{}, fmt.Errorf("%s: %w", path, err)
+		return map[model.User]accountNames{}, &brokenNamesError{fmt.Errorf("%s: %w", path, err)}
 	}
 	if f.Accounts == nil {
 		f.Accounts = map[model.User]accountNames{}
@@ -131,6 +137,37 @@ func saveNames(path string, accounts map[model.User]accountNames) error {
 		_ = os.Remove(name)
 	}
 	return err
+}
+
+// brokenNamesError is a names file that was read but is not valid; it is
+// written again.
+type brokenNamesError struct{ err error }
+
+func (e *brokenNamesError) Error() string { return e.err.Error() }
+func (e *brokenNamesError) Unwrap() error { return e.err }
+
+// ForgetAccountNames removes the records of accounts cPanel created, so
+// that a new account with the name of a removed one never takes over the
+// removed account's domain data, even when the reconcile did not see the
+// removal. The caller holds the settings lock. A broken file is left for
+// the reconcile to write again.
+func ForgetAccountNames(path string, users []model.User) error {
+	accounts, err := loadNames(path)
+	var broken *brokenNamesError
+	if errors.As(err, &broken) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	n := len(accounts)
+	for _, u := range users {
+		delete(accounts, u)
+	}
+	if len(accounts) == n {
+		return nil
+	}
+	return saveNames(path, accounts)
 }
 
 // RenameAccountNames moves the record of account from in the names file
@@ -168,23 +205,28 @@ func namesOf(a Account) (accountNames, bool) {
 		if d.Name == rec.Main || strings.HasSuffix(string(d.Name), "."+string(rec.Main)) {
 			rec.Names = append(rec.Names, d.Name)
 		}
+		rec.All = append(rec.All, d.Name)
+		rec.All = append(rec.All, d.Aliases...)
 	}
 	slices.Sort(rec.Names)
 	rec.Names = slices.Compact(rec.Names)
+	slices.Sort(rec.All)
+	rec.All = slices.Compact(rec.All)
 	return rec, true
 }
 
 // renamedDomains returns the domains the account had under its old main
 // domain and has now under its new one: the main domain itself and each
-// subdomain "x.OLD" that is now "x.NEW". A name already used before, or
-// still used now, does not count: it is a domain of its own.
-func renamedDomains(old, now accountNames, current []model.Domain) [][2]model.Domain {
+// subdomain "x.OLD" that is now "x.NEW". An old name the account still
+// has, or a new name the account had before (an addon domain, an alias),
+// does not count: it is a domain of its own.
+func renamedDomains(old, now accountNames) [][2]model.Domain {
 	if old.Main == "" || old.Main == now.Main {
 		return nil
 	}
 	var out [][2]model.Domain
 	add := func(from, to model.Domain) {
-		if slices.Contains(current, from) || slices.Contains(old.Names, to) || !slices.Contains(current, to) {
+		if slices.Contains(now.All, from) || slices.Contains(old.All, to) || slices.Contains(old.Names, to) || !slices.Contains(now.All, to) {
 			return
 		}
 		out = append(out, [2]model.Domain{from, to})
@@ -211,7 +253,10 @@ func (p *Pipeline) followRenames(ctx context.Context, t Target, log *slog.Logger
 	var err error
 	r.old, err = loadNames(r.path)
 	if err != nil {
-		// Rewritten after the rebuild; until then no move can be found.
+		// A broken file is written again after the rebuild; one that
+		// cannot be read is left alone. No move can be found from it.
+		var broken *brokenNamesError
+		r.noSave = !errors.As(err, &broken)
 		warnings = append(warnings, fmt.Sprintf("domain names record: %v", err))
 		log.Warn("domain names record unreadable; main domain changes before now are not followed", "error", err.Error())
 	}
@@ -240,12 +285,7 @@ func (p *Pipeline) followRenames(ctx context.Context, t Target, log *slog.Logger
 			continue
 		}
 		r.now[u] = now
-		current := make([]model.Domain, 0, len(acct.Domains))
-		for _, d := range acct.Domains {
-			current = append(current, d.Name)
-			current = append(current, d.Aliases...)
-		}
-		for _, pair := range renamedDomains(r.old[u], now, current) {
+		for _, pair := range renamedDomains(r.old[u], now) {
 			m, warn := p.moveDomain(ctx, u, pair[0], pair[1], log)
 			if warn != "" {
 				warnings = append(warnings, warn)
@@ -283,6 +323,10 @@ func (p *Pipeline) moveDomain(ctx context.Context, u model.User, from, to model.
 	}}}, p.cfg.DomainData...)
 	for _, dd := range data {
 		mv, err := dd.Move(u, from, to)
+		if mv != nil && err != nil {
+			// Moved, but not made durable: undone with the rest.
+			m.moved = append(m.moved, mv)
+		}
 		if err != nil {
 			uerr := m.undo()
 			log.Error("domain renamed: data not moved", "user", u, "from", from, "to", to, "data", dd.What, "error", err.Error())
@@ -336,7 +380,7 @@ func (r *renames) finish(rep *Report, opErr error, log *slog.Logger) []string {
 		log.Warn("domain renamed: not applied, data moved back to the old name", "user", m.user, "from", m.from, "to", m.to)
 		warnings = append(warnings, fmt.Sprintf("domain %q renamed to %q: not applied; its data was moved back and the move is tried again by the next reconcile", m.from, m.to))
 	}
-	if opErr != nil {
+	if opErr != nil || r.noSave {
 		return warnings
 	}
 	next := make(map[model.User]accountNames, len(r.old)+len(r.now))
@@ -369,7 +413,7 @@ func equalNames(a, b map[model.User]accountNames) bool {
 	}
 	for u, x := range a {
 		y, ok := b[u]
-		if !ok || x.Main != y.Main || !slices.Equal(x.Names, y.Names) {
+		if !ok || x.Main != y.Main || !slices.Equal(x.Names, y.Names) || !slices.Equal(x.All, y.All) {
 			return false
 		}
 	}

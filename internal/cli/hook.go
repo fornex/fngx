@@ -296,6 +296,9 @@ func runHookDrain(args []string, stdout, stderr io.Writer) int {
 		Rename: func(ctx context.Context, r hooks.Rename) error {
 			return renameAccount(ctx, &f.p, r, logger)
 		},
+		Created: func(ctx context.Context, users []model.User) error {
+			return forgetAccounts(ctx, &f.p, users)
+		},
 	}
 	rounds, err := d.Drain(ctx)
 	if err != nil {
@@ -406,6 +409,18 @@ func (f *reconcileFlags) print(w io.Writer, rep *pipeline.Report) {
 		fmt.Fprintf(w, "  %-11s %s\n", "registered", d)
 	}
 	printReport(w, rep)
+}
+
+// forgetAccounts drops the main domain records of new accounts
+// (pipeline.ForgetAccountNames) under the settings lock: a new account
+// with the name of a removed one must not take over its domains' data.
+func forgetAccounts(ctx context.Context, p *paths, users []model.User) error {
+	unlock, err := apply.Lock(ctx, filepath.Join(p.settings, pipeline.LockName))
+	if err != nil {
+		return fmt.Errorf("settings lock: %w", err)
+	}
+	defer func() { _ = unlock() }()
+	return pipeline.ForgetAccountNames(filepath.Join(p.settings, pipeline.NamesFile), users)
 }
 
 // renameAccount moves the account's settings layer and client rules to

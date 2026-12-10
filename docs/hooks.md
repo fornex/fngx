@@ -107,8 +107,15 @@ accounts it reads with the record, before it registers new domains:
   `x.NEW` when the account now has `x.NEW` and no longer `x.OLD`.
 - A pair moves only when cPanel no longer has the old name anywhere (as a
   domain, an alias or a service name of any account) and the new name was
-  not a domain of the account before. Otherwise the old name keeps its data
-  and the new name is a new domain.
+  not a domain or an alias of the account before (an addon or parked
+  domain keeps its own data). Otherwise the old name keeps its data and
+  the new name is a new domain.
+- An account cPanel creates (`Accounts::Create`) loses its record in the
+  drain, before the reconcile: a new account with the name of a removed one
+  never takes over the removed account's domains. If both events were
+  missed and the periodic reconcile is the first to see them, it cannot
+  tell the two apart, and the old main domain's data would pass to the new
+  account's main domain (a limit of the record, which holds names only).
 - What moves: the domain's settings file
   (`/etc/fngx/settings/domains/NAME`), the admin's rules
   (`/etc/fngx/settings/admin-rules/NAME/`) and the client's rules of the
@@ -120,7 +127,10 @@ accounts it reads with the record, before it registers new domains:
   is not applied (it fails at any stage, or the whole operation fails), its
   moves are undone (A-5), the old name's data is back, and the record stays
   as it was, so the next reconcile tries again. The report and the journal
-  say so.
+  say so. A new name that keeps failing for a reason in the old name's data
+  (its admin rules, say) is moved and moved back by every reconcile: fix
+  the data under the old name; settings written for the new name meanwhile
+  are moved aside by the next attempt.
 - Run twice, a move finds nothing under the old name and does nothing;
   once the new name is applied, the record has the new main domain.
 - A missed `Accounts::Modify` event changes nothing: the periodic reconcile
@@ -132,7 +142,8 @@ accounts it reads with the record, before it registers new domains:
   new domain.
 - The record starts with the first reconcile after the update to this
   version; a main domain changed before that is not followed. A record
-  that cannot be read is reported and written again.
+  that is not valid JSON is reported and written again; one that cannot be
+  read at all is reported and left alone.
 
 Not moved, and why:
 

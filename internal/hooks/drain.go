@@ -26,7 +26,12 @@ type Batch struct {
 	Reasons []string
 	// Renames are the accounts cPanel renamed, in the order of the events.
 	Renames []Rename
+	// Created are the accounts cPanel created (Accounts::Create).
+	Created []model.User
 }
+
+// createEvent is the event of a new account.
+const createEvent = "Whostmgr::Accounts::Create"
 
 // Merge combines entries into one batch.
 func Merge(items []Item) Batch {
@@ -57,6 +62,13 @@ func Merge(items []Item) Batch {
 		}
 		if e.Rename != nil {
 			b.Renames = append(b.Renames, *e.Rename)
+		}
+		if e.Event == createEvent {
+			for _, u := range e.Users {
+				if !slices.Contains(b.Created, u) {
+					b.Created = append(b.Created, u)
+				}
+			}
 		}
 	}
 	slices.Sort(b.Users)
@@ -123,7 +135,12 @@ type Drainer struct {
 	// fails, so the admin sees it), but does not stop the batch: the
 	// settings stay under the old name, where the admin finds them.
 	Rename func(ctx context.Context, r Rename) error
-	Log    *slog.Logger
+	// Created, when set, is told the accounts cPanel created, after the
+	// renames and before the batch is run: what the plugin remembers of a
+	// removed account of the same name must not pass to the new one. Its
+	// error is logged and returned by Drain, like Rename's.
+	Created func(ctx context.Context, users []model.User) error
+	Log     *slog.Logger
 	// Sleep waits; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
 }
@@ -165,6 +182,12 @@ func (d *Drainer) Drain(ctx context.Context) (rounds int, err error) {
 					d.Log.Error("account rename not followed", "from", string(r.From), "to", string(r.To), "error", err.Error())
 					errs = append(errs, fmt.Errorf("rename %s to %s: %w", r.From, r.To, err))
 				}
+			}
+		}
+		if d.Created != nil && len(b.Created) > 0 {
+			if err := d.Created(ctx, b.Created); err != nil {
+				d.Log.Error("new accounts not recorded", "users", b.Created, "error", err.Error())
+				errs = append(errs, fmt.Errorf("new accounts %v: %w", b.Created, err))
 			}
 		}
 		rerr := d.Run(ctx, b)

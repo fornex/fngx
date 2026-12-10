@@ -163,6 +163,46 @@ func TestDrainRename(t *testing.T) {
 	}
 }
 
+// New accounts are reported after the renames and before the batch runs,
+// so that what the plugin remembers of a removed account of the same name
+// is dropped first; other events with users are not.
+func TestDrainCreated(t *testing.T) {
+	q := newQueue(t)
+	r := Rename{From: "a", To: "b"}
+	for i, e := range []Entry{
+		{Event: "Whostmgr::Accounts::Create", Users: []model.User{"a"}},
+		{Event: "Whostmgr::Domain::park", Users: []model.User{"c"}},
+		{Event: "Whostmgr::Accounts::Modify", Full: true, Rename: &r},
+	} {
+		e.Time = now.Add(time.Duration(i) * time.Second)
+		if err := q.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log []string
+	d := &Drainer{
+		Queue: q, Log: slog.New(slog.DiscardHandler),
+		Rename: func(_ context.Context, r Rename) error {
+			log = append(log, "rename "+string(r.From)+">"+string(r.To))
+			return nil
+		},
+		Created: func(_ context.Context, users []model.User) error {
+			log = append(log, fmt.Sprintf("created %v", users))
+			return errors.New("disk full")
+		},
+		Run: func(context.Context, Batch) error {
+			log = append(log, "run")
+			return nil
+		},
+	}
+	if _, err := d.Drain(context.Background()); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("drain error %v", err)
+	}
+	if want := []string{"rename a>b", "created [a]", "run"}; !slices.Equal(log, want) {
+		t.Errorf("calls %v, want %v", log, want)
+	}
+}
+
 // Anything unexpected becomes a full reconcile, never a lost change.
 func TestParseFallsBackToFull(t *testing.T) {
 	tests := map[string]string{

@@ -314,6 +314,48 @@ func TestHookDrainMainDomain(t *testing.T) {
 	}
 }
 
+// A removed account and a new one of the same name in one drain: the
+// Accounts::Create event drops the old account's record, so the new
+// account's main domain is a new domain and the old one keeps its data.
+func TestHookDrainRecreatedAccount(t *testing.T) {
+	asRoot(t)
+	e := hookEnv(t, "", "false")
+	e.writeState(t, true)
+	if code, out, errOut := e.hook(t, "", "reconcile"); code != ExitOK {
+		t.Fatalf("reconcile: %d\n%s\n%s", code, out, errOut)
+	}
+	st, err := store.Open(filepath.Join(e.dir, "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(e.dir, "source.json")
+	data, err := os.ReadFile(src) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte(strings.Replace(string(data), `"name": "a.test"`, `"name": "n.test"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []string{
+		`{"context":{"category":"Whostmgr","event":"Accounts::Remove","stage":"post"},"data":{"user":"alice"}}`,
+		`{"context":{"category":"Whostmgr","event":"Accounts::Create","stage":"post"},"data":{"user":"alice","domain":"n.test"}}`,
+	} {
+		if code, out, _ := e.hook(t, ev, "event"); code != ExitOK {
+			t.Fatalf("event: %d %q", code, out)
+		}
+	}
+	code, out, errOut := e.hook(t, "", "drain")
+	if code != ExitOK {
+		t.Fatalf("drain: %d\n%s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "registered  n.test") {
+		t.Errorf("n.test not registered as new:\n%s", out)
+	}
+	if _, err := st.LoadDomain("a.test"); err != nil {
+		t.Errorf("a.test settings: %v", err)
+	}
+}
+
 // Before the existing sites are registered (M-5), queued events are
 // dropped: registering would give existing sites the new-domain default.
 func TestHookDrainNotInstalled(t *testing.T) {

@@ -292,3 +292,59 @@ func TestMainDomainBrokenRecord(t *testing.T) {
 		t.Errorf("record not rewritten: %v", e.names())
 	}
 }
+
+// A new account with the name of a removed one (Accounts::Create, which
+// the drain reports with ForgetAccountNames) does not take over the
+// removed account's domain data.
+func TestMainDomainRecreatedAccount(t *testing.T) {
+	e, extra := mainEnv(t)
+	if err := pipeline.ForgetAccountNames(filepath.Join(e.store.Root(), pipeline.NamesFile), []model.User{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.names()["alice"]; ok {
+		t.Fatalf("alice's record kept: %v", e.names())
+	}
+	rep := e.reconcile(mainFx("alice", "n.test"), pipeline.Target{All: true})
+	if !slices.Contains(rep.Registered, "n.test") || e.mode("a.test") != model.ModeNginx {
+		t.Errorf("report: %+v", rep)
+	}
+	wantExtra(t, filepath.Join(extra, "a.test"))
+}
+
+// A DomainData move fails: the moves done before it are undone, the
+// record stays, and the new name is registered meanwhile.
+func TestMainDomainMoveFails(t *testing.T) {
+	e, _ := mainEnv(t)
+	e.domainData = append(e.domainData, pipeline.DomainData{What: "broken", Move: func(model.User, model.Domain, model.Domain) (*fsmove.Moved, error) {
+		return nil, errors.New("disk full")
+	}})
+	rep := e.reconcile(mainFx("alice", "n.test"), pipeline.Target{All: true})
+	if !slices.ContainsFunc(rep.Warnings, func(w string) bool { return strings.Contains(w, "broken not moved: disk full") }) {
+		t.Errorf("warnings: %v", rep.Warnings)
+	}
+	if e.mode("a.test") != model.ModeNginx {
+		t.Error("a.test settings not moved back")
+	}
+	if alice, _ := e.names()["alice"].(map[string]any); alice["main"] != "a.test" {
+		t.Errorf("record moved on: %v", e.names())
+	}
+}
+
+// A record that cannot be read at all (not a broken file) is left alone.
+func TestMainDomainUnreadableRecord(t *testing.T) {
+	e, _ := mainEnv(t)
+	p := filepath.Join(e.store.Root(), pipeline.NamesFile)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rep := e.reconcile(mainFx("alice", "n.test"), pipeline.Target{Users: []model.User{"alice"}})
+	if !slices.ContainsFunc(rep.Warnings, func(w string) bool { return strings.Contains(w, "domain names record") }) {
+		t.Errorf("warnings: %v", rep.Warnings)
+	}
+	if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+		t.Errorf("record replaced: %v", err)
+	}
+}
