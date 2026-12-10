@@ -47,7 +47,7 @@ Each release on GitHub has these files (VERSION is the tag, for example
 
 | File | Content |
 | --- | --- |
-| `fngx-VERSION-linux-amd64.tar.gz` | the program, `install.sh`, the nginx build scripts, docs |
+| `fngx-VERSION-linux-amd64.tar.gz` | the program, `install.sh`, the nginx build scripts, `README.md` and all of `docs/` |
 | `fngx-VERSION-linux-amd64` | the program alone |
 | `get.sh` | downloads, checks and installs a release |
 | `SHA256SUMS` | SHA-256 checksums of the files above |

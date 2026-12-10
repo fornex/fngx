@@ -25,7 +25,7 @@ Releases are tagged on `main` only.
    git push origin v0.1.0-rc.1
    ```
 
-3. The [release workflow](../.github/workflows/release.yml) builds the
+3. The [release workflow](https://github.com/fornex/fngx/blob/main/.github/workflows/release.yml) builds the
    files, attests them and creates a **draft** release with notes.
 4. Review the draft on the releases page, then press **Publish release**.
 
@@ -45,12 +45,12 @@ On a tag `v*`:
 - builds everything a second time in another directory with an empty build
   cache and checks the files are identical (reproducible build);
 - tests `get.sh` against the built archive
-  ([test-get.sh](../build/release/test-get.sh));
+  ([test-get.sh](https://github.com/fornex/fngx/blob/main/build/release/test-get.sh));
 - writes `SHA256SUMS`, creates a
   [GitHub artifact attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations)
   (SLSA build provenance, signed with Sigstore) for every file in it, and
   creates the draft release with the files, the attestation bundle and the
-  notes from [notes.md](../build/release/notes.md) followed by the list of
+  notes from [notes.md](https://github.com/fornex/fngx/blob/main/build/release/notes.md) followed by the list of
   merged pull requests.
 
 On pull requests that change the release tooling, the same build runs as a
@@ -59,6 +59,26 @@ the files are kept as a workflow artifact for 7 days.
 
 There is no arm64 build: cPanel & WHM does not support ARM
 ([system requirements](https://docs.cpanel.net/installation-guide/system-requirements-almalinux/)).
+
+## The archive
+
+`fngx-VERSION-linux-amd64.tar.gz` unpacks to one directory,
+`fngx-VERSION-linux-amd64/`, with:
+
+- `fngx`, the program;
+- `install.sh`, the installer ([install.md](install.md#installing));
+- `build/nginx/`, the nginx build scripts, the pinned versions and the
+  signing keys of the sources ([build.md](build.md));
+- `README.md`, `LICENSE` and all of `docs/`, including the test reports in
+  `docs/testing/` and the cPanel and cpnginx notes in `docs/discovery/`
+  that the other documents cite.
+
+Every relative link in the archive's documents leads to a file in the
+archive: a test (`internal/repocheck`) builds the archive with `make dist`
+and checks each relative link and heading anchor. Links to the source
+(workflows, Go code, release scripts) go to the `main` branch of the
+repository on GitHub, so they show the current code, not necessarily the
+code of the release; open the release's tag on GitHub for that.
 
 ## Rebuilding a release yourself
 
