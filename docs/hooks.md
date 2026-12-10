@@ -155,8 +155,9 @@ Not moved, and why:
 - Access logs are cPanel's files (`/etc/apache2/logs/domlogs`, N-8); cPanel
   decides what happens to them.
 - Whether cPanel renames the subdomains of the old main domain is not
-  documented and not checked on a server (assumption): if it does, they
-  follow as above; if it does not, they keep their names and their data.
+  documented. On the test server (cPanel 134, `modifyacct DNS=`) it did:
+  `sub.OLD` became `sub.NEW` in the account's userdata, and its settings
+  followed as above ([testing/server-checks-2.md](testing/server-checks-2.md)).
 
 ### New domains and PHP-FPM
 
@@ -204,7 +205,12 @@ reconcile or the next `rebuild` of any domain
 `rebuild all` refuses to remove more than half of the configured domains
 ([rebuild.md](rebuild.md#removing-domains)), and so do the hooks and the
 reconcile: a cPanel reader returning an empty list must not take every
-site down. On a server with only a few domains, removing an account with
+site down. The old names of a main domain change (see
+[Main domain changes](#main-domain-changes)) are not counted: their
+settings move to the new names, which are served in the same rebuild.
+Before this was fixed, changing the main domain of an account that held
+most of a small server's domains was refused on every reconcile (seen on
+the test server). On a server with only a few domains, removing an account with
 two of three domains is such a removal: nothing is applied, and the
 services report the refusal. The administrator applies it with
 

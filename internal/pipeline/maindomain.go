@@ -79,6 +79,9 @@ type renames struct {
 	// listed are the accounts cPanel listed, when all is set.
 	listed map[model.User]bool
 	moves  []*domainMove
+	// renamed are the old names of the pairs cPanel renamed, moved or not:
+	// their removal from nginx is not a loss (ErrMassRemoval).
+	renamed map[model.Domain]bool
 	// keep are accounts whose record stays as it was, so that the next
 	// reconcile tries their move again.
 	keep map[model.User]bool
@@ -249,7 +252,7 @@ func renamedDomains(old, now accountNames) [][2]model.Domain {
 // lock. warnings are for the report.
 func (p *Pipeline) followRenames(ctx context.Context, t Target, log *slog.Logger) (*renames, []string) {
 	var warnings []string
-	r := &renames{path: p.namesPath(), now: map[model.User]accountNames{}, all: t.All, keep: map[model.User]bool{}}
+	r := &renames{path: p.namesPath(), now: map[model.User]accountNames{}, all: t.All, keep: map[model.User]bool{}, renamed: map[model.Domain]bool{}}
 	var err error
 	r.old, err = loadNames(r.path)
 	if err != nil {
@@ -286,6 +289,7 @@ func (p *Pipeline) followRenames(ctx context.Context, t Target, log *slog.Logger
 		}
 		r.now[u] = now
 		for _, pair := range renamedDomains(r.old[u], now) {
+			r.renamed[pair[0]] = true
 			m, warn := p.moveDomain(ctx, u, pair[0], pair[1], log)
 			if warn != "" {
 				warnings = append(warnings, warn)

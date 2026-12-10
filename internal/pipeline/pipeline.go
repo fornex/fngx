@@ -117,7 +117,8 @@ type Target struct {
 }
 
 // ErrMassRemoval is returned, and nothing is applied, when "all" would
-// remove more than half of the live domains as no longer in cPanel. A
+// remove more than half of the live domains as no longer in cPanel (a
+// domain cPanel renamed with its account's main domain is not counted). A
 // Source that returns an empty or partial account list without an error
 // would otherwise take every site down with a configuration that passes
 // nginx -t. Target.Force overrides it. The threshold is a proposal of the
@@ -361,7 +362,11 @@ func (p *Pipeline) run(ctx context.Context, t Target, h *hook) (rep *Report, err
 		// lock.
 		defer func() { err = h.after(rep, err, log) }()
 	}
-	return p.rebuild(ctx, t, rep, log)
+	var renamed map[model.Domain]bool
+	if h != nil && h.renamed != nil {
+		renamed = h.renamed()
+	}
+	return p.rebuild(ctx, t, rep, log, renamed)
 }
 
 // hook runs code of another operation under the lock of a rebuild, so
@@ -374,10 +379,17 @@ type hook struct {
 	// after runs when the rebuild has finished, still under the lock. It
 	// returns the error of the operation.
 	after func(rep *Report, err error, log *slog.Logger) error
+	// renamed, when set, returns the old names of domains cPanel renamed
+	// (Reconcile): their removal is a move, not a loss, so ErrMassRemoval
+	// does not count them.
+	renamed func() map[model.Domain]bool
 }
 
 // rebuild is Rebuild after the lock is taken.
-func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog.Logger) (*Report, error) {
+//
+// renamed holds the old names of domains cPanel renamed; ErrMassRemoval
+// does not count their removal.
+func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog.Logger, renamed map[model.Domain]bool) (*Report, error) {
 	o := &op{
 		p: p, ctx: ctx, log: log, complete: true, skipUnknown: t.SkipUnknown,
 		users:   map[model.User]*userData{},
@@ -449,7 +461,13 @@ func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog
 		// A full change removes everything not listed, so it is only
 		// safe when every domain rendered and every account was listed.
 		ch.Full = res.Change.Full && o.complete && o.failed() == 0
-		if n := len(o.remove); n > 0 && 2*n > len(o.live) && !t.Force {
+		n := 0
+		for _, d := range o.remove {
+			if !renamed[d] {
+				n++
+			}
+		}
+		if n > 0 && 2*n > len(o.live) && !t.Force {
 			err := fmt.Errorf("%w: %d of %d would be removed as no longer in cPanel", ErrMassRemoval, n, len(o.live))
 			o.abort(err)
 			return o.finish(rep), err
