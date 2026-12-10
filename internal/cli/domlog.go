@@ -132,32 +132,45 @@ func domLogSocket(path string) (*net.UnixConn, error) {
 // uidFilter allows root and nginx's user. It never allows "nobody", the
 // user of Apache and of CGI scripts without suEXEC on cPanel; the
 // rebuild does not send lines while nginx's workers run as "nobody"
-// (rebuild.go). A refused user ID makes it look the account up again, at
-// most once a minute ("enable" creates it).
+// (rebuild.go). A refused user ID makes it look the account up again:
+// at most once a second while the account does not exist, at most once
+// a minute once it does. On a first install the relay starts before
+// "enable" creates the account and nginx starts a few seconds later
+// (observed on the test server: 13 s), so a minute's wait dropped
+// nginx's lines of that minute (docs/testing/n8-domlogs.md).
 type uidFilter struct {
 	user   string
 	ok     map[uint32]bool
+	found  bool
 	looked time.Time
+	look   func(string) (*user.User, error)
+	now    func() time.Time
 }
 
 func newUIDFilter(name string) *uidFilter {
-	f := &uidFilter{user: name}
+	f := &uidFilter{user: name, look: user.Lookup, now: time.Now}
 	f.lookup()
 	return f
 }
 
 func (f *uidFilter) lookup() {
 	f.ok = map[uint32]bool{0: true}
-	f.looked = time.Now()
-	if u, err := user.Lookup(f.user); err == nil && u.Uid != "0" {
+	f.found = false
+	f.looked = f.now()
+	if u, err := f.look(f.user); err == nil && u.Uid != "0" {
 		if id, err := strconv.ParseUint(u.Uid, 10, 32); err == nil {
 			f.ok[uint32(id)] = true
+			f.found = true
 		}
 	}
 }
 
 func (f *uidFilter) allowed(uid uint32) bool {
-	if !f.ok[uid] && time.Since(f.looked) > time.Minute {
+	wait := time.Minute
+	if !f.found {
+		wait = time.Second
+	}
+	if !f.ok[uid] && f.now().Sub(f.looked) >= wait {
 		f.lookup()
 	}
 	return f.ok[uid]
