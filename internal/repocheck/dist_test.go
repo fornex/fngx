@@ -132,12 +132,14 @@ func readArchive(t *testing.T, name string) map[string][]byte {
 var (
 	// fence matches a fenced code block.
 	fence = regexp.MustCompile("(?ms)^ {0,3}(```|~~~).*?^ {0,3}(```|~~~)[ \t]*$")
-	// codeSpan matches an inline code span.
-	codeSpan = regexp.MustCompile("`+[^`]*`+")
+	// codeSpan matches an inline code span on one line, so that a stray
+	// backtick cannot hide the links up to the next one.
+	codeSpan = regexp.MustCompile("`+[^`\n]*`+")
 	// inlineLink matches the target of an inline link or image.
 	inlineLink = regexp.MustCompile(`\]\(\s*<?([^)\s>]*)>?(?:\s+"[^"]*")?\s*\)`)
-	// refDef matches the target of a link reference definition.
-	refDef = regexp.MustCompile(`(?m)^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?`)
+	// refDef matches the target of a link reference definition, not a
+	// footnote ("[^1]: text").
+	refDef = regexp.MustCompile(`(?m)^ {0,3}\[[^\]^][^\]]*\]:\s*<?([^\s>]+)>?`)
 	// scheme matches an absolute URL.
 	scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 	// heading matches an ATX heading.
@@ -195,6 +197,9 @@ func checkLinks(t *testing.T, name string, data []byte, files map[string][]byte)
 		}
 		if frag == "" {
 			continue
+		}
+		if u, err := url.PathUnescape(frag); err == nil {
+			frag = u
 		}
 		if !strings.HasSuffix(file, ".md") || files[file] == nil {
 			t.Errorf("%s: link %s: %s has no headings", name, target, file)

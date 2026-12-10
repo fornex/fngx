@@ -38,6 +38,12 @@ build-linux:
 # makes a working archive that is not reproducible.
 DIST     := dist/$(CMD)-$(VERSION)-linux-amd64
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+ifeq ($(strip $(BIN)),)
+$(error BIN must not be empty)
+endif
+ifeq ($(strip $(DIST)),)
+$(error DIST must not be empty)
+endif
 TAR_REPRO := $(shell tar --version 2>/dev/null | grep -q 'GNU tar' && echo --sort=name --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w --mtime=@$(SOURCE_DATE_EPOCH) --format=gnu)
 dist: build-linux
 	rm -rf $(DIST) $(DIST).tar $(DIST).tar.gz

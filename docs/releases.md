@@ -74,9 +74,11 @@ There is no arm64 build: cPanel & WHM does not support ARM
   that the other documents cite.
 
 Every relative link in the archive's documents leads to a file in the
-archive; links to the source (workflows, Go code, release scripts) go to
-the repository on GitHub. `make dist` builds the archive, and a test
-(`internal/repocheck`) builds it and checks both.
+archive: a test (`internal/repocheck`) builds the archive with `make dist`
+and checks each relative link and heading anchor. Links to the source
+(workflows, Go code, release scripts) go to the `main` branch of the
+repository on GitHub, so they show the current code, not necessarily the
+code of the release; open the release's tag on GitHub for that.
 
 ## Rebuilding a release yourself
 

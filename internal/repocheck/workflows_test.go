@@ -18,8 +18,9 @@ const repoRoot = "../.."
 // comment after it, if any.
 var usesLine = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*["']?([^"'\s#]+)["']?\s*(?:#\s*(.*))?$`)
 
-// pinned is an action reference pinned by a full commit SHA.
-var pinned = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$`)
+// pinned is an action reference pinned by a full commit SHA, or a Docker
+// image pinned by digest.
+var pinned = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}|docker://[^@\s]+@sha256:[0-9a-f]{64})$`)
 
 // releaseComment is the comment that names the pinned release.
 var releaseComment = regexp.MustCompile(`^v[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z.-]+)?$`)
@@ -40,7 +41,7 @@ func TestWorkflowActionsPinned(t *testing.T) {
 	pins := map[string]pin{} // action → "sha # release"
 	count := 0
 	for _, f := range files {
-		data, err := os.ReadFile(f)
+		data, err := os.ReadFile(f) // #nosec G304 -- a workflow of this repository
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,8 +61,11 @@ func TestWorkflowActionsPinned(t *testing.T) {
 			}
 			count++
 			if !pinned.MatchString(ref) {
-				t.Errorf("%s: %s is not pinned by a full commit SHA", where, ref)
+				t.Errorf("%s: %s is not pinned by a full commit SHA (or a Docker digest)", where, ref)
 				continue
+			}
+			if strings.HasPrefix(ref, "docker://") {
+				continue // the digest is the pin
 			}
 			if !releaseComment.MatchString(comment) {
 				t.Errorf("%s: %s: the comment %q does not name the release (# vX.Y.Z)", where, ref, comment)
