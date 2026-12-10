@@ -112,7 +112,11 @@ credentials (`SO_PASSCRED`) and takes only lines from root and from
 `nobody`, which Apache and CGI scripts without suEXEC run as on cPanel.
 An account's program can therefore not add lines to any domain's log.
 Until `enable` creates `fngx-nginx`, nginx's workers run as `nobody` and
-the rebuild writes no log configuration. The log name in a line must be a lowercase domain name; the
+the rebuild writes no log configuration. On a first install the relay
+starts before `enable` creates the account; a line from a user it does
+not take makes it look `fngx-nginx` up again, at most once a second while
+the account is missing and once a minute after that, so nginx's first
+lines are taken. The log name in a line must be a lowercase domain name; the
 port must be 80 or 443; the other fields are checked for their form, and
 nginx escapes quotes and control characters in the request fields
 (`escape=default`), so a line never holds a newline.
