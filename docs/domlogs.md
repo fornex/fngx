@@ -48,6 +48,17 @@ and the relay's `splitlogs` write to the same files; `splitlogs` opens
 them with `O_APPEND` and writes whole lines (seen with `strace` on the
 test server), so their lines do not mix.
 
+The log name of a domain comes from cPanel's virtual host file: its
+`customlog` list, which names `<domlogs>/<name>` and
+`<domlogs>/<name>-bytes_log`. cPanel 134 writes that list only for the
+main domain of an account. The files of subdomains, and of the subdomains
+behind addon domains, have none, and Apache still logs their requests,
+through the `splitlogs` processes of `httpd.conf`, into
+`<domlogs>/<virtual host>` (observed,
+[testing/server-checks-2.md](testing/server-checks-2.md)). A virtual host
+file without a `customlog` list therefore gets that name. Before this,
+nginx logged nothing for those domains.
+
 ## Which requests are logged
 
 The access log sends a line only when the server block names a log and

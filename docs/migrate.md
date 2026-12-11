@@ -57,8 +57,24 @@ installation described in [install.md](install.md).
 
 If step 6 shows differences that cannot be fixed at once, `fngx disable`
 puts the sites on Apache alone while they are looked at. Going back to
-Cpnginx means installing it again with its own installer; whether it picks
-up its old settings was not tested, so keep the backup archive of step 3.
+Cpnginx (checked on the test server,
+[testing/server-checks-2.md](testing/server-checks-2.md)):
+
+```sh
+fngx uninstall                    # Apache back on 80 and 443
+cd /home/cpnginx-VERSION && python3 install.py install
+# Cpnginx's server settings and admin domain files, from the archive of step 3:
+tar xzf /root/fngx-cpnginx-backup-TIME.tar.gz -C / etc/cpnginx
+nginxctl rebuildvhost DOMAIN      # for each domain
+nginxctl restart
+nginxctl nginxbuild --enable-modsec   # only if ModSecurity was used
+```
+
+The domain modes come back without the archive: the clients' files in
+`/home/<user>/.cpnginx/` stay through the switch. A fresh `/etc/cpnginx`
+has the default server settings and no admin domain files, so keep the
+backup archive of step 3. Settings changed in the plugin after the switch
+are not carried back.
 
 ## Commands
 
@@ -223,3 +239,7 @@ On 9 December 2026 the whole switch was run on the test server against a
 fresh Cpnginx 13.7 with every setting the migration reads, and compared with
 Apache's answers ([testing/cpnginx-migrate.md](testing/cpnginx-migrate.md)).
 The settings were the developer's, so Q-5 stays open.
+
+On 10 December 2026 the documented order above was run with Cpnginx's
+ModSecurity switches (moved and in effect with the CRS), and then the way
+back to Cpnginx ([testing/server-checks-2.md](testing/server-checks-2.md)).

@@ -162,6 +162,10 @@ values move too.
 
 ## Not checked
 
+The documented order, Cpnginx's ModSecurity switches and the way back
+were checked on 10 December 2026 ([server-checks-2.md](server-checks-2.md)),
+and AutoSSL for the server's hostname; the list below is as of this run.
+
 - The documented order of docs/migrate.md (migrate before removing
   Cpnginx), in which `install` keeps the migrated modes.
 - Production settings (Q-5).

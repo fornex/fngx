@@ -155,8 +155,9 @@ Not moved, and why:
 - Access logs are cPanel's files (`/etc/apache2/logs/domlogs`, N-8); cPanel
   decides what happens to them.
 - Whether cPanel renames the subdomains of the old main domain is not
-  documented and not checked on a server (assumption): if it does, they
-  follow as above; if it does not, they keep their names and their data.
+  documented. On the test server (cPanel 134, `modifyacct DNS=`) it did:
+  `sub.OLD` became `sub.NEW` in the account's userdata, and its settings
+  followed as above ([testing/server-checks-2.md](testing/server-checks-2.md)).
 
 ### New domains and PHP-FPM
 
@@ -193,14 +194,27 @@ The server's own name gets the certificate cPanel installs for its services
 with the same hash. cPanel renews it during `upcp` (documented: [Automatic
 Hostname SSL Certificate Replacement](https://docs.cpanel.net/knowledge-base/dns/automatic-hostname-ssl-certificate-replacement/)),
 and no event reports the renewal or a change of the hostname: the
-`System` `upcp` event and the reconcile pick both up.
+`System` `upcp` event and the reconcile pick both up. Observed on the
+test server: a certificate `checkallsslcerts` got from Let's Encrypt for
+the hostname, through nginx in front of Apache, was served after the next
+reconcile or the next `rebuild` of any domain
+([testing/server-checks-2.md](testing/server-checks-2.md)).
 
 ### Large removals
 
 `rebuild all` refuses to remove more than half of the configured domains
 ([rebuild.md](rebuild.md#removing-domains)), and so do the hooks and the
 reconcile: a cPanel reader returning an empty list must not take every
-site down. On a server with only a few domains, removing an account with
+site down. The reconcile (and so the hooks) does not count the old names
+of a main domain change (see [Main domain changes](#main-domain-changes)):
+their settings move to the new names, which are served in the same
+rebuild. This holds also when a move fails or the new name is not
+applied; the old name then leaves nginx as any renamed domain does.
+`rebuild all`, and so `install`, does not follow renames and still counts
+them.
+Before this was fixed, changing the main domain of an account that held
+most of a small server's domains was refused on every reconcile (seen on
+the test server). On a server with only a few domains, removing an account with
 two of three domains is such a removal: nothing is applied, and the
 services report the refusal. The administrator applies it with
 

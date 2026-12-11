@@ -348,3 +348,48 @@ func TestMainDomainUnreadableRecord(t *testing.T) {
 		t.Errorf("record replaced: %v", err)
 	}
 }
+
+// smallFx is a server with one account and its main domain main and a
+// subdomain of it: changing the main domain replaces every domain name.
+func smallFx(main string) *fx {
+	f := mainFx("alice", main)
+	f.Accounts = f.Accounts[:1]
+	f.Accounts[0].Domains = f.Accounts[0].Domains[:2]
+	return f
+}
+
+// The names cPanel renamed with the main domain leave nginx, but they are
+// moved, not lost: the guard against mass removal does not count them,
+// also on a server where they are most of the domains (seen on the test
+// server with three domains). A removal that is no rename still counts.
+func TestMainDomainChangeNotMassRemoval(t *testing.T) {
+	e := newEnv(t)
+	e.register("blog.a.test", model.ModeHybrid)
+	if rep := e.reconcile(smallFx("a.test"), pipeline.Target{All: true}); !rep.OK() {
+		t.Fatalf("first reconcile: %+v", rep)
+	}
+	rep := e.reconcile(smallFx("n.test"), pipeline.Target{All: true})
+	wantOutcomes(t, rep, map[string]string{
+		"a.test": "removed", "blog.a.test": "removed",
+		"n.test": "applied", "blog.n.test": "applied",
+	})
+	if got := e.mode("blog.n.test"); got != model.ModeHybrid {
+		t.Errorf("blog.n.test mode %q, want blog.a.test's hybrid", got)
+	}
+	e.noSettings("blog.a.test")
+
+	f := smallFx("n.test")
+	f.Accounts[0].Domains = f.Accounts[0].Domains[:1]
+	f.Accounts = append(f.Accounts,
+		fxAccount{User: "bob", Domains: []fxDomain{{Name: "c.test", Kind: "main", DocRoot: "/home/bob/public_html", PHPSocket: "/run/php/bob.sock"}}},
+		fxAccount{User: "eve", Domains: []fxDomain{{Name: "e.test", Kind: "main", DocRoot: "/home/eve/public_html", PHPSocket: "/run/php/eve.sock"}}})
+	if rep := e.reconcile(f, pipeline.Target{All: true}); !rep.OK() {
+		t.Fatalf("three accounts: %+v", rep)
+	}
+	// n.test and e.test go, and no name took their place: 2 of 3.
+	f.Accounts = f.Accounts[1:2]
+	src := f.source(t)
+	if _, err := e.pipeline(src, src).Reconcile(context.Background(), pipeline.Target{All: true}); !errors.Is(err, pipeline.ErrMassRemoval) {
+		t.Fatalf("removal that is no rename: err = %v, want ErrMassRemoval", err)
+	}
+}

@@ -62,6 +62,7 @@ func (p *Pipeline) Reconcile(ctx context.Context, t Target) (*Report, error) {
 			rep.Warnings = append(warnings, rep.Warnings...)
 			return err
 		},
+		renamed: func() map[model.Domain]bool { return rn.renamed },
 	}
 	return p.run(ctx, t, h)
 }
