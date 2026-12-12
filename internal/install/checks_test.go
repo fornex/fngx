@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-func findingCodes(f Findings, l Level) []string {
+func errorCodes(f Findings) []string {
 	var out []string
 	for _, x := range f {
-		if x.Level == l {
+		if x.Level == LevelError {
 			out = append(out, x.Code)
 		}
 	}
@@ -71,8 +71,26 @@ func TestConflictsIgnoreLSAPIPackages(t *testing.T) {
 		t.Errorf("findings: %+v", f)
 	}
 	checker{sys: s, p: DefaultPaths()}.checkConflicts(&f, []string{"ea-nginx-standalone"})
-	if !slices.Equal(findingCodes(f, LevelError), []string{"ea-nginx"}) {
+	if !slices.Equal(errorCodes(f), []string{"ea-nginx"}) {
 		t.Errorf("findings: %+v", f)
+	}
+}
+
+// U-12, I-9: an installed Cpnginx is refused, and the hint names the
+// migration that exists (it once said the move was not implemented).
+func TestConflictCpnginxHint(t *testing.T) {
+	s := newFakeServer(t)
+	s.write("/usr/bin/nginxctl", "x")
+	var f Findings
+	checker{sys: s, p: DefaultPaths()}.checkConflicts(&f, nil)
+	if !slices.Equal(errorCodes(f), []string{"cpnginx"}) {
+		t.Fatalf("findings: %+v", f)
+	}
+	want := `in the release folder, run "./fngx migrate -dry-run cpnginx" to see the report, then "./fngx migrate cpnginx" to move its settings; then remove Cpnginx with its own command and install (docs/migrate.md in the release folder)`
+	for _, x := range f {
+		if x.Code == "cpnginx" && x.Fix != want {
+			t.Errorf("fix = %q, want %q", x.Fix, want)
+		}
 	}
 }
 
@@ -114,7 +132,7 @@ func TestCheckLeftovers(t *testing.T) {
 	s.write("/usr/local/nginx/sbin/nginx", "x")
 	f = nil
 	checker{sys: s, p: DefaultPaths()}.checkLeftovers(ctx, &f)
-	if !slices.Contains(findingCodes(f, LevelError), "nginx-unit") {
+	if !slices.Contains(errorCodes(f), "nginx-unit") {
 		t.Errorf("findings: %+v", f)
 	}
 }
@@ -132,7 +150,7 @@ LISTEN 0      128                *:22               *:*
 	}
 	var f Findings
 	checkPorts(&f, l, isApache, 9080, 8080)
-	if !slices.Equal(findingCodes(f, LevelError), []string{"port"}) || !strings.Contains(f[0].Msg, "8080") {
+	if !slices.Equal(errorCodes(f), []string{"port"}) || !strings.Contains(f[0].Msg, "8080") {
 		t.Errorf("findings: %+v", f)
 	}
 }

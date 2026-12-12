@@ -36,15 +36,15 @@ configuration keeps running ([rebuild.md](rebuild.md)).
 2. Check the server; this changes nothing:
 
    ```sh
-   curl -fsSLO https://github.com/fornex/fngx/releases/download/VERSION/get.sh
-   bash get.sh --version VERSION -- -check
+   curl -fsSLO https://github.com/fornex/fngx/releases/latest/download/get.sh
+   bash get.sh -- -check
    ```
 
 3. Install. This builds nginx (several minutes), gives every existing site
    proxy mode, so the sites behave as before, and starts nginx:
 
    ```sh
-   bash get.sh --version VERSION
+   bash get.sh
    ```
 
 4. Check the result:
@@ -249,10 +249,13 @@ again. Follow the steps in [migrate.md](migrate.md#switching-a-server-from-cpngi
 
 ## Upgrade
 
-Run `get.sh` with the new version, as for the first installation:
+Download `get.sh` and run it again, as for the first installation. It
+takes the latest stable release; `--version` picks another one
+([install.md](install.md#in-short)):
 
 ```sh
-bash get.sh --version NEW-VERSION
+curl -fsSLO https://github.com/fornex/fngx/releases/latest/download/get.sh
+bash get.sh
 ```
 
 Settings and sites stay. `--skip-build` keeps the nginx already built

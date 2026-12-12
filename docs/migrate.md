@@ -52,7 +52,11 @@ fngx respdiff compare -json report.json before.json after.json
 ```
 
 `fngx` in steps 1 to 3 is the program from the release archive
-(`./fngx`), since the plugin is not installed yet. Step 5 is the
+(`./fngx`), since the plugin is not installed yet. To get it, download
+and unpack the release without installing it
+(`bash get.sh --download-only`, step 2 of
+[Installing](../README.md#installing)), and run these steps in the folder
+it names. Step 5 is the
 installation described in [install.md](install.md).
 
 If step 6 shows differences that cannot be fixed at once, `fngx disable`
