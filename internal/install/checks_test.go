@@ -76,6 +76,24 @@ func TestConflictsIgnoreLSAPIPackages(t *testing.T) {
 	}
 }
 
+// U-12, I-9: an installed Cpnginx is refused, and the hint names the
+// migration that exists (it once said the move was not implemented).
+func TestConflictCpnginxHint(t *testing.T) {
+	s := newFakeServer(t)
+	s.write("/usr/bin/nginxctl", "x")
+	var f Findings
+	checker{sys: s, p: DefaultPaths()}.checkConflicts(&f, nil)
+	if !slices.Equal(findingCodes(f, LevelError), []string{"cpnginx"}) {
+		t.Fatalf("findings: %+v", f)
+	}
+	want := `in the release folder, run "./fngx migrate -dry-run cpnginx" to see the report, then "./fngx migrate cpnginx" to move its settings; then remove Cpnginx with its own command and install (docs/migrate.md in the release folder)`
+	for _, x := range f {
+		if x.Code == "cpnginx" && x.Fix != want {
+			t.Errorf("fix = %q, want %q", x.Fix, want)
+		}
+	}
+}
+
 // Leftovers of the Cpnginx removal on the test server (HANDOFF) are
 // reported, not refused.
 func TestCheckLeftovers(t *testing.T) {

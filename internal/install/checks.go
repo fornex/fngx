@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/fornex/fngx/internal/product"
 )
 
 // Level is how serious a finding is.
@@ -177,7 +179,7 @@ var conflicts = []conflict{
 		[]string{"/opt/engintron", "/usr/local/cpanel/whostmgr/docroot/cgi/engintron.php", "/usr/local/sbin/engintron"}},
 	{"litespeed", "LiteSpeed Web Server", "switch back to Apache and uninstall LiteSpeed (cPanel: How to uninstall LiteSpeed Web Server)",
 		[]string{"/usr/local/lsws"}},
-	{"cpnginx", "Cpnginx", "moving Cpnginx settings (U-12) is not implemented yet; this server cannot be switched yet",
+	{"cpnginx", "Cpnginx", "in the release folder, run \"./" + product.Name + " migrate -dry-run cpnginx\" to see the report, then \"./" + product.Name + " migrate cpnginx\" to move its settings; then remove Cpnginx with its own command and install (docs/migrate.md in the release folder)",
 		[]string{"/etc/cpnginx", "/usr/local/cpanel/scripts/cpnginx", "/usr/bin/nginxctl"}},
 	// The default prefix of an nginx built from source; Cpnginx used it too.
 	{"other-nginx", "Another nginx", "remove it, or make sure it never listens on ports 80 and 443",
