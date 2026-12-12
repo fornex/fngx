@@ -10,14 +10,18 @@ to install the plugin, how to switch nginx on and off, and how to remove it
 
 ## In short
 
-As root, with a version from the
-[releases page](https://github.com/fornex/fngx/releases):
+As root, with the latest stable release:
 
 ```sh
-curl -fsSLO https://github.com/fornex/fngx/releases/download/VERSION/get.sh
-bash get.sh --version VERSION -- -check   # only checks the server, changes nothing
-bash get.sh --version VERSION             # checks, builds nginx, installs, enables
+curl -fsSLO https://github.com/fornex/fngx/releases/latest/download/get.sh
+bash get.sh -- -check   # only checks the server, changes nothing
+bash get.sh             # checks, builds nginx, installs, enables
 ```
+
+For one exact version from the
+[releases page](https://github.com/fornex/fngx/releases), add it to both
+commands: `bash get.sh --version v0.1.0 -- -check`, then
+`bash get.sh --version v0.1.0`.
 
 Afterwards, as root:
 
@@ -95,8 +99,8 @@ cd fngx-VERSION-linux-amd64
 
 ### Upgrading
 
-Run `get.sh` with the new version, the same way as for the first
-installation. `install.sh` builds nginx again; `--skip-build` keeps the
+Run `get.sh` again, the same way as for the first installation: without
+`--version` it takes the latest stable release. `install.sh` builds nginx again; `--skip-build` keeps the
 nginx already built, for example when the new release does not change
 `build/nginx/`. The settings and sites stay as they are (see "What install changes").
 
