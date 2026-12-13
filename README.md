@@ -3,8 +3,9 @@
 fngx is a free, open-source nginx plugin for cPanel/WHM servers and an
 alternative to the commercial [Cpnginx](https://cpnginx.com/) plugin. It
 runs nginx on a cPanel server in three modes per domain (reverse proxy,
-hybrid, or nginx with PHP-FPM), adds a cache, a firewall and ModSecurity,
-and moves the settings of an existing Cpnginx installation over.
+hybrid, or nginx with PHP-FPM) and adds a cache, a firewall and
+ModSecurity. On a server that runs Cpnginx it moves most settings over
+and reports what it could not move.
 
 - [What it does](#what-it-does)
 - [fngx as a Cpnginx alternative](#fngx-as-a-cpnginx-alternative)
@@ -69,23 +70,26 @@ domain states.
 
 ## fngx as a Cpnginx alternative
 
-fngx was written to replace Cpnginx on cPanel/WHM servers.
+fngx was written as an alternative to Cpnginx on cPanel/WHM servers.
 
 - **Free and open source.** Cpnginx is a commercial product. fngx costs
   nothing, and its source is in this repository under GPL-3.0-or-later.
 - **The same three modes.** proxy, hybrid and nginx work per domain, as
-  the
-  [Cpnginx documentation](https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/nginx-modes)
+  the [Cpnginx documentation](https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/nginx-modes)
   describes them.
-- **The same areas.** A PHP version per domain with PHP-FPM, cache,
+- **What fngx covers.** A PHP version per domain with PHP-FPM, cache,
   firewall, application templates, WHM pages for the admin and a cPanel
-  page for clients.
+  page for clients. Compare with the
+  [Cpnginx feature list](https://cpnginx.com/features/).
 - **Migration.** `fngx migrate cpnginx` reads the settings of Cpnginx,
   writes them as fngx settings, and prints a report of everything it
-  could not move or that will behave differently. Run it with `-dry-run`
-  first to see the report without changing anything.
-- **Independent code.** fngx is written from scratch from public
-  documentation. It contains no Cpnginx code or templates.
+  could not move or that will behave differently. Some settings are not
+  moved; [docs/migrate.md](docs/migrate.md) lists them. Run
+  `fngx migrate -dry-run cpnginx` first to see the report without
+  changing anything.
+- **Independent code.** fngx is written independently, from public
+  documentation and from the behaviour and data files observed on a test
+  server. It contains no Cpnginx code or templates.
 
 fngx and Cpnginx cannot run on one server at the same time. How to switch
 a server, with the downtime measured on a test server:
@@ -234,13 +238,16 @@ files: [docs/install.md](docs/install.md).
 ### Is fngx a free alternative to Cpnginx?
 
 Yes. fngx is free and open source (GPL-3.0-or-later). It has the same
-three modes per domain and can take over the settings of a server that
-runs Cpnginx. See [fngx as a Cpnginx alternative](#fngx-as-a-cpnginx-alternative).
+three modes per domain and moves most settings of a server that runs
+Cpnginx, with a report of what it could not move. See [fngx as a Cpnginx alternative](#fngx-as-a-cpnginx-alternative).
 
 ### How do I move a server from Cpnginx to fngx?
 
-Save the Cpnginx settings with `fngx migrate cpnginx`, remove Cpnginx,
-then install fngx. Every step: [Moving from Cpnginx](docs/migrate.md).
+Download the fngx release without installing it
+(`bash get.sh --download-only`). Run `./fngx migrate cpnginx` there: it
+backs up the Cpnginx settings and writes them as fngx settings. Then
+remove Cpnginx and install fngx. Every step:
+[Moving from Cpnginx](docs/migrate.md).
 
 ### How do I install nginx on a cPanel/WHM server?
 
@@ -249,17 +256,19 @@ run `bash get.sh`. See [Installing](#installing).
 
 ### Will my sites change after nginx is installed on cPanel?
 
-No. After installation every existing domain is in proxy mode: nginx
-passes each request to Apache, and `.htaccess` works as before. You move
-domains to hybrid or nginx mode one by one, when you choose to.
+The sites stop answering for a few seconds during installation. After
+that they behave as before: on a server without earlier fngx settings
+every existing domain starts in proxy mode, where nginx passes each
+request to Apache and `.htaccess` works as before. You move domains to
+hybrid or nginx mode one by one, when you choose to. On a server moved
+from Cpnginx the domains keep the modes they had there.
 
 ### Does it work on CloudLinux?
 
 Yes: CloudLinux 8, 9 and 10. In nginx mode a domain can use alt-php
-versions. AlmaLinux and Ubuntu are supported too; see
-[Requirements](#requirements).
+versions. Other systems: [Requirements](#requirements).
 
-### Can fngx run together with ea-nginx, Engintron or LiteSpeed?
+### Can fngx run together with ea-nginx, Engintron or LiteSpeed Web Server?
 
 No. fngx needs to be the only web server or proxy in front of Apache.
 Remove the other one first; the check before installation finds it.
