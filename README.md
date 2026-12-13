@@ -1,8 +1,7 @@
 # fngx: nginx for cPanel/WHM, a free Cpnginx alternative
 
 fngx is a free, open-source nginx plugin for cPanel/WHM servers and an
-alternative to the commercial [Cpnginx](https://cpnginx.com/) plugin. It
-runs nginx on a cPanel server in three modes per domain (reverse proxy,
+alternative to the commercial Cpnginx plugin. It runs nginx on a cPanel server in three modes per domain (reverse proxy,
 hybrid, or nginx with PHP-FPM) and adds a cache, a firewall and
 ModSecurity. On a server that runs Cpnginx it moves most settings over
 and reports what it could not move.
@@ -75,12 +74,10 @@ fngx was written as an alternative to Cpnginx on cPanel/WHM servers.
 - **Free and open source.** Cpnginx is a commercial product. fngx costs
   nothing, and its source is in this repository under GPL-3.0-or-later.
 - **The same three modes.** proxy, hybrid and nginx work per domain, as
-  the [Cpnginx documentation](https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/nginx-modes)
-  describes them.
+  the Cpnginx documentation describes them.
 - **What fngx covers.** A PHP version per domain with PHP-FPM, cache,
   firewall, application templates, WHM pages for the admin and a cPanel
-  page for clients. Compare with the
-  [Cpnginx feature list](https://cpnginx.com/features/).
+  page for clients.
 - **Migration.** `fngx migrate cpnginx` reads the settings of Cpnginx,
   writes them as fngx settings, and prints a report of everything it
   could not move or that will behave differently. Some settings are not
