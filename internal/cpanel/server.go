@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fornex/fngx/internal/cpapi"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/render"
 )
@@ -284,8 +285,7 @@ type listIPs struct {
 		} `json:"ip"`
 	} `json:"data"`
 	Metadata struct {
-		Result int    `json:"result"`
-		Reason string `json:"reason"`
+		Result int `json:"result"`
 	} `json:"metadata"`
 }
 
@@ -318,10 +318,10 @@ func (s *Source) dedicatedAddrs(ctx context.Context) (ded, all []netip.Addr, err
 func parseListIPs(out []byte) (ded, all []netip.Addr, err error) {
 	var r listIPs
 	if err := json.Unmarshal(out, &r); err != nil {
-		return nil, nil, err
+		return nil, nil, cpapi.DecodeError(out, err)
 	}
 	if r.Metadata.Result != 1 {
-		return nil, nil, fmt.Errorf("failed: %s", r.Metadata.Reason)
+		return nil, nil, fmt.Errorf("failed: %s", cpapi.Reason(out))
 	}
 	for _, ip := range r.Data.IP {
 		a, err := netip.ParseAddr(ip.IP)

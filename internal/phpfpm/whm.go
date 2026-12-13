@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/fornex/fngx/internal/cpapi"
 	"github.com/fornex/fngx/internal/model"
 )
 
@@ -41,8 +42,7 @@ func (w WHMVersions) VhostVersions(ctx context.Context) (map[model.Domain]model.
 func parseVhostVersions(raw []byte) (map[model.Domain]model.PHPVersion, error) {
 	var resp struct {
 		Metadata struct {
-			Result int    `json:"result"`
-			Reason string `json:"reason"`
+			Result int `json:"result"`
 		} `json:"metadata"`
 		Data struct {
 			Versions []struct {
@@ -52,10 +52,10 @@ func parseVhostVersions(raw []byte) (map[model.Domain]model.PHPVersion, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, fmt.Errorf("whmapi1 php_get_vhost_versions: %w", err)
+		return nil, fmt.Errorf("whmapi1 php_get_vhost_versions: %w", cpapi.DecodeError(raw, err))
 	}
 	if resp.Metadata.Result != 1 {
-		return nil, fmt.Errorf("whmapi1 php_get_vhost_versions failed: %s", resp.Metadata.Reason)
+		return nil, fmt.Errorf("whmapi1 php_get_vhost_versions failed: %s", cpapi.Reason(raw))
 	}
 	out := make(map[model.Domain]model.PHPVersion, len(resp.Data.Versions))
 	for _, e := range resp.Data.Versions {
