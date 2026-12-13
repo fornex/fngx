@@ -1,6 +1,17 @@
-# fngx
+# fngx: nginx for cPanel/WHM, a free Cpnginx alternative
 
-Free, open-source nginx plugin for cPanel/WHM servers.
+fngx is a free, open-source nginx plugin for cPanel/WHM servers and an
+alternative to the commercial [Cpnginx](https://cpnginx.com/) plugin. It
+runs nginx on a cPanel server in three modes per domain (reverse proxy,
+hybrid, or nginx with PHP-FPM), adds a cache, a firewall and ModSecurity,
+and moves the settings of an existing Cpnginx installation over.
+
+- [What it does](#what-it-does)
+- [fngx as a Cpnginx alternative](#fngx-as-a-cpnginx-alternative)
+- [Requirements](#requirements)
+- [Installing](#installing): nginx on a cPanel/WHM server, step by step
+- [Questions and answers](#questions-and-answers)
+- [Documentation](#documentation)
 
 ## What it does
 
@@ -49,11 +60,36 @@ Also included:
 - **Follows cPanel**: new, changed and removed accounts, domains and
   certificates are applied automatically (cPanel tells fngx through hooks)
   ([docs/hooks.md](docs/hooks.md)).
-- **Migration from Cpnginx**: its settings move into fngx.
+- **Migration from Cpnginx**: its settings move into fngx
+  ([docs/migrate.md](docs/migrate.md)).
 
 Not done yet: buttons to purge the cache in WHM and cPanel (the command
 line does it), and WHM pages for account settings, php.ini lists and
 domain states.
+
+## fngx as a Cpnginx alternative
+
+fngx was written to replace Cpnginx on cPanel/WHM servers.
+
+- **Free and open source.** Cpnginx is a commercial product. fngx costs
+  nothing, and its source is in this repository under GPL-3.0-or-later.
+- **The same three modes.** proxy, hybrid and nginx work per domain, as
+  the
+  [Cpnginx documentation](https://docs.cpnginx.com/books/cpnginx-documentation-vol-130/page/nginx-modes)
+  describes them.
+- **The same areas.** A PHP version per domain with PHP-FPM, cache,
+  firewall, application templates, WHM pages for the admin and a cPanel
+  page for clients.
+- **Migration.** `fngx migrate cpnginx` reads the settings of Cpnginx,
+  writes them as fngx settings, and prints a report of everything it
+  could not move or that will behave differently. Run it with `-dry-run`
+  first to see the report without changing anything.
+- **Independent code.** fngx is written from scratch from public
+  documentation. It contains no Cpnginx code or templates.
+
+fngx and Cpnginx cannot run on one server at the same time. How to switch
+a server, with the downtime measured on a test server:
+[Moving from Cpnginx](docs/migrate.md).
 
 ## Requirements
 
@@ -192,6 +228,46 @@ hand if you no longer need them.
 To upgrade later, run steps 3 and 4 again: they take the newest stable
 release. Settings and sites stay as they are. All options, checks and
 files: [docs/install.md](docs/install.md).
+
+## Questions and answers
+
+### Is fngx a free alternative to Cpnginx?
+
+Yes. fngx is free and open source (GPL-3.0-or-later). It has the same
+three modes per domain and can take over the settings of a server that
+runs Cpnginx. See [fngx as a Cpnginx alternative](#fngx-as-a-cpnginx-alternative).
+
+### How do I move a server from Cpnginx to fngx?
+
+Save the Cpnginx settings with `fngx migrate cpnginx`, remove Cpnginx,
+then install fngx. Every step: [Moving from Cpnginx](docs/migrate.md).
+
+### How do I install nginx on a cPanel/WHM server?
+
+Download `get.sh`, check the server with `bash get.sh -- -check`, then
+run `bash get.sh`. See [Installing](#installing).
+
+### Will my sites change after nginx is installed on cPanel?
+
+No. After installation every existing domain is in proxy mode: nginx
+passes each request to Apache, and `.htaccess` works as before. You move
+domains to hybrid or nginx mode one by one, when you choose to.
+
+### Does it work on CloudLinux?
+
+Yes: CloudLinux 8, 9 and 10. In nginx mode a domain can use alt-php
+versions. AlmaLinux and Ubuntu are supported too; see
+[Requirements](#requirements).
+
+### Can fngx run together with ea-nginx, Engintron or LiteSpeed?
+
+No. fngx needs to be the only web server or proxy in front of Apache.
+Remove the other one first; the check before installation finds it.
+
+### How do I go back to Apache alone?
+
+`fngx disable` stops nginx and puts Apache back on ports 80 and 443; the
+settings are kept. `fngx uninstall` removes the plugin.
 
 ## Documentation
 
