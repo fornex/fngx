@@ -2,14 +2,6 @@
 
 Free, open-source nginx plugin for cPanel/WHM servers.
 
-> **Status: stable.** [`v0.1.0`](https://github.com/fornex/fngx/releases/tag/v0.1.0)
-> is the first stable release.
->
-> It was tested on CloudLinux 9 with cPanel & WHM 134 on a cPanel test
-> server. AlmaLinux 9 and Ubuntu 24.04 were tested in containers without
-> cPanel; they have not yet been tested with cPanel. Test reports:
-> [docs/testing](docs/testing).
-
 ## What it does
 
 fngx puts [nginx](https://nginx.org/) in front of the Apache web server on
@@ -74,9 +66,8 @@ domain states.
 - A firewall that keeps Apache's internal ports (9080 and 9443 by
   default) closed from outside.
 
-The installer accepts all of these. Only the versions named under
-Status above were tested. Details:
-[What you need](docs/install.md#what-you-need).
+Details: [What you need](docs/install.md#what-you-need). Test reports:
+[docs/testing](docs/testing).
 
 ## Installing
 
