@@ -15,7 +15,8 @@ func TestReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := `{"statusmsg":"` + strings.Repeat("é", 150) + `"}`
+	// The 200-byte cut falls inside a two-byte character.
+	long := `{"statusmsg":"a` + strings.Repeat("é", 150) + `"}`
 	for _, c := range []struct {
 		name, in, want string
 	}{
@@ -27,7 +28,12 @@ func TestReason(t *testing.T) {
 		{"no text", `{"metadata":{"result":0}}`, `no reason given; output: "{\"metadata\":{\"result\":0}}"`},
 		{"empty output", " \n", "no reason given; no output"},
 		{"not JSON", "Cannot connect\n", `no reason given; output: "Cannot connect"`},
-		{"long statusmsg", long, strings.Repeat("é", 100) + "..."},
+		{"long statusmsg", long, "a" + strings.Repeat("é", 99) + "..."},
+		{"control characters", `{"statusmsg":"one\ntwo\u001b[31m"}`, "one two [31m"},
+		{"blank metadata reason only", `{"metadata":{"result":0,"reason":" "}}`, `no reason given; output: "{\"metadata\":{\"result\":0,\"reason\":\" \"}}"`},
+		{"null", "null", `no reason given; output: "null"`},
+		{"array", "[]", `no reason given; output: "[]"`},
+		{"statusmsg not a string", `{"statusmsg":123}`, `no reason given; output: "{\"statusmsg\":123}"`},
 		{"long output", strings.Repeat("x", 300), `no reason given; output: "` + strings.Repeat("x", 200) + `..."`},
 	} {
 		if got := Reason([]byte(c.in)); got != c.want {

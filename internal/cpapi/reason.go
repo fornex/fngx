@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -33,7 +34,7 @@ func Reason(raw []byte) string {
 	if json.Unmarshal(raw, &r) == nil {
 		for _, s := range []string{r.Metadata.Reason, r.StatusMsg} {
 			if s = strings.TrimSpace(s); s != "" {
-				return clip(s)
+				return clip(strings.Map(noControl, s))
 			}
 		}
 	}
@@ -54,6 +55,15 @@ func Output(raw []byte) string {
 		return "no output"
 	}
 	return fmt.Sprintf("output: %q", clip(string(raw)))
+}
+
+// noControl turns control characters, such as a newline or an escape,
+// into spaces, so a reason stays on one line of the log.
+func noControl(r rune) rune {
+	if unicode.IsControl(r) {
+		return ' '
+	}
+	return r
 }
 
 // clip cuts s to at most maxShown bytes, at a rune boundary, and marks the
