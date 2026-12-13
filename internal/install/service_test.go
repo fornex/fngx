@@ -3,6 +3,8 @@
 package install
 
 import (
+	"context"
+	"os"
 	"testing"
 )
 
@@ -71,5 +73,39 @@ func TestWHMAPIFailure(t *testing.T) {
 	s := newFakeServer(t)
 	if err := whmapi(ctx, s, DefaultPaths(), nil, "no_such_function"); err == nil {
 		t.Error("no error")
+	}
+}
+
+// replySystem answers every command with out.
+type replySystem struct {
+	*fakeServer
+	out []byte
+}
+
+func (s replySystem) Run(context.Context, string, ...string) ([]byte, error) {
+	return s.out, nil
+}
+
+func TestWHMAPIFailureReason(t *testing.T) {
+	// Observed with an expired licence on cPanel 134: no "metadata", exit 0.
+	licence, err := os.ReadFile("testdata/whmapi-expired-licence.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, out, want string }{
+		{"metadata reason", `{"metadata":{"result":0,"reason":"Permission denied"}}`,
+			"whmapi1 get_tweaksetting failed: Permission denied"},
+		{"expired licence", string(licence),
+			"whmapi1 get_tweaksetting failed: Cannot Read License File"},
+		{"empty output", "",
+			"whmapi1 get_tweaksetting: unexpected end of JSON input; no output"},
+		{"not JSON", "License expired\n",
+			`whmapi1 get_tweaksetting: invalid character 'L' looking for beginning of value; output: "License expired"`},
+	} {
+		s := replySystem{newFakeServer(t), []byte(c.out)}
+		_, err := getTweak(ctx, s, DefaultPaths(), keyApachePort)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%s: %v, want %s", c.name, err, c.want)
+		}
 	}
 }

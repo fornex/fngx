@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/fornex/fngx/internal/cpapi"
 )
 
 // whmapi calls a WHM API 1 function with --output=json and decodes "data"
@@ -22,16 +24,15 @@ func whmapi(ctx context.Context, sys System, p Paths, out any, fn string, args .
 	}
 	var resp struct {
 		Metadata struct {
-			Result int    `json:"result"`
-			Reason string `json:"reason"`
+			Result int `json:"result"`
 		} `json:"metadata"`
 		Data json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return fmt.Errorf("whmapi1 %s: %w", fn, err)
+		return fmt.Errorf("whmapi1 %s: %w", fn, cpapi.DecodeError(raw, err))
 	}
 	if resp.Metadata.Result != 1 {
-		return fmt.Errorf("whmapi1 %s failed: %s", fn, resp.Metadata.Reason)
+		return fmt.Errorf("whmapi1 %s failed: %s", fn, cpapi.Reason(raw))
 	}
 	if out == nil || len(resp.Data) == 0 || string(resp.Data) == "null" {
 		return nil
