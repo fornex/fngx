@@ -69,8 +69,11 @@ lint:
 fmt:
 	gofmt -w .
 
+# Hidden directories are skipped, as the go tool skips them: local tools keep
+# other checkouts of this repository there, with their unfinished work.
 fmt-check:
-	@test -z "$$(gofmt -l .)" || { echo "Not formatted with gofmt (make fmt fixes it):"; gofmt -l .; exit 1; }
+	@files=$$(find . -name '.?*' -prune -o -name '*.go' -print); \
+	test -z "$$(gofmt -l $$files)" || { echo "Not formatted with gofmt (make fmt fixes it):"; gofmt -l $$files; exit 1; }
 
 clean:
 	rm -rf bin dist coverage.out
