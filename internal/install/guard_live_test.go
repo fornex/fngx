@@ -31,10 +31,10 @@ func TestGuardLive(t *testing.T) {
 	if _, err := user.Lookup(render.NginxUser); err != nil {
 		// The test's own account: the group "nobody" of cPanel servers
 		// does not exist everywhere (Ubuntu has "nogroup").
-		if out, err := exec.Command("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", render.NginxUser).CombinedOutput(); err != nil { //nolint:gosec // fixed test command
+		if out, err := exec.Command("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", render.NginxUser).CombinedOutput(); err != nil {
 			t.Fatalf("useradd: %v: %s", err, out)
 		}
-		t.Cleanup(func() { _ = exec.Command("userdel", render.NginxUser).Run() }) //nolint:gosec // fixed test command
+		t.Cleanup(func() { _ = exec.Command("userdel", render.NginxUser).Run() })
 	}
 
 	ln4, port := listen(t, "tcp4", "0.0.0.0:0")

@@ -291,9 +291,12 @@ settings are kept. `fngx uninstall` removes the plugin.
 ## Building from source
 
 You need [Go](https://go.dev/dl/) (the version in `go.mod`) and `make`.
+`make check` also needs [golangci-lint](https://golangci-lint.run/), the
+version that `.github/workflows/ci.yml` installs.
 
 ```sh
-make test         # run tests
+make check        # formatting, go vet, golangci-lint, tests; CI runs the same
+make test         # run tests only
 make build-linux  # build bin/fngx-linux-amd64
 ```
 
