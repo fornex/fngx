@@ -17,7 +17,7 @@ BIN      := bin
 # Go version, so a release can be rebuilt bit for bit.
 LDFLAGS  :=-s -w -buildid= -X $(PKG)/internal/product.Version=$(VERSION) -X $(PKG)/internal/product.Commit=$(COMMIT)
 
-.PHONY: all build build-linux dist test lint fmt clean
+.PHONY: all build build-linux dist check test lint fmt fmt-check clean
 
 all: lint test build
 
@@ -56,6 +56,9 @@ dist: build-linux
 	gzip -n -9 $(DIST).tar
 	rm -rf $(DIST)
 
+# Every check a change must pass before a pull request; CI runs this target.
+check: fmt-check lint test
+
 test:
 	go test -race -count=1 ./...
 
@@ -65,6 +68,12 @@ lint:
 
 fmt:
 	gofmt -w .
+
+# Hidden directories are skipped, as the go tool skips them: local tools keep
+# other checkouts of this repository there, with their unfinished work.
+fmt-check:
+	@files=$$(find . -name '.?*' -prune -o -name '*.go' -print); \
+	test -z "$$(gofmt -l $$files)" || { echo "Not formatted with gofmt (make fmt fixes it):"; gofmt -l $$files; exit 1; }
 
 clean:
 	rm -rf bin dist coverage.out
