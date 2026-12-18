@@ -70,8 +70,14 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
   with the address of the billing system in place of 198.51.100.5:
 
   ```sh
-  sshd -T -C user=root,host=billing,addr=198.51.100.5 | grep -i '^permittunnel'
+  sshd -T -C user=root,host=198.51.100.5,addr=198.51.100.5 | grep -i '^permittunnel'
   ```
+
+  `-C` applies the `Match` blocks of sshd's settings for a login as root
+  from the billing system (`man sshd`, `-C`). `host` is the name of the
+  billing system as sshd sees it. With `UseDNS no`, the default, sshd uses
+  the address there; with `UseDNS yes` (`sshd -T | grep -i '^usedns'`),
+  give `host` the name that the address of the billing system resolves to.
 
   It must show `permittunnel no`, the default (`man sshd_config`,
   PermitTunnel). With another value, find where it is set:
@@ -97,7 +103,7 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
   in place of 198.51.100.5:
 
   ```sh
-  sshd -T -C user=root,host=billing,addr=198.51.100.5 | grep -i '^acceptenv'
+  sshd -T -C user=root,host=198.51.100.5,addr=198.51.100.5 | grep -i '^acceptenv'
   ```
 
   It must show only locale variables (`LANG`, `LANGUAGE`, names that begin
@@ -258,7 +264,7 @@ checks above pass, remove the old key as root:
 | `fngx domain ssh: invalid value: domain ...`, exit code 2 | The domain name is not valid. | Send a valid domain name without quotes; an international name in punycode (`xn--`). |
 | `PTY allocation request failed on channel 0`, exit code 255 | The client asked for a terminal (`ssh -t`). | Call without `-t`. |
 | `state` answers exit code 3 and `has no settings file` for a domain that is on the server | fngx was installed with other `-settings` or `-root` directories; the key always uses the default ones. | Use the key only on a server installed with the default paths. |
-| Every call, allowed or not, gets an answer that does not come from fngx | `ForceCommand` in sshd's settings overrides `command=` of the key (`man sshd`, `command`). | `sshd -T -C user=root,host=billing,addr=198.51.100.5 \| grep -i '^forcecommand'` must show `forcecommand none`. Remove the `ForceCommand` that applies to root. |
+| Every call, allowed or not, gets an answer that does not come from fngx | `ForceCommand` in sshd's settings overrides `command=` of the key (`man sshd`, `command`). | `sshd -T -C user=root,host=198.51.100.5,addr=198.51.100.5 \| grep -i '^forcecommand'` must show `forcecommand none`. Remove the `ForceCommand` that applies to root. |
 | `/usr/local/sbin/fngx: No such file or directory` | fngx is not installed in that place. | Install fngx ([install.md](install.md)) or correct the path in `command=`. |
 
 ## Tests
