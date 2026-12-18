@@ -395,3 +395,30 @@ func TestBlockedPageRefused(t *testing.T) {
 		t.Errorf("blocked vhost:\n%s", v)
 	}
 }
+
+// TestBlockedPageAccepted: a page that passes the checks makes a blocked
+// domain answer 403 with it (decision 94).
+func TestBlockedPageAccepted(t *testing.T) {
+	e := newEnv(t)
+	pipeline.PagesOwnedByRoot(t)
+	// No link on the path: on macOS /var is one.
+	dir, err := filepath.EvalSymlinks(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := filepath.Join(dir, "blocked.html")
+	if err := os.WriteFile(page, []byte("<p>blocked</p>\n"), 0o644); err != nil { //nolint:gosec // the page is public
+		t.Fatal(err)
+	}
+	e.blockedPageServer(page)
+	res, err := e.setState(baseFixture(), "b.test", model.FieldBlocked, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) > 0 {
+		t.Errorf("warnings: %v", res.Warnings)
+	}
+	if v := e.liveFile("vhosts/b.test.conf"); !strings.Contains(v, "return 403;") || !strings.Contains(v, "alias "+page+";") || strings.Contains(v, "444") {
+		t.Errorf("blocked vhost:\n%s", v)
+	}
+}

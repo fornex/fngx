@@ -32,12 +32,11 @@ func TestCheckPagePath(t *testing.T) {
 	good := map[string]fakeInfo{"/": dir, "/srv": dir, "/srv/fngx": dir, page: {mode: 0o644}}
 	for name, c := range map[string]struct {
 		change  map[string]fakeInfo
-		euid    int
 		wantErr string // empty: accepted
 	}{
 		"root owns everything": {},
+		"least modes":          {change: map[string]fakeInfo{"/srv/fngx": {mode: fs.ModeDir | 0o711}, page: {mode: 0o444}}},
 		"sticky directory":     {change: map[string]fakeInfo{"/srv": {mode: fs.ModeDir | fs.ModeSticky | 0o777}}, wantErr: "/srv: writable by group or others"},
-		"rebuild user owns":    {change: map[string]fakeInfo{"/srv/fngx": {mode: fs.ModeDir | 0o711, uid: 1000}, page: {mode: 0o444, uid: 1000}}, euid: 1000},
 		"missing":              {change: map[string]fakeInfo{page: {}}, wantErr: "no such file"},
 		"file link":            {change: map[string]fakeInfo{page: {mode: fs.ModeSymlink | 0o777}}, wantErr: "not a regular file"},
 		"directory link":       {change: map[string]fakeInfo{"/srv": {mode: fs.ModeSymlink | 0o777}}, wantErr: "/srv: not a directory"},
@@ -57,13 +56,13 @@ func TestCheckPagePath(t *testing.T) {
 			for k, v := range c.change {
 				infos[k] = v
 			}
-			lstat := func(n string) (fs.FileInfo, error) {
+			fake := func(n string) (fs.FileInfo, error) {
 				if fi := infos[n]; fi.mode != 0 {
 					return fi, nil
 				}
 				return nil, &fs.PathError{Op: "lstat", Path: n, Err: syscall.ENOENT}
 			}
-			err := checkPagePath(page, lstat, c.euid)
+			err := checkPagePath(page, fake)
 			switch {
 			case c.wantErr == "" && err != nil:
 				t.Errorf("refused: %v", err)

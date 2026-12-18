@@ -395,7 +395,8 @@ and is in effect again once the block is lifted.
 - `internal/pipeline`: the lock, idempotence (also when the rebuild
   fails), unknown domains, undo on failure that keeps other changes, a
   broken user layer, and the service name rules. The checks of
-  `blocked_page` (links, owners, modes, size, UTF-8), and a refused page
-  that leaves the domain blocked with `444` and a warning.
+  `blocked_page` (links, owners, modes, size, UTF-8); an accepted page
+  that reaches the domain's configuration, and a refused one that leaves
+  the domain blocked with `444` and a warning.
 - `internal/cli`: the commands end to end, the JSON output and the exit
   codes.
