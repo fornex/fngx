@@ -113,7 +113,8 @@ type Server struct {
 	// Empty means no domain may have its cache on.
 	CacheDir string
 	// DomainState holds the request limit profile of the domain states
-	// (U-14); the zero value uses the built-in values.
+	// (U-14), whose zero value uses the built-in values, and the page of
+	// blocked domains (decision 94), which the pipeline has checked.
 	DomainState model.ServerDomainState
 	// Site holds the server-wide site settings (U-5): the extensions that
 	// hotlink protection guards. The zero value uses the built-in list.

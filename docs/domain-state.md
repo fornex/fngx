@@ -250,8 +250,9 @@ and nginx would then send its own page (checked with nginx 1.30.8).
 POST, PUT and DELETE get the page too. A request for `/.fngx-blocked.html`
 itself gets 404 from the `internal` location, which the second
 `error_page` turns into 403 with the page. A request body larger than
-`max_body_size` gets `413` instead of `403`: nginx checks the size before
-it picks the location. In every case nothing reaches Apache.
+`max_body_size` gets `413` instead of `403`: nginx checks the size as
+soon as it picks the location, before `return 403` runs. In every case
+nothing reaches Apache.
 
 What to do if the page does not show (nginx's journal is
 `/var/log/fngx/nginx/error.log`):
@@ -259,8 +260,8 @@ What to do if the page does not show (nginx's journal is
 | Sign | Cause | Action |
 | --- | --- | --- |
 | Blocked domains close the connection, the rebuild warns `blocked_page: ...` | The file failed a check. | Fix what the warning names, then run `fngx rebuild all`. |
-| `403 Forbidden` with nginx's own page; `error.log` has `open() "..." failed (13: Permission denied)` | The file or a directory lost its read permission after the rebuild. | `chmod 644` the file, `chmod 755` the directories. |
-| `404 Not Found` with nginx's own page; `error.log` has `open() "..." failed (2: No such file or directory)` | The file was removed or renamed after the rebuild. | Put it back, or remove `blocked_page` from `server.json` and run `fngx rebuild all`. |
+| `403 Forbidden` with nginx's own page; `error.log` has `openat() "..." failed (13: Permission denied)` | The file or a directory lost its read permission after the rebuild. | `chmod 644` the file, `chmod 755` the directories. |
+| `404 Not Found` with nginx's own page; `error.log` has `openat() "..." failed (2: No such file or directory)` | The file was removed or renamed after the rebuild. | Put it back, or remove `blocked_page` from `server.json` and run `fngx rebuild all`. |
 
 ### Names of a blocked domain
 

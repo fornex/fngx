@@ -15,14 +15,21 @@ import (
 // write. File types, links and the page's own mode stay as they are.
 func PagesOwnedByRoot(t testing.TB) {
 	t.Helper()
-	old := lstat
-	lstat = func(name string) (fs.FileInfo, error) {
-		fi, err := old(name)
+	orig := lstat
+	setLstat(t, func(name string) (fs.FileInfo, error) {
+		fi, err := orig(name)
 		if err != nil {
 			return nil, err
 		}
 		return rootOwned{fi}, nil
-	}
+	})
+}
+
+// setLstat makes checkPagePath read the file information with f until
+// the test ends.
+func setLstat(t testing.TB, f func(string) (fs.FileInfo, error)) {
+	old := lstat
+	lstat = f
 	t.Cleanup(func() { lstat = old })
 }
 

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -17,14 +16,14 @@ import (
 // sends it with every request to a blocked domain, a flood included.
 const maxBlockedPage = 64 << 10
 
-// lstat reads the file information for checkBlockedPage. Tests of the
-// pipeline replace it (export_test.go): their files are not root's.
+// lstat reads the file information for checkPagePath. Tests replace it
+// (export_test.go): their files are not root's.
 var lstat = os.Lstat
 
 // checkBlockedPage checks the admin's page of blocked domains, which the
 // nginx workers read themselves (N-6, docs/domain-state.md).
 func checkBlockedPage(p string) error {
-	if err := checkPagePath(p, lstat); err != nil {
+	if err := checkPagePath(p); err != nil {
 		return err
 	}
 	return checkPageText(p)
@@ -33,13 +32,12 @@ func checkBlockedPage(p string) error {
 // checkPagePath accepts a regular file that only root can change and
 // anyone can read, the page being public: the file and every directory
 // above it are owned by root, and none is a symbolic link or writable by
-// group or others. A
-// sticky directory such as /tmp is refused too: once the file is gone
-// there, anyone can put a link to another account's file in its place,
-// and nginx would serve it until the next rebuild. The file is readable
-// and the directories searchable by others, since the workers run as an
-// unprivileged user.
-func checkPagePath(p string, lstat func(string) (fs.FileInfo, error)) error {
+// group or others. A sticky directory such as /tmp is refused too: once
+// the file is gone there, anyone can put a link to another account's file
+// in its place, and nginx would serve it until the next rebuild. The file
+// is readable and the directories searchable by others, since the workers
+// run as an unprivileged user.
+func checkPagePath(p string) error {
 	for name := p; ; name = filepath.Dir(name) {
 		fi, err := lstat(name)
 		if err != nil {

@@ -56,13 +56,13 @@ func TestCheckPagePath(t *testing.T) {
 			for k, v := range c.change {
 				infos[k] = v
 			}
-			fake := func(n string) (fs.FileInfo, error) {
+			setLstat(t, func(n string) (fs.FileInfo, error) {
 				if fi := infos[n]; fi.mode != 0 {
 					return fi, nil
 				}
 				return nil, &fs.PathError{Op: "lstat", Path: n, Err: syscall.ENOENT}
-			}
-			err := checkPagePath(page, fake)
+			})
+			err := checkPagePath(page)
 			switch {
 			case c.wantErr == "" && err != nil:
 				t.Errorf("refused: %v", err)
