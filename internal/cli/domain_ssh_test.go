@@ -108,6 +108,8 @@ func TestDomainSSHRefused(t *testing.T) {
 		// Other commands of fngx.
 		"fngx", "fngx domain", "fngx rebuild all -json", "fngx status", "fngx -json domain state b.test",
 		"fngx help", "fngx domain ssh", "fngx domain unblock b.test", "fngx domain -h", "fngx domain state -h",
+		// Another command of fngx followed by the arguments of an allowed one.
+		"fngx rebuild state b.test", "fngx status block on b.test", "/usr/local/sbin/fngx rebuild limit off b.test",
 		// Wrong arguments.
 		"fngx domain block on", "fngx domain block b.test", "fngx domain block maybe b.test",
 		"fngx domain block on b.test a.test", "fngx domain state", "fngx domain state b.test a.test",

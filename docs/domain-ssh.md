@@ -73,7 +73,8 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
 
   It must show `permittunnel no`, the default (`man sshd_config`,
   PermitTunnel). With another value, set `PermitTunnel no` in
-  `/etc/ssh/sshd_config` and reload sshd, unless the server needs tunnel
+  `/etc/ssh/sshd_config` and reload sshd with `systemctl reload sshd`
+  (`systemctl reload ssh` on Ubuntu), unless the server needs tunnel
   devices for another purpose.
 - sshd passes to the command only the client's environment variables that
   `AcceptEnv` names. Check as root:
@@ -88,7 +89,7 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
   reads some variables at start: with `BASH_ENV` or `*` in `AcceptEnv`,
   the client can run any command as root. Remove other names from
   `AcceptEnv` in `/etc/ssh/sshd_config` and `/etc/ssh/sshd_config.d/`,
-  then reload sshd.
+  then reload sshd as above.
 
 ## Setup
 
@@ -196,11 +197,16 @@ If the billing system logged in as root with another key before, that key
 can still do everything as root, and the new key protects nothing. When the
 checks above pass, remove the old key as root:
 
-1. Find its fingerprint. The earlier logins of the billing system in
-   `/var/log/secure` (`/var/log/auth.log` on Ubuntu) show it in the
-   `Accepted publickey` lines from the address of the billing system. The
-   administrator of the billing system can also print it with
-   `ssh-keygen -lf` on the old public key.
+1. Find its fingerprint. The earlier logins of the billing system show it.
+   With the address of the billing system in place of 198.51.100.5:
+
+   ```sh
+   grep 'Accepted publickey for root from 198.51.100.5 ' /var/log/secure
+   ```
+
+   On Ubuntu the file is `/var/log/auth.log`. The administrator of the
+   billing system can also print the fingerprint with `ssh-keygen -lf` on
+   the old public key.
 2. List the fingerprints of root's keys, one line per key, in the order of
    the file:
 

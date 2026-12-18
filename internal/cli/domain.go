@@ -43,7 +43,8 @@ error, 2 usage error, 3 unknown domain.
 
 ssh is the forced command of an SSH key that may run only these commands:
 it runs the one in SSH_ORIGINAL_COMMAND with -json and the default paths,
-and refuses everything else with exit code 2 (docs/domain-ssh.md).
+and refuses everything else with exit code 2 (docs/domain-ssh.md). It
+takes no arguments and none of the options below.
 
 Options may also come before or between the arguments:
 `, product.Name)
