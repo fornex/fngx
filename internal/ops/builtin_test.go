@@ -15,7 +15,7 @@ func TestServerBuiltinCoversFields(t *testing.T) {
 	noValue := []string{
 		"client_rules.extra_directives", "firewall.client_header_timeout", "firewall.client_body_timeout",
 		"firewall.send_timeout", "firewall.keepalive_timeout", "firewall.keepalive_requests",
-		"firewall.bad_user_agents", "firewall.referer_spam", "modsecurity.disabled_rules",
+		"firewall.bad_user_agents", "firewall.good_user_agents", "firewall.referer_spam", "modsecurity.disabled_rules",
 	}
 	for _, groups := range [][]Group{ServerPage(), FirewallPage(), ModSecPage()} {
 		for _, g := range groups {

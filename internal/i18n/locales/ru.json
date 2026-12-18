@@ -326,6 +326,8 @@
   "field.firewall.keepalive_timeout.help": "0 выключает keep-alive.",
   "field.firewall.keepalive_requests": "Запросов на одно keep-alive соединение",
   "field.firewall.bad_user_agents": "Плохие User-Agent",
+  "field.firewall.good_user_agents": "Хорошие User-Agent",
+  "field.firewall.good_user_agents.help": "Регулярные выражения, по одному в строке. Совпадение снимает только блокировку плохих User-Agent и сканеров; лимиты запросов и остальные проверки действуют.",
   "field.firewall.scanners": "User-Agent сканеров",
   "field.firewall.xss": "Сигнатуры межсайтового скриптинга",
   "field.firewall.sqli": "Сигнатуры SQL-инъекций",

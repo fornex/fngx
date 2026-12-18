@@ -326,6 +326,8 @@
   "field.firewall.keepalive_timeout.help": "0 turns keep-alive off.",
   "field.firewall.keepalive_requests": "Requests per keep-alive connection",
   "field.firewall.bad_user_agents": "Bad user agents",
+  "field.firewall.good_user_agents": "Good user agents",
+  "field.firewall.good_user_agents.help": "Regular expressions, one per line. A match lifts only the bad user agent and scanner blocks; request limits and the other checks still apply.",
   "field.firewall.scanners": "Scanner user agents",
   "field.firewall.xss": "Cross-site scripting signatures",
   "field.firewall.sqli": "SQL injection signatures",

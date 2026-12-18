@@ -454,10 +454,11 @@ func serverFirewallFull() model.ServerFirewall {
 		ReqIPRate: ptr(model.Rate("5r/s")), ReqHostRate: ptr(model.Rate("1200r/m")), ZoneSizeMB: ptr(16),
 		ClientHeaderTimeout: ptr(10), ClientBodyTimeout: ptr(20), SendTimeout: ptr(30),
 		KeepaliveTimeout: ptr(15), KeepaliveRequests: ptr(500),
-		// The last pattern tries to close the map and open a server block;
-		// it must stay one token (N-6), which nginx -t confirms in
-		// TestIntegrationGoldenCases.
+		// The last pattern of each user agent list tries to close the map
+		// and open a server block; it must stay one token (N-6), which
+		// nginx -t confirms in TestIntegrationGoldenCases.
 		BadUA:       ptr([]model.Pattern{`BadBot`, `"quoted"\s+agent`, `x" 1; } server { listen 9; # \\"`}),
+		GoodUA:      ptr([]model.Pattern{`Googlebot`, `y" 0; } server { listen 9; # \\"`}),
 		Scanners:    ptr([]model.Pattern{`sqlmap/`, `nikto`}),
 		XSS:         ptr([]model.Pattern{`<script`}),
 		SQLi:        ptr([]model.Pattern{}),

@@ -444,6 +444,11 @@ type ServerFirewall struct {
 	SQLi        *[]Pattern `json:"sqli,omitempty"`
 	FileInj     *[]Pattern `json:"file_injection,omitempty"`
 	RefererSpam *[]Domain  `json:"referer_spam,omitempty"`
+	// GoodUA lifts the BadUA and Scanners blocks from the user agents it
+	// matches, and nothing else: a user agent is easy to forge, so request
+	// limits and the other checks still apply (customer decision 96). It
+	// has no built-in entries.
+	GoodUA *[]Pattern `json:"good_user_agents,omitempty"`
 	// Deny lists addresses blocked on every domain (row 26, U-3).
 	Deny *[]IPBlock `json:"deny,omitempty"`
 }
@@ -467,7 +472,7 @@ func (f ServerFirewall) Validate() error {
 	for _, l := range []struct {
 		name string
 		list *[]Pattern
-	}{{"bad_user_agents", f.BadUA}, {"scanners", f.Scanners}, {"xss", f.XSS}, {"sqli", f.SQLi}, {"file_injection", f.FileInj}} {
+	}{{"bad_user_agents", f.BadUA}, {"good_user_agents", f.GoodUA}, {"scanners", f.Scanners}, {"xss", f.XSS}, {"sqli", f.SQLi}, {"file_injection", f.FileInj}} {
 		if l.list != nil {
 			errs = append(errs, checkList(l.name, *l.list, MaxServerList))
 		}
@@ -489,7 +494,7 @@ type FirewallValues struct {
 	ClientHeaderTimeout, ClientBodyTimeout, SendTimeout int
 	KeepaliveTimeout                                    *int // 0 disables keep-alive, so nil is "nginx default"
 	KeepaliveRequests                                   int
-	BadUA, Scanners, XSS, SQLi, FileInj                 []Pattern
+	BadUA, GoodUA, Scanners, XSS, SQLi, FileInj         []Pattern
 	RefererSpam                                         []Domain
 	Deny                                                []IPBlock
 }
@@ -550,9 +555,10 @@ func BuiltinFileInj() []Pattern {
 	}
 }
 
-// Values returns the settings with built-in values filled in. The
-// bad user agent and referrer spam lists are empty unless the admin fills
-// them: there is no list whose entries are documented by their source.
+// Values returns the settings with built-in values filled in. The bad and
+// good user agent lists and the referrer spam list are empty unless the
+// admin fills them: there is no list whose entries are documented by their
+// source.
 func (f ServerFirewall) Values() FirewallValues {
 	v := FirewallValues{
 		ReqIPRate:        BuiltinFwReqIPRate,
@@ -586,6 +592,7 @@ func (f ServerFirewall) Values() FirewallValues {
 		}
 	}
 	list(&v.BadUA, f.BadUA)
+	list(&v.GoodUA, f.GoodUA)
 	list(&v.Scanners, f.Scanners)
 	list(&v.XSS, f.XSS)
 	list(&v.SQLi, f.SQLi)

@@ -66,14 +66,21 @@ geo $fngx_deny {
 
 # Signature lists (rows 20-22, 24): 1 when a regular expression matches,
 # tried in order. Domains decide whether to act on them.
+# The good user agents come first with 0 in both user agent maps: the first
+# matching regular expression wins, so they lift the bad user agent and
+# scanner blocks and no other check.
 map $http_user_agent $fngx_bad_ua {
     default 0;
+    "~*Googlebot" 0;
+    "~*y\" 0; } server { listen 9; # \\\\\"" 0;
     "~*BadBot" 1;
     "~*\"quoted\"\\s+agent" 1;
     "~*x\" 1; } server { listen 9; # \\\\\"" 1;
 }
 map $http_user_agent $fngx_scanner {
     default 0;
+    "~*Googlebot" 0;
+    "~*y\" 0; } server { listen 9; # \\\\\"" 0;
     "~*sqlmap/" 1;
     "~*nikto" 1;
 }
