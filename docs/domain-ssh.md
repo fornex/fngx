@@ -50,8 +50,10 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
   `-settings` or `-root` directories, the key does not reach that
   installation: `state` answers exit code 3, unknown domain, and `block`
   and `limit` do not change its domains.
-- OpenSSH 7.2 or later on the server, for the `restrict` option. `ssh -V`
-  shows the version.
+- OpenSSH 7.2 or later on the server, for the `restrict` option. Check as
+  root with `rpm -q openssh-server` (AlmaLinux, CloudLinux) or
+  `dpkg -s openssh-server | grep '^Version'` (Ubuntu). `ssh -V` shows the
+  version of the client, not of the server.
 - sshd accepts keys for root. Check as root:
 
   ```sh
@@ -62,17 +64,32 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
   `forced-commands-only` work. With `no`, root cannot log in at all.
   `forced-commands-only` accepts for root only keys that have a forced
   command (`man sshd_config`, PermitRootLogin).
+- sshd does not allow tunnel devices (`ssh -w`). `man sshd` does not name
+  them among the restrictions of `restrict`, so check as root:
+
+  ```sh
+  sshd -T | grep -i '^permittunnel'
+  ```
+
+  It must show `permittunnel no`, the default (`man sshd_config`,
+  PermitTunnel). With another value, set `PermitTunnel no` in
+  `/etc/ssh/sshd_config` and reload sshd, unless the server needs tunnel
+  devices for another purpose.
 
 ## Setup
 
 1. On the billing system, create a key pair for this use only:
 
    ```sh
-   ssh-keygen -t ed25519 -C fngx-billing -f fngx-billing
+   ssh-keygen -t ed25519 -N '' -C fngx-billing -f fngx-billing
    ```
 
-   The private key `fngx-billing` stays on the billing system. The public
-   key is in `fngx-billing.pub`.
+   `-N ''` creates the key without a passphrase: the billing system calls
+   the server with no person to type one. Whoever has the file
+   `fngx-billing` can use the key, so this private key stays on the billing
+   system, readable only by the user the billing system runs as.
+   ssh-keygen creates it with mode 600. The public key is in
+   `fngx-billing.pub`.
 
 2. On the server, as root, add one line to `/root/.ssh/authorized_keys`:
    the options, a space, then the contents of `fngx-billing.pub`:
@@ -157,6 +174,35 @@ Accepted publickey for root from 198.51.100.5 port 33334 ssh2: ED25519 SHA256:..
 the logins of this key can be told apart from other keys of root. sshd does
 not record the command. The changes of domain states are written to the
 fngx journal, as for any call ([domain-state.md](domain-state.md#exit-codes)).
+
+## Remove the old key
+
+If the billing system logged in as root with another key before, that key
+can still do everything as root, and the new key protects nothing. When the
+checks above pass, remove the old key as root:
+
+1. Find its fingerprint. The earlier logins of the billing system in
+   `/var/log/secure` (`/var/log/auth.log` on Ubuntu) show it in the
+   `Accepted publickey` lines from the address of the billing system. The administrator of the billing system
+   can also print it with `ssh-keygen -lf` on the old public key.
+2. List the fingerprints of root's keys, one line per key, in the order of
+   the file:
+
+   ```sh
+   ssh-keygen -lf /root/.ssh/authorized_keys
+   ```
+
+   ```
+   256 SHA256:... fngx-billing (ED25519)
+   256 SHA256:... old-billing (ED25519)
+   ```
+
+3. Delete the line of the old key in a text editor. Keep the line with
+   `command="/usr/local/sbin/fngx domain ssh"` and the keys of the
+   administrators.
+4. From the billing system, the old key now gets
+   `Permission denied (publickey,...)`, and the check of the new key still
+   passes.
 
 ## If something fails
 
