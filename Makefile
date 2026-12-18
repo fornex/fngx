@@ -66,14 +66,19 @@ lint:
 	go vet ./...
 	golangci-lint run
 
-fmt:
-	gofmt -w .
+# Finds the Go files that fmt formats and fmt-check checks. Hidden
+# directories are skipped, as the go tool skips them: local tools keep other
+# checkouts of this repository there, with their unfinished work. find
+# passes the names to gofmt with -exec, so a name never goes through the
+# shell.
+GOFIND   := find . -name '.?*' -prune -o -name '*.go'
 
-# Hidden directories are skipped, as the go tool skips them: local tools keep
-# other checkouts of this repository there, with their unfinished work.
+fmt:
+	$(GOFIND) -exec gofmt -w {} +
+
 fmt-check:
-	@files=$$(find . -name '.?*' -prune -o -name '*.go' -print); \
-	test -z "$$(gofmt -l $$files)" || { echo "Not formatted with gofmt (make fmt fixes it):"; gofmt -l $$files; exit 1; }
+	@out=$$($(GOFIND) -exec gofmt -l {} +); \
+	test -z "$$out" || { echo "Not formatted with gofmt (make fmt fixes it):"; echo "$$out"; exit 1; }
 
 clean:
 	rm -rf bin dist coverage.out

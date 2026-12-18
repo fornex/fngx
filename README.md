@@ -296,6 +296,7 @@ version that `.github/workflows/ci.yml` installs.
 
 ```sh
 make check        # formatting, go vet, golangci-lint, tests; CI runs the same
+make fmt          # format the Go files with gofmt; hidden directories are skipped
 make test         # run tests only
 make build-linux  # build bin/fngx-linux-amd64
 ```
