@@ -732,9 +732,10 @@ How it is built:
   sizes of `server_names_hash_*` in the main file. Do not set
   `referer_hash_*` in your own templates or in the admin's rules of a
   domain (T-6), including the rules moved from Cpnginx: nginx refuses the
-  same directive twice in one server block (`"referer_hash_bucket_size"
-  directive is duplicate`), and the domains with hotlink protection then
-  fail `nginx -t`. Remove such lines before you update fngx
+  same directive twice in one server block (`"referer_hash_max_size"
+  directive is duplicate`, or the same for `referer_hash_bucket_size`), and
+  the domains with hotlink protection then fail `nginx -t`. Lines added for
+  an older version are removed after the upgrade
   ([admin-guide.md](admin-guide.md#upgrade)).
 - A non-default port (tests) is kept in the redirect target.
 
