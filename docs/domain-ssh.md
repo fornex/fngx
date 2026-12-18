@@ -93,24 +93,27 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
   Then reload sshd with `systemctl reload sshd` (`systemctl reload ssh` on
   Ubuntu) and run the check again.
 - sshd passes to the command only the client's environment variables that
-  `AcceptEnv` names. Check as root:
+  `AcceptEnv` names. Check as root, with the address of the billing system
+  in place of 198.51.100.5:
 
   ```sh
-  sshd -T | grep -i '^acceptenv'
+  sshd -T -C user=root,host=billing,addr=198.51.100.5 | grep -i '^acceptenv'
   ```
 
   It must show only locale variables (`LANG`, `LANGUAGE`, names that begin
-  with `LC_`) and `XMODIFIERS`, as AlmaLinux and CloudLinux set by default,
-  or nothing. sshd runs the forced command through root's shell, and bash
+  with `LC_`), `XMODIFIERS`, `COLORTERM` and `NO_COLOR`, or nothing.
+  AlmaLinux and CloudLinux set the locale variables and `XMODIFIERS` by
+  default. sshd runs the forced command through root's shell, and bash
   reads some variables at start: with `BASH_ENV` or `*` in `AcceptEnv`,
   the client can run any command as root. Remove other names from
   `AcceptEnv` in `/etc/ssh/sshd_config` and `/etc/ssh/sshd_config.d/`,
-  then reload sshd as above.
+  also inside `Match` blocks, then reload sshd as above.
 
 ## Setup
 
-1. On the billing system, as the user the billing system runs as, create
-   a key pair for this use only:
+1. On the billing system, as the user the billing system runs as, in the
+   folder where it keeps its keys (for example `~/.ssh` of that user),
+   create a key pair for this use only:
 
    ```sh
    ssh-keygen -t ed25519 -N '' -C fngx-billing -f fngx-billing
@@ -121,7 +124,8 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
    `fngx-billing` can use the key, so this private key stays on the billing
    system, readable only by the user the billing system runs as.
    ssh-keygen creates it with mode 600. The public key is in
-   `fngx-billing.pub`.
+   `fngx-billing.pub`. The commands below run in that folder; elsewhere,
+   give `-i` the full path of the key.
 
 2. On the server, as root, add one line to `/root/.ssh/authorized_keys`:
    the options, a space, then the contents of `fngx-billing.pub`:
