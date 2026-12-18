@@ -2,7 +2,9 @@
 
 The billing system blocks a domain, limits its requests and lifts either
 again. It calls a command over SSH and reads a JSON answer (customer
-decision 27). Both are **states** on top of the domain's mode:
+decision 27). [domain-ssh.md](domain-ssh.md) describes an SSH key that
+can run only these commands. Both are **states** on top of the domain's
+mode:
 
 - **blocked**: every name the site opens under answers `444`. nginx
   closes the connection without a response (decision 28).

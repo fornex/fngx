@@ -31,6 +31,7 @@ func domainUsage(w io.Writer) {
   %[1]s domain block on|off DOMAIN [options]
   %[1]s domain limit on|off DOMAIN [options]
   %[1]s domain state DOMAIN [options]
+  %[1]s domain ssh
 
 Blocks a domain (every name answers 444) or limits its requests, lifts
 either again, or shows both states (U-14, U-16). block and limit change
@@ -39,6 +40,11 @@ does; when the rebuild does not apply, the change is undone. Switching on
 a state that is on succeeds without a change. docs/domain-state.md
 describes the JSON output and the exit codes: 0 done, 1 not applied or
 error, 2 usage error, 3 unknown domain.
+
+ssh is the forced command of an SSH key that may run only these commands:
+it runs the one in SSH_ORIGINAL_COMMAND with -json and the default paths,
+and refuses everything else with exit code 2 (docs/domain-ssh.md). It
+takes no arguments and none of the options below.
 
 Options may also come before or between the arguments:
 `, product.Name)
@@ -52,6 +58,10 @@ type domainOutput struct {
 }
 
 func runDomain(args []string, stdout, stderr io.Writer) int {
+	// "ssh" takes no options, so it is told apart before they are parsed.
+	if len(args) > 0 && args[0] == "ssh" {
+		return runDomainSSH(args[1:], stdout, stderr)
+	}
 	var p paths
 	fs := newCmdFlags("domain", stderr, domainUsage)
 	p.register(fs)

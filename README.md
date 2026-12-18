@@ -284,7 +284,7 @@ settings are kept. `fngx uninstall` removes the plugin.
   each mode means for a site.
 - Reference: [templates](docs/templates.md), [rebuild](docs/rebuild.md),
   [PHP-FPM](docs/php-fpm.md), [domain states](docs/domain-state.md),
-  [access logs](docs/domlogs.md), [respdiff](docs/respdiff.md),
+  [billing SSH key](docs/domain-ssh.md), [access logs](docs/domlogs.md), [respdiff](docs/respdiff.md),
   [scale](docs/scale.md), [building nginx](docs/build.md),
   [releases](docs/releases.md).
 
