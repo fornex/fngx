@@ -44,7 +44,7 @@ func TestSiteLive(t *testing.T) {
 	// default referer_hash_bucket_size a name of 47 characters already
 	// failed nginx -t.
 	long := model.Domain(strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." +
-		strings.Repeat("c", 63) + "." + strings.Repeat("d", 57) + ".tst")
+		strings.Repeat("c", 63) + "." + strings.Repeat("d", 56) + ".test")
 	proxy.Aliases = []model.Domain{"www.site.example", "parked.example", "www.parked.example", long}
 	proxy.TLS = te.tls("site.example")
 	proxy.Settings.Site = siteEffective(model.SiteSettings{
