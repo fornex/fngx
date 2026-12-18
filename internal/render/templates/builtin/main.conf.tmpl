@@ -51,8 +51,8 @@ http {
 {{- end}}
 
     # Up to 10,000 domains with aliases, names up to 253 characters (N-1).
-    server_names_hash_max_size 131072;
-    server_names_hash_bucket_size 512;
+    server_names_hash_max_size {{.NameHash.MaxSize}};
+    server_names_hash_bucket_size {{.NameHash.BucketSize}};
 
     ssl_protocols{{range .SSLProtocols}} {{.}}{{end}};
 {{- with .SSLCiphers}}

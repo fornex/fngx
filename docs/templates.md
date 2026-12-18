@@ -723,7 +723,18 @@ How it is built:
   not names of the domain's server block, so they are never redirected.
 - Hotlink protection uses `valid_referers none blocked server_names`
   ([referer module](https://nginx.org/en/docs/http/ngx_http_referer_module.html)):
-  `server_names` is every name of the server block.
+  `server_names` is every name of the server block. nginx keeps these
+  names in a hash table whose default bucket of 64 bytes holds a name of
+  at most 46 characters (nginx 1.30, 64-bit). A longer name fails
+  `nginx -t` with `could not build referer_hash, you should increase
+  referer_hash_bucket_size: 64`. So `site.conf` sets
+  `referer_hash_max_size 131072` and `referer_hash_bucket_size 512`, the
+  sizes of `server_names_hash_*` in the main file. Do not set
+  `referer_hash_*` in your own templates: nginx refuses the same directive
+  twice in one server block (`"referer_hash_bucket_size" directive is
+  duplicate`), and the domains with hotlink protection then fail
+  `nginx -t`. Remove such lines from your templates before you update
+  fngx.
 - A non-default port (tests) is kept in the redirect target.
 
 ## Static files in hybrid mode (M-7)
@@ -842,6 +853,8 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Temp.SCGI` | Arg | `scgi_temp_path`. |
 | `.WorkerConnections` | int | `worker_connections`. |
 | `.WorkerNoFile` | int | `worker_rlimit_nofile`, twice the connections. |
+| `.NameHash.MaxSize` | int | `server_names_hash_max_size`; hotlink protection uses the same value for `referer_hash_max_size`. |
+| `.NameHash.BucketSize` | int | `server_names_hash_bucket_size`; hotlink protection uses the same value for `referer_hash_bucket_size`. |
 | `.Tuning[]` | list | The server's body limit and proxy directives (U-2), in a fixed order; a value left at the nginx default has none. |
 | `.Tuning[].Name` | Arg | Directive name, such as `proxy_read_timeout`. |
 | `.Tuning[].Args[]` | list of Arg | Its parameters. |
