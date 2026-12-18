@@ -113,8 +113,9 @@ access level cannot be set: they belong to one domain, and only the admin
 can change them. A client change from cPanel that touches them is refused
 (U-1, U-15).
 
-The server file `server.json` holds the request limit profile and the
-suffixes of the shared technical domains in `domain_state`:
+The server file `server.json` holds the request limit profile, the
+suffixes of the shared technical domains and the page of blocked domains
+in `domain_state`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -213,11 +214,15 @@ Every rebuild checks the file before nginx is told to read it (N-6):
 | At most 64 KiB (65 536 bytes). | nginx sends it with every request to a blocked domain, a flood included. |
 | UTF-8 text without NUL bytes. | nginx sends it as `text/html; charset=utf-8`. |
 
-If the file fails a check, blocked domains answer `444` and the rebuild
-reports a warning: `blocked_page: <reason>; blocked domains answer 444`.
-`fngx domain block on DOMAIN -json` shows it in `warnings`. The block itself
-succeeds: if it failed, `fngx domain block on` would undo the change and
-leave the domain open.
+If the file fails a check, the rebuild reports a warning:
+`blocked_page: <reason>; blocked domains answer 444 once rebuilt`. A
+blocked domain the rebuild covers then answers `444`. `fngx rebuild all`
+covers every domain. `fngx domain block on DOMAIN` covers that domain
+only, and shows the warning in `warnings` with `-json`; the other blocked
+domains keep the page in their configuration until the next
+`fngx rebuild all` or the periodic reconcile. The block itself succeeds:
+if it failed, `fngx domain block on` would undo the change and leave the
+domain open.
 
 nginx reads the file at every request. An edit of the file is live at
 once, without a rebuild and without the checks. The periodic reconcile

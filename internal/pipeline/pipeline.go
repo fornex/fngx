@@ -625,8 +625,10 @@ func (o *op) prepareServer() error {
 	if p := srv.DomainState.BlockedPage; p != "" {
 		if err := checkBlockedPage(p); err != nil {
 			// A domain stays blocked whatever its page (decision 94).
+			// Only the domains of this run get 444: the others keep
+			// their configuration until they are rebuilt.
 			o.rsrv.DomainState.BlockedPage = ""
-			o.warn(fmt.Sprintf("blocked_page: %v; blocked domains answer 444", err))
+			o.warn(fmt.Sprintf("blocked_page: %v; blocked domains answer 444 once rebuilt", err))
 		}
 	}
 	o.rsrv.Firewall = srv.Firewall // server lists, rates and timeouts (S-5, S-6, U-3)
