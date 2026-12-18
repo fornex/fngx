@@ -281,10 +281,12 @@ rule back when the change makes a domain fail.
    unless `install` was given another directory with `-templates`:
 
    ```sh
-   grep -rn referer_hash_ /etc/fngx/templates /etc/fngx/settings/admin-rules
+   grep -rns referer_hash_ /etc/fngx/templates /etc/fngx/settings/admin-rules
    ```
 
-   No output means there is nothing to remove.
+   No output means there is nothing to remove. `-s` hides the message
+   about a directory that does not exist: `admin-rules` appears only when
+   the first admin rule is saved.
 3. Remove the lines from a copy of the file and save it with
    `fngx templates set NAME FILE` (a file in the templates directory; NAME
    is its name there, such as `hybrid.conf.tmpl`) or
