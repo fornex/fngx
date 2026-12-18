@@ -116,6 +116,8 @@ func TestDomainSSHRefused(t *testing.T) {
 		"fngx domain block on b.test -settings " + other,
 		"fngx domain block on b.test -settings=" + other,
 		"fngx domain -root " + other + " block on b.test",
+		"fngx -settings " + other + " domain state b.test",
+		"fngx domain block -settings=" + other + " on b.test",
 		"fngx domain block on -source " + other + " b.test",
 		"fngx domain block on -settings=" + other,
 		"fngx domain state -log=" + other,

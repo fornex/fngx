@@ -44,6 +44,11 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
 
 - fngx in `/usr/local/sbin/fngx`, where the installer puts it
   ([install.md](install.md)).
+- fngx installed with the default paths (`/etc/fngx/settings`,
+  `/etc/fngx/nginx` and the others, [cli.md](cli.md#common-options)).
+  `fngx domain ssh` always uses them. On a server installed with other
+  `-settings` or `-root` directories, every command through the key
+  answers exit code 3, unknown domain.
 - OpenSSH 7.2 or later on the server, for the `restrict` option. `ssh -V`
   shows the version.
 - sshd accepts keys for root. Check as root:
@@ -137,8 +142,8 @@ fail as shown. `echo $?` after the command shows its exit code.
 | `sftp -i fngx-billing root@192.0.2.10` | `Connection closed`, exit code 255. |
 | `scp -i fngx-billing root@192.0.2.10:/etc/passwd /tmp/` | `scp: Connection closed`, or the refusal with `scp -O`. Nothing is copied. |
 
-These results were seen on the test server (CloudLinux 9, OpenSSH 9.9)
-during development.
+These results were seen on the test server (CloudLinux 9.9, sshd
+OpenSSH 9.9p1 as `sshd -V` shows it) during development.
 
 sshd records each login with the key in `/var/log/secure` (AlmaLinux,
 CloudLinux) or `/var/log/auth.log` (Ubuntu):
@@ -160,6 +165,7 @@ fngx journal, as for any call ([domain-state.md](domain-state.md#exit-codes)).
 | `fngx domain ssh: refused: ...`, exit code 2 | The command is not one of the three, or it has another option. | Send the command in the form shown in "How it works". |
 | `fngx domain ssh: invalid value: domain ...`, exit code 2 | The domain name is not valid. | Send a valid domain name without quotes; an international name in punycode (`xn--`). |
 | `PTY allocation request failed on channel 0`, exit code 255 | The client asked for a terminal (`ssh -t`). | Call without `-t`. |
+| Exit code 3 and `has no settings file` for every domain | fngx was installed with other `-settings` or `-root` directories; the key always uses the default ones. | Use the key only on a server installed with the default paths. |
 | `/usr/local/sbin/fngx: No such file or directory` | fngx is not installed in that place. | Install fngx ([install.md](install.md)) or correct the path in `command=`. |
 
 ## Tests
