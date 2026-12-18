@@ -262,6 +262,42 @@ Settings and sites stay. `--skip-build` keeps the nginx already built
 ([install.md](install.md#upgrading)). If the new nginx refuses the
 configuration, the old one keeps running.
 
+Versions after 0.1.1 set `referer_hash_max_size` and
+`referer_hash_bucket_size` for domains with hotlink protection
+([templates.md](templates.md#site-features-u-5-u-8)). If you added these
+directives to your own templates or to the admin's rules of a domain,
+remove them after the upgrade, not before. Before it, they are what keeps domains
+with names of 47 characters or more working, and fngx puts a template or a
+rule back when the change makes a domain fail.
+
+1. Upgrade as above. From then on, the next rebuild of a domain with
+   hotlink protection whose template or rules still have such a line (a
+   cPanel hook, the reconcile every 15 minutes, `fngx rebuild all`) fails
+   with `"referer_hash_max_size" directive is duplicate` (or
+   `"referer_hash_bucket_size" ...`, whichever comes first). The domain
+   keeps its current configuration and the other domains are applied
+   ([rebuild.md](rebuild.md)).
+2. Find the lines. The admin's templates are in `/etc/fngx/templates`,
+   unless `install` was given another directory with `-templates`:
+
+   ```sh
+   grep -rns referer_hash_ /etc/fngx/templates /etc/fngx/settings/admin-rules
+   ```
+
+   No output means there is nothing to remove. `-s` hides the message
+   about a directory that does not exist: `admin-rules` appears only when
+   the first admin rule is saved.
+3. Remove the lines from a copy of the file and save it with
+   `fngx templates set NAME FILE` (a file in the templates directory; NAME
+   is its name there, such as `hybrid.conf.tmpl`) or
+   `fngx rules set DOMAIN PART FILE` (a file
+   `admin-rules/DOMAIN/PART.conf`) ([cli.md](cli.md#fngx-templates),
+   [cli.md](cli.md#fngx-rules)), or in WHM: the Templates page and the
+   domain's page ([whm.md](whm.md#templates-u-4),
+   [whm.md](whm.md#domains-u-2)). Each change rebuilds the domains.
+4. Run `fngx rebuild all`. No domain fails with `directive is duplicate`
+   any more.
+
 ## Remove
 
 ```sh

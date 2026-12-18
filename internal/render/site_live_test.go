@@ -40,7 +40,12 @@ func TestSiteLive(t *testing.T) {
 	s.StaticExtensions = []string{"txt", "flv"}
 
 	proxy := te.domain("site.example", model.ModeProxy)
-	proxy.Aliases = []model.Domain{"www.site.example", "parked.example", "www.parked.example"}
+	// A parked name of the longest length (253 characters): with nginx's
+	// default referer_hash_bucket_size a name of 47 characters already
+	// failed nginx -t.
+	long := model.Domain(strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." +
+		strings.Repeat("c", 63) + "." + strings.Repeat("d", 56) + ".test")
+	proxy.Aliases = []model.Domain{"www.site.example", "parked.example", "www.parked.example", long}
 	proxy.TLS = te.tls("site.example")
 	proxy.Settings.Site = siteEffective(model.SiteSettings{
 		HTTPSRedirect: ptr(true), WWWRedirect: ptr(model.WWWToBare), Hotlink: ptr(true),
@@ -138,6 +143,7 @@ func TestSiteLive(t *testing.T) {
 	hot("/img/a.png", "", http.StatusOK)
 	hot("/img/a.png", "https://site.example/page", http.StatusOK)
 	hot("/img/a.png", "https://www.parked.example/", http.StatusOK)
+	hot("/img/a.png", "https://"+string(long)+"/", http.StatusOK)
 	hot("/img/a.png", "https://site.example.evil.example/", http.StatusForbidden)
 	hot("/page.html", "https://evil.example/", http.StatusOK)
 

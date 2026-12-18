@@ -253,7 +253,22 @@ type MainData struct {
 	// DomLog is set when nginx sends the requests it answers itself to
 	// cPanel's access logs (N-8).
 	DomLog *DomLogMainData
+	// NameHash sizes server_names_hash_*.
+	NameHash NameHash
 }
+
+// NameHash sizes nginx's hash tables of host names: server_names in the
+// main file and the referer names of hotlink protection (site.conf). With
+// nginx's default 64-byte bucket, a name of 47 characters or more fails
+// nginx -t (seen with nginx 1.30 on 64-bit Linux). These values fit names
+// of up to 253 characters, 10,000 domains in the main file and maxAliases
+// names in one server block without nginx's "could not build optimal"
+// warning (N-1).
+type NameHash struct {
+	MaxSize, BucketSize int
+}
+
+var nameHash = NameHash{MaxSize: 131072, BucketSize: 512}
 
 // TempData holds the temporary directories, set when Server.TempDir is.
 type TempData struct {
@@ -513,6 +528,7 @@ func buildMain(s *Server) *MainData {
 		WorkerConnections: s.WorkerConnections,
 		WorkerNoFile:      2 * s.WorkerConnections,
 		Tuning:            tuningDirectives(s.Tuning),
+		NameHash:          nameHash,
 	}
 	if s.User != "" {
 		m.User = argPtr(mustArg("user", s.User))

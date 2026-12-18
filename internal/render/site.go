@@ -53,6 +53,8 @@ type SiteDomainData struct {
 	// check uses.
 	Hotlink    *Arg
 	HotlinkVar Arg
+	// NameHash sizes referer_hash_* for the names of the server block.
+	NameHash NameHash
 	// Autoindex lists directories without an index file (nginx mode).
 	Autoindex bool
 	// Userdir is the owner's /~<user>/ location (nginx mode), or nil.
@@ -283,6 +285,7 @@ func buildSiteDomain(s *Server, d *Domain, limit *Arg) (files []includeFile, sit
 		Domain:     mustArg("server name", string(d.Name)),
 		Mode:       mustArg("mode", string(mode)),
 		HotlinkVar: siteVar("hotlink"),
+		NameHash:   nameHash,
 		Autoindex:  e.Autoindex.Value && mode == model.ModeNginx,
 	}
 	if userdirOn(d) {
