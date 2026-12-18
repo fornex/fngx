@@ -281,6 +281,7 @@ Common options: `-settings`, `-root`, `-nginx`, `-pid`, `-log`, `-crs-dir`,
 fngx domain block on|off DOMAIN [options]
 fngx domain limit on|off DOMAIN [options]
 fngx domain state DOMAIN [options]
+fngx domain ssh
 ```
 
 `block` makes every name of the domain answer 444: nginx closes the
@@ -292,6 +293,12 @@ is undone when the rebuild does not apply. Switching on a state that is on
 succeeds without a change. Exit code 3: unknown domain. These are meant for
 billing systems; the JSON output is described in
 [domain-state.md](domain-state.md).
+
+`ssh` is the forced command of an SSH key that may run only these
+commands, set in root's `authorized_keys`. It takes no arguments: it runs
+the command in `SSH_ORIGINAL_COMMAND` with `-json` and the default paths,
+and refuses everything else with exit code 2. See
+[domain-ssh.md](domain-ssh.md).
 
 | Option | Meaning |
 | --- | --- |

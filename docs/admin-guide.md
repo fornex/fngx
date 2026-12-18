@@ -183,7 +183,9 @@ remove a rule that blocks a good request. Details:
   fngx domain state example.com
   ```
 
-  See [domain-state.md](domain-state.md).
+  See [domain-state.md](domain-state.md). To give the billing system an
+  SSH key that can run only these commands, see
+  [domain-ssh.md](domain-ssh.md).
 
 These are nginx rules for HTTP requests. They do not replace a firewall
 such as CSF for the server's other ports.

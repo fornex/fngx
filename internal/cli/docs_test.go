@@ -19,7 +19,7 @@ var docInvocations = map[string][][]string{
 	"version":      {{"version"}},
 	"rebuild":      {{"rebuild"}},
 	"status":       {{"status"}},
-	"domain":       {{"domain", "block"}, {"domain", "limit"}, {"domain", "state"}},
+	"domain":       {{"domain", "block"}, {"domain", "limit"}, {"domain", "state"}, {"domain", "ssh"}},
 	"respdiff":     {{"respdiff", "snapshot"}, {"respdiff", "compare"}, {"respdiff", "rules"}},
 	"hook":         {{"hook", "event"}, {"hook", "drain"}, {"hook", "reconcile"}},
 	"php":          {{"php", "list"}, {"php", "add"}, {"php", "remove"}},
@@ -45,7 +45,7 @@ var docInvocations = map[string][][]string{
 
 // noOptions are the invocations that have no options: their "-h" is a
 // usage error that prints no option list.
-var noOptions = map[string]bool{"help": true, "version": true, "respdiff rules": true}
+var noOptions = map[string]bool{"help": true, "version": true, "respdiff rules": true, "domain ssh": true}
 
 // docOption matches an option written in docs/cli.md: "`-name" followed by
 // a space or the closing backtick.
