@@ -262,6 +262,20 @@ Settings and sites stay. `--skip-build` keeps the nginx already built
 ([install.md](install.md#upgrading)). If the new nginx refuses the
 configuration, the old one keeps running.
 
+Versions after 0.1.1 set `referer_hash_max_size` and
+`referer_hash_bucket_size` for domains with hotlink protection
+([templates.md](templates.md#site-features-u-5-u-8)). Before such an
+upgrade, find these directives in your own templates and in the admin's
+rules of the domains, and remove them:
+
+```sh
+grep -rn referer_hash_ /etc/fngx/templates /etc/fngx/settings/admin-rules
+```
+
+No output means there is nothing to remove. A line that stays makes every
+domain with hotlink protection fail `nginx -t` with `"referer_hash_bucket_size"
+directive is duplicate`; such a domain keeps its old configuration.
+
 ## Remove
 
 ```sh

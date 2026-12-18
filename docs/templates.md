@@ -730,11 +730,12 @@ How it is built:
   referer_hash_bucket_size: 64`. So `site.conf` sets
   `referer_hash_max_size 131072` and `referer_hash_bucket_size 512`, the
   sizes of `server_names_hash_*` in the main file. Do not set
-  `referer_hash_*` in your own templates: nginx refuses the same directive
-  twice in one server block (`"referer_hash_bucket_size" directive is
-  duplicate`), and the domains with hotlink protection then fail
-  `nginx -t`. Remove such lines from your templates before you update
-  fngx.
+  `referer_hash_*` in your own templates or in the admin's rules of a
+  domain (T-6), including the rules moved from Cpnginx: nginx refuses the
+  same directive twice in one server block (`"referer_hash_bucket_size"
+  directive is duplicate`), and the domains with hotlink protection then
+  fail `nginx -t`. Remove such lines before you update fngx
+  ([admin-guide.md](admin-guide.md#upgrade)).
 - A non-default port (tests) is kept in the redirect target.
 
 ## Static files in hybrid mode (M-7)
