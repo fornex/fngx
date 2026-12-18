@@ -36,7 +36,7 @@ func TestCheckPagePath(t *testing.T) {
 		wantErr string // empty: accepted
 	}{
 		"root owns everything": {},
-		"sticky directory":     {change: map[string]fakeInfo{"/srv": {mode: fs.ModeDir | fs.ModeSticky | 0o777}}},
+		"sticky directory":     {change: map[string]fakeInfo{"/srv": {mode: fs.ModeDir | fs.ModeSticky | 0o777}}, wantErr: "/srv: writable by group or others"},
 		"rebuild user owns":    {change: map[string]fakeInfo{"/srv/fngx": {mode: fs.ModeDir | 0o711, uid: 1000}, page: {mode: 0o444, uid: 1000}}, euid: 1000},
 		"missing":              {change: map[string]fakeInfo{page: {}}, wantErr: "no such file"},
 		"file link":            {change: map[string]fakeInfo{page: {mode: fs.ModeSymlink | 0o777}}, wantErr: "not a regular file"},

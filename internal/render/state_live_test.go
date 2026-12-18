@@ -213,7 +213,8 @@ func TestDomainStateLive(t *testing.T) {
 // domains (decision 94): every name of a blocked domain answers 403 with
 // the page over HTTP and HTTPS (HTTP/1.1 and HTTP/2) and through a
 // dedicated address, whatever the method and the path, the page's own
-// location included, and no request reaches Apache.
+// location included, and no request reaches Apache. A link put in place
+// of the page is not followed.
 func TestBlockedPageLive(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("needs Linux") // the dedicated address 127.0.0.2
@@ -292,6 +293,19 @@ func TestBlockedPageLive(t *testing.T) {
 		check(viaDedicated, http.MethodGet, fmt.Sprintf("http://%s:%d/", host, te.httpPort), 1)
 		check(h1, http.MethodPost, fmt.Sprintf("https://%s:%d/", host, te.httpsPort), 1)
 		check(h2, http.MethodGet, fmt.Sprintf("https://%s:%d/index.php", host, te.httpsPort), 2)
+	}
+	// nginx reads the file at every request: a link put in its place,
+	// here to a file of another account, is not followed.
+	secret := filepath.Join(te.work, "secret.txt")
+	writeFile(t, secret, "secret")
+	if err := os.Remove(pagePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, pagePath); err != nil {
+		t.Fatal(err)
+	}
+	if st := get(t, h1, fmt.Sprintf("http://blocked.example:%d/", te.httpPort)); st.status != http.StatusForbidden || strings.Contains(st.body, "secret") {
+		t.Errorf("page replaced by a link: %d %q", st.status, st.body)
 	}
 	if st := get(t, h1, fmt.Sprintf("http://other.example:%d/", te.httpPort)); st.status != 200 || st.body != "apache" {
 		t.Errorf("other.example: %d %q", st.status, st.body)

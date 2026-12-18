@@ -42,7 +42,8 @@ otherwise.
   `addon_domains` (`example.org: addon.example.com`); that subdomain's
   virtual host serves it, and the subdomain itself is not a separate
   domain. The subdomain is the addon domain's **service name**: it
-  answers 444 while the domain is blocked (U-16). Apache also serves the
+  answers like the domain while the domain is blocked (U-16): 444, or 403
+  with the admin's page. Apache also serves the
   site under it; nginx does not yet, see "Not yet covered".
 - A **parked domain** (alias) is not a domain of its own: cPanel lists it,
   with its `www.` and `mail.` names, in the `serveralias` of the main

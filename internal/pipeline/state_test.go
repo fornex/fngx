@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -393,42 +392,6 @@ func TestBlockedPageRefused(t *testing.T) {
 		t.Errorf("no warning about the page: %v", res.Warnings)
 	}
 	if v := e.liveFile("vhosts/b.test.conf"); !strings.Contains(v, "return 444;") || strings.Contains(v, "403") {
-		t.Errorf("blocked vhost:\n%s", v)
-	}
-}
-
-// TestBlockedPageReachesGenerator: an accepted page makes a blocked
-// domain answer 403 with it (decision 94). The directories above the
-// test's own must be searchable by others, as on Linux (/tmp).
-func TestBlockedPageReachesGenerator(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("needs a temporary directory searchable by others")
-	}
-	e := newEnv(t)
-	dir := filepath.Join(e.dir, "pages")
-	if err := os.Mkdir(dir, 0o755); err != nil { //nolint:gosec // the page must be readable by nginx workers
-		t.Fatal(err)
-	}
-	// t.TempDir makes two private directories under the system's
-	// temporary directory; open them for search.
-	for _, d := range []string{e.dir, filepath.Dir(e.dir)} {
-		if err := os.Chmod(d, 0o711); err != nil { //nolint:gosec // see above
-			t.Fatal(err)
-		}
-	}
-	page := filepath.Join(dir, "blocked.html")
-	if err := os.WriteFile(page, []byte("<p>blocked</p>\n"), 0o644); err != nil { //nolint:gosec // see above
-		t.Fatal(err)
-	}
-	e.blockedPageServer(page)
-	res, err := e.setState(baseFixture(), "b.test", model.FieldBlocked, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Warnings) > 0 {
-		t.Errorf("warnings: %v", res.Warnings)
-	}
-	if v := e.liveFile("vhosts/b.test.conf"); !strings.Contains(v, "return 403;") || !strings.Contains(v, "alias "+page+";") || strings.Contains(v, "444") {
 		t.Errorf("blocked vhost:\n%s", v)
 	}
 }

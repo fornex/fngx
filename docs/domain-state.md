@@ -207,8 +207,8 @@ Every rebuild checks the file before nginx is told to read it (N-6):
 | Requirement | Reason |
 | --- | --- |
 | An absolute path of letters, digits and `/._-+@,=~` | It goes into the nginx configuration unquoted. Another path makes `server.json` invalid, like any bad value. |
-| A regular file. No part of the path is a symbolic link. | A link could point anywhere. |
-| The file and every directory above it belong to root and are not writable by group or others. A directory writable by everyone needs the sticky bit, as `/tmp` has. | Only root may change the page of every blocked domain. |
+| A regular file. No part of the path is a symbolic link. | A link could point anywhere. nginx refuses links on this path too (`disable_symlinks on`). |
+| The file and every directory above it belong to root and are not writable by group or others, so not under `/tmp`. | Only root may change the page of every blocked domain. In `/tmp`, anyone could put a link to another account's file in place of a removed page. |
 | The file is readable by everyone (mode `644`), every directory above it searchable by everyone (`755` or `711`). | The nginx workers run as `fngx-nginx`, not as root. The page is public anyway. |
 | At most 64 KiB (65 536 bytes). | nginx sends it with every request to a blocked domain, a flood included. |
 | UTF-8 text without NUL bytes. | nginx sends it as `text/html; charset=utf-8`. |
@@ -237,6 +237,7 @@ location / {
 location = /.fngx-blocked.html {
     internal;
     alias /usr/local/share/fngx/blocked.html;
+    disable_symlinks on;
     charset utf-8;
 }
 ```

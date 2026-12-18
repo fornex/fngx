@@ -29,10 +29,12 @@ func checkBlockedPage(p string) error {
 // checkPagePath accepts a regular file that only root can change and
 // anyone can read, the page being public: the file and every directory
 // above it are owned by root (euid, the user the rebuild runs as, in
-// tests), none is a symbolic link or writable by group or others, except
-// a directory with the sticky bit such as /tmp, where others cannot
-// replace what root owns. The file is readable and the directories
-// searchable by others, since the workers run as an unprivileged user.
+// tests), and none is a symbolic link or writable by group or others. A
+// sticky directory such as /tmp is refused too: once the file is gone
+// there, anyone can put a link to another account's file in its place,
+// and nginx would serve it until the next rebuild. The file is readable
+// and the directories searchable by others, since the workers run as an
+// unprivileged user.
 func checkPagePath(p string, lstat func(string) (fs.FileInfo, error), euid int) error {
 	for name := p; ; name = filepath.Dir(name) {
 		fi, err := lstat(name)
@@ -45,7 +47,7 @@ func checkPagePath(p string, lstat func(string) (fs.FileInfo, error), euid int) 
 			return fmt.Errorf("%s: not a regular file", name)
 		case !file && !m.IsDir():
 			return fmt.Errorf("%s: not a directory", name)
-		case m.Perm()&0o022 != 0 && (file || m&fs.ModeSticky == 0):
+		case m.Perm()&0o022 != 0:
 			return fmt.Errorf("%s: writable by group or others (mode %v)", name, m.Perm())
 		case file && m.Perm()&0o004 == 0:
 			return fmt.Errorf("%s: not readable by others, so nginx cannot read it (mode %v)", name, m.Perm())
