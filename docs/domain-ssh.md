@@ -13,8 +13,8 @@ The key's line in root's `authorized_keys` has a forced command: the
 FORMAT. Whatever the client asks for, sshd runs
 `/usr/local/sbin/fngx domain ssh` and passes the client's command in the
 environment variable `SSH_ORIGINAL_COMMAND`. `fngx domain ssh` splits that
-command into words at spaces, tabs and line breaks, without a shell, and
-runs it only when it is one of these:
+command into words at white space (spaces, tabs, line breaks and the other
+Unicode spaces), without a shell, and runs it only when it is one of these:
 
 ```
 fngx domain block on|off DOMAIN -json
@@ -75,10 +75,25 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
   PermitTunnel). With another value, set `PermitTunnel no` in
   `/etc/ssh/sshd_config` and reload sshd, unless the server needs tunnel
   devices for another purpose.
+- sshd passes to the command only the client's environment variables that
+  `AcceptEnv` names. Check as root:
+
+  ```sh
+  sshd -T | grep -i '^acceptenv'
+  ```
+
+  It must show only locale variables (`LANG`, `LANGUAGE`, names that begin
+  with `LC_`) and `XMODIFIERS`, as AlmaLinux and CloudLinux set by default,
+  or nothing. sshd runs the forced command through root's shell, and bash
+  reads some variables at start: with `BASH_ENV` or `*` in `AcceptEnv`,
+  the client can run any command as root. Remove other names from
+  `AcceptEnv` in `/etc/ssh/sshd_config` and `/etc/ssh/sshd_config.d/`,
+  then reload sshd.
 
 ## Setup
 
-1. On the billing system, create a key pair for this use only:
+1. On the billing system, as the user the billing system runs as, create
+   a key pair for this use only:
 
    ```sh
    ssh-keygen -t ed25519 -N '' -C fngx-billing -f fngx-billing
@@ -183,8 +198,9 @@ checks above pass, remove the old key as root:
 
 1. Find its fingerprint. The earlier logins of the billing system in
    `/var/log/secure` (`/var/log/auth.log` on Ubuntu) show it in the
-   `Accepted publickey` lines from the address of the billing system. The administrator of the billing system
-   can also print it with `ssh-keygen -lf` on the old public key.
+   `Accepted publickey` lines from the address of the billing system. The
+   administrator of the billing system can also print it with
+   `ssh-keygen -lf` on the old public key.
 2. List the fingerprints of root's keys, one line per key, in the order of
    the file:
 
