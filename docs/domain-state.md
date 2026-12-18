@@ -270,7 +270,8 @@ What to do if the page does not show (nginx's journal is
 
 ### Names of a blocked domain
 
-All of the following answer 444:
+All of the following answer like the domain: `444`, or `403` with the
+page:
 
 - the domain itself and its aliases as cPanel reports them (`www.`, parked
   domains, aliases);

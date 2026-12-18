@@ -12,7 +12,7 @@ import (
 
 // Decision 30 (U-17): Apache's internal ports must not be reachable from
 // outside, or a request can bypass nginx, including a blocked domain's
-// "return 444". The server's firewall closes them; the installer only
+// answer. The server's firewall closes them; the installer only
 // checks and warns. It never changes firewall rules.
 
 // unitActive reports whether "systemctl is-active" prints "active".

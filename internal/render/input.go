@@ -281,7 +281,8 @@ type Domain struct {
 	// ServiceNames are further names the site opens under, such as the
 	// cPanel service name ("servername" in the cPanel data of the domain).
 	// They are served only while the domain is blocked, so that they too
-	// answer 444 (U-16); otherwise they are not part of the vhost.
+	// answer like the domain (U-16); otherwise they are not part of the
+	// vhost.
 	ServiceNames []model.Domain
 	// AccessLog and BytesLog are the access log (Apache's combined
 	// format) and the bytes log of the domain's virtual host in cPanel's
@@ -292,8 +293,8 @@ type Domain struct {
 	// (cpanel., webmail. and so on) that Apache answers for it (M-2,
 	// services.go). They get a server block of their own that passes
 	// every request to Apache, whatever the mode, with the domain's
-	// certificate; a blocked domain answers them with 444 like its other
-	// names (U-16). None of them may be a name of the domain.
+	// certificate; a blocked domain answers them like its other names
+	// (U-16). None of them may be a name of the domain.
 	ServiceSubdomains []model.Domain
 }
 
