@@ -120,6 +120,7 @@ func TestServerDomainState(t *testing.T) {
 		LimitIPRate: ptr(Rate("30r/m")), LimitIPBurst: ptr(2), LimitHostRate: ptr(Rate("100r/s")),
 		LimitHostBurst: ptr(50), LimitStatus: ptr(429), LimitZoneSizeMB: ptr(1),
 		AccountTechSuffixes: []Domain{"host01.example.net"},
+		BlockedPage:         "/usr/local/share/fngx/blocked.html",
 	}
 	if err := set.Validate(); err != nil {
 		t.Fatal(err)
@@ -138,12 +139,13 @@ func TestServerDomainState(t *testing.T) {
 		"zone 0":     {LimitZoneSizeMB: ptr(0)},
 		"suffix":     {AccountTechSuffixes: []Domain{"Host01.Example.NET"}},
 		"suffix dup": {AccountTechSuffixes: []Domain{"a.example", "a.example"}},
+		"page":       {BlockedPage: "blocked.html"}, // relative
 	} {
 		if err := bad.Validate(); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
 	}
-	if _, err := ParseServer([]byte(`{"version":1,"domain_state":{"limit_status":445,"account_tech_suffixes":["host01.example.net"]}}`)); err != nil {
+	if _, err := ParseServer([]byte(`{"version":1,"domain_state":{"limit_status":445,"account_tech_suffixes":["host01.example.net"],"blocked_page":"/srv/blocked.html"}}`)); err != nil {
 		t.Errorf("server file: %v", err)
 	}
 }

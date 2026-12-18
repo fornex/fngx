@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -332,7 +331,6 @@ type AdminRules struct {
 
 // Limits.
 const (
-	maxPathLen     = 4096
 	maxAliases     = 1000
 	maxAdminText   = 1 << 20
 	maxExtLen      = 16
@@ -345,27 +343,11 @@ const (
 
 var validProtocols = []string{"TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"}
 
-// checkPath accepts a clean absolute path made of characters that have no
-// meaning in nginx configuration and in file name globbing (N-6). It is
-// stricter than newArg, which would quote the rest, so that a path is always
-// printed bare and reads the same to a human as to nginx.
+// checkPath applies model.CheckPath, which is stricter than newArg (that
+// would quote the rest), so that a path is always printed bare.
 func checkPath(what, p string) error {
-	if p == "" {
-		return fmt.Errorf("%s: empty: %w", what, errUnsafe)
-	}
-	if len(p) > maxPathLen {
-		return fmt.Errorf("%s: longer than %d bytes: %w", what, maxPathLen, errUnsafe)
-	}
-	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
-		return fmt.Errorf("%s %q: must be a clean absolute path: %w", what, p, errUnsafe)
-	}
-	for i := 0; i < len(p); i++ {
-		c := p[i]
-		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-			strings.IndexByte("/._-+@,=~", c) >= 0
-		if !ok {
-			return fmt.Errorf("%s %q: character %q not allowed: %w", what, p, c, errUnsafe)
-		}
+	if err := model.CheckPath(p); err != nil {
+		return fmt.Errorf("%s: %w: %w", what, err, errUnsafe)
 	}
 	return nil
 }

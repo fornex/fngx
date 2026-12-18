@@ -221,6 +221,17 @@ var cases = []renderCase{
 		d.Settings.State = model.StateEffective{Blocked: true, RequestLimited: true}
 		return e.baseServer(), d
 	}},
+	// Decision 94: 403 with the admin's page instead of 444.
+	{"proxy-blocked-page", func(_ testing.TB, e *env) (Server, Domain) {
+		s := e.baseServer()
+		s.DomainState.BlockedPage = "/usr/local/share/fngx/blocked.html"
+		d := e.domain("example.net", model.ModeProxy)
+		d.Aliases = []model.Domain{"www.example.net"}
+		d.ServiceNames = []model.Domain{"example.main.example"}
+		d.TLS = e.tls("example.net")
+		d.Settings.State.Blocked = true
+		return s, d
+	}},
 	// cPanel service subdomains (M-2, decision 45): always to Apache.
 	{"nginx-services-tls", func(_ testing.TB, e *env) (Server, Domain) {
 		s := e.baseServer()

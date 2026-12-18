@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -362,5 +364,71 @@ func TestServiceNameWithUnreadableAccount(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(res.Warnings, "\n"), `account "bob" could not be read`) {
 		t.Errorf("warnings %q", res.Warnings)
+	}
+}
+
+// blockedPageServer saves server settings with the page of blocked
+// domains (decision 94).
+func (e *env) blockedPageServer(page string) {
+	e.t.Helper()
+	if err := e.store.SaveServer(model.Server{DomainState: model.ServerDomainState{BlockedPage: page}}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// TestBlockedPageRefused: a page the rebuild does not accept leaves the
+// domain blocked with 444, and the result says why (decision 94).
+func TestBlockedPageRefused(t *testing.T) {
+	e := newEnv(t)
+	f := baseFixture()
+	e.blockedPageServer(filepath.Join(e.dir, "missing.html"))
+	res, err := e.setState(f, "b.test", model.FieldBlocked, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantState(t, res, true, false, true)
+	if !slices.ContainsFunc(res.Warnings, func(w string) bool {
+		return strings.Contains(w, "blocked_page") && strings.Contains(w, "missing.html") && strings.Contains(w, "444")
+	}) {
+		t.Errorf("no warning about the page: %v", res.Warnings)
+	}
+	if v := e.liveFile("vhosts/b.test.conf"); !strings.Contains(v, "return 444;") || strings.Contains(v, "403") {
+		t.Errorf("blocked vhost:\n%s", v)
+	}
+}
+
+// TestBlockedPageReachesGenerator: an accepted page makes a blocked
+// domain answer 403 with it (decision 94). The directories above the
+// test's own must be searchable by others, as on Linux (/tmp).
+func TestBlockedPageReachesGenerator(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs a temporary directory searchable by others")
+	}
+	e := newEnv(t)
+	dir := filepath.Join(e.dir, "pages")
+	if err := os.Mkdir(dir, 0o755); err != nil { //nolint:gosec // the page must be readable by nginx workers
+		t.Fatal(err)
+	}
+	// t.TempDir makes two private directories under the system's
+	// temporary directory; open them for search.
+	for _, d := range []string{e.dir, filepath.Dir(e.dir)} {
+		if err := os.Chmod(d, 0o711); err != nil { //nolint:gosec // see above
+			t.Fatal(err)
+		}
+	}
+	page := filepath.Join(dir, "blocked.html")
+	if err := os.WriteFile(page, []byte("<p>blocked</p>\n"), 0o644); err != nil { //nolint:gosec // see above
+		t.Fatal(err)
+	}
+	e.blockedPageServer(page)
+	res, err := e.setState(baseFixture(), "b.test", model.FieldBlocked, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) > 0 {
+		t.Errorf("warnings: %v", res.Warnings)
+	}
+	if v := e.liveFile("vhosts/b.test.conf"); !strings.Contains(v, "return 403;") || !strings.Contains(v, "alias "+page+";") || strings.Contains(v, "444") {
+		t.Errorf("blocked vhost:\n%s", v)
 	}
 }

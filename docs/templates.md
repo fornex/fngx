@@ -54,7 +54,8 @@ the nginx documentation; the templates link the pages they rely on.
   `firewall`, `firewall_http`, `cache`, `cache_http`, `site`,
   `modsecurity`, `media`, `media_nested`, `includes`, `proxy`, `limit`.
 - `state/blocked.conf.tmpl`: a blocked domain (U-16) whatever its mode:
-  every name answers 444 ([domain-state.md](domain-state.md)). It cannot be
+  every name answers 444, or 403 with the admin's page
+  ([domain-state.md](domain-state.md)). It cannot be
   replaced by a custom template.
 
 All modes set `root` to the document root and `disable_symlinks if_not_owner`

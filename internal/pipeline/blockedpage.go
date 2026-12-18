@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package pipeline
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+	"unicode/utf8"
+)
+
+// maxBlockedPage bounds the page of blocked domains (decision 94): nginx
+// sends it with every request to a blocked domain, a flood included.
+const maxBlockedPage = 64 << 10
+
+// checkBlockedPage checks the admin's page of blocked domains, which the
+// nginx workers read themselves (N-6, docs/domain-state.md).
+func checkBlockedPage(p string) error {
+	if err := checkPagePath(p, os.Lstat, os.Geteuid()); err != nil {
+		return err
+	}
+	return checkPageText(p)
+}
+
+// checkPagePath accepts a regular file that only root can change and
+// anyone can read, the page being public: the file and every directory
+// above it are owned by root (euid, the user the rebuild runs as, in
+// tests), none is a symbolic link or writable by group or others, except
+// a directory with the sticky bit such as /tmp, where others cannot
+// replace what root owns. The file is readable and the directories
+// searchable by others, since the workers run as an unprivileged user.
+func checkPagePath(p string, lstat func(string) (fs.FileInfo, error), euid int) error {
+	for name := p; ; name = filepath.Dir(name) {
+		fi, err := lstat(name)
+		if err != nil {
+			return err
+		}
+		m, file := fi.Mode(), name == p
+		switch {
+		case file && !m.IsRegular():
+			return fmt.Errorf("%s: not a regular file", name)
+		case !file && !m.IsDir():
+			return fmt.Errorf("%s: not a directory", name)
+		case m.Perm()&0o022 != 0 && (file || m&fs.ModeSticky == 0):
+			return fmt.Errorf("%s: writable by group or others (mode %v)", name, m.Perm())
+		case file && m.Perm()&0o004 == 0:
+			return fmt.Errorf("%s: not readable by others, so nginx cannot read it (mode %v)", name, m.Perm())
+		case !file && m.Perm()&0o001 == 0:
+			return fmt.Errorf("%s: not searchable by others, so nginx cannot read the page (mode %v)", name, m.Perm())
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && int(st.Uid) != euid {
+			return fmt.Errorf("%s: owned by uid %d, not by root", name, st.Uid)
+		}
+		if name == "/" {
+			return nil
+		}
+	}
+}
+
+// checkPageText accepts UTF-8 text without NUL of at most maxBlockedPage
+// bytes: nginx sends the page as "text/html; charset=utf-8".
+func checkPageText(p string) error {
+	f, err := os.Open(p) //nolint:gosec // the admin's path from the server settings
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxBlockedPage+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxBlockedPage {
+		return fmt.Errorf("%s: larger than %d bytes", p, maxBlockedPage)
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return fmt.Errorf("%s: must be UTF-8 text without NUL bytes", p)
+	}
+	return nil
+}
