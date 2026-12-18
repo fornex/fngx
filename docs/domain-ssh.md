@@ -13,8 +13,8 @@ The key's line in root's `authorized_keys` has a forced command: the
 FORMAT. Whatever the client asks for, sshd runs
 `/usr/local/sbin/fngx domain ssh` and passes the client's command in the
 environment variable `SSH_ORIGINAL_COMMAND`. `fngx domain ssh` splits that
-command at spaces, without a shell, and runs it only when it is one of
-these:
+command into words at spaces, tabs and line breaks, without a shell, and
+runs it only when it is one of these:
 
 ```
 fngx domain block on|off DOMAIN -json
@@ -47,8 +47,9 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
 - fngx installed with the default paths (`/etc/fngx/settings`,
   `/etc/fngx/nginx` and the others, [cli.md](cli.md#common-options)).
   `fngx domain ssh` always uses them. On a server installed with other
-  `-settings` or `-root` directories, every command through the key
-  answers exit code 3, unknown domain.
+  `-settings` or `-root` directories, the key does not reach that
+  installation: `state` answers exit code 3, unknown domain, and `block`
+  and `limit` do not change its domains.
 - OpenSSH 7.2 or later on the server, for the `restrict` option. `ssh -V`
   shows the version.
 - sshd accepts keys for root. Check as root:
@@ -165,7 +166,7 @@ fngx journal, as for any call ([domain-state.md](domain-state.md#exit-codes)).
 | `fngx domain ssh: refused: ...`, exit code 2 | The command is not one of the three, or it has another option. | Send the command in the form shown in "How it works". |
 | `fngx domain ssh: invalid value: domain ...`, exit code 2 | The domain name is not valid. | Send a valid domain name without quotes; an international name in punycode (`xn--`). |
 | `PTY allocation request failed on channel 0`, exit code 255 | The client asked for a terminal (`ssh -t`). | Call without `-t`. |
-| Exit code 3 and `has no settings file` for every domain | fngx was installed with other `-settings` or `-root` directories; the key always uses the default ones. | Use the key only on a server installed with the default paths. |
+| `state` answers exit code 3 and `has no settings file` for a domain that is on the server | fngx was installed with other `-settings` or `-root` directories; the key always uses the default ones. | Use the key only on a server installed with the default paths. |
 | `/usr/local/sbin/fngx: No such file or directory` | fngx is not installed in that place. | Install fngx ([install.md](install.md)) or correct the path in `command=`. |
 
 ## Tests
