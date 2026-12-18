@@ -64,18 +64,34 @@ fngx domain ssh: refused: this key may run only "fngx domain block|limit on|off 
   `forced-commands-only` work. With `no`, root cannot log in at all.
   `forced-commands-only` accepts for root only keys that have a forced
   command (`man sshd_config`, PermitRootLogin).
-- sshd does not allow tunnel devices (`ssh -w`). `man sshd` does not name
-  them among the restrictions of `restrict`, so check as root:
+- sshd does not allow root tunnel devices (`ssh -w`). `restrict` does not
+  close them: in OpenSSH up to 9.9 only `PermitTunnel` does, and `man sshd`
+  does not name them among the restrictions of `restrict`. Check as root,
+  with the address of the billing system in place of 198.51.100.5:
 
   ```sh
-  sshd -T | grep -i '^permittunnel'
+  sshd -T -C user=root,host=billing,addr=198.51.100.5 | grep -i '^permittunnel'
   ```
 
   It must show `permittunnel no`, the default (`man sshd_config`,
-  PermitTunnel). With another value, set `PermitTunnel no` in
-  `/etc/ssh/sshd_config` and reload sshd with `systemctl reload sshd`
-  (`systemctl reload ssh` on Ubuntu), unless the server needs tunnel
-  devices for another purpose.
+  PermitTunnel). With another value, find where it is set:
+
+  ```sh
+  grep -rn -i '^\s*permittunnel' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/
+  ```
+
+  sshd uses the first value it reads, and an `Include` line reads the files
+  of `/etc/ssh/sshd_config.d/` at its place. Change that value to `no`. If
+  the server needs tunnel devices for other users, add instead these lines
+  at the end of `/etc/ssh/sshd_config`:
+
+  ```
+  Match User root
+      PermitTunnel no
+  ```
+
+  Then reload sshd with `systemctl reload sshd` (`systemctl reload ssh` on
+  Ubuntu) and run the check again.
 - sshd passes to the command only the client's environment variables that
   `AcceptEnv` names. Check as root:
 
@@ -197,16 +213,19 @@ If the billing system logged in as root with another key before, that key
 can still do everything as root, and the new key protects nothing. When the
 checks above pass, remove the old key as root:
 
-1. Find its fingerprint. The earlier logins of the billing system show it.
-   With the address of the billing system in place of 198.51.100.5:
+1. Find its fingerprint. The logins of the billing system show it. With
+   the address of the billing system in place of 198.51.100.5:
 
    ```sh
    grep 'Accepted publickey for root from 198.51.100.5 ' /var/log/secure
    ```
 
-   On Ubuntu the file is `/var/log/auth.log`. The administrator of the
-   billing system can also print the fingerprint with `ssh-keygen -lf` on
-   the old public key.
+   On Ubuntu the file is `/var/log/auth.log`. After the checks above, the
+   log also has the logins of the new key. The old key is the one whose
+   fingerprint differs from that of the new key, which
+   `ssh-keygen -lf fngx-billing.pub` prints on the billing system. The
+   administrator of the billing system can also print the old fingerprint
+   with `ssh-keygen -lf` on the old public key.
 2. List the fingerprints of root's keys, one line per key, in the order of
    the file:
 
@@ -230,11 +249,12 @@ checks above pass, remove the old key as root:
 
 | Sign | Cause | Action |
 | --- | --- | --- |
-| `Permission denied (publickey,...)` | sshd does not accept the key: an error in the line, `PermitRootLogin no`, or an address that is not in `from`. | Check the line and `sshd -T \| grep -i '^permitrootlogin'`. The reason is in `/var/log/secure`. |
+| `Permission denied (publickey,...)` | sshd does not accept the key: an error in the line, `PermitRootLogin no`, or an address that is not in `from`. | Check the line and `sshd -T \| grep -i '^permitrootlogin'`. The reason is in `/var/log/secure` (`/var/log/auth.log` on Ubuntu). |
 | `fngx domain ssh: refused: ...`, exit code 2 | The command is not one of the three, or it has another option. | Send the command in the form shown in "How it works". |
 | `fngx domain ssh: invalid value: domain ...`, exit code 2 | The domain name is not valid. | Send a valid domain name without quotes; an international name in punycode (`xn--`). |
 | `PTY allocation request failed on channel 0`, exit code 255 | The client asked for a terminal (`ssh -t`). | Call without `-t`. |
 | `state` answers exit code 3 and `has no settings file` for a domain that is on the server | fngx was installed with other `-settings` or `-root` directories; the key always uses the default ones. | Use the key only on a server installed with the default paths. |
+| Every call, allowed or not, gets an answer that does not come from fngx | `ForceCommand` in sshd's settings overrides `command=` of the key (`man sshd`, `command`). | `sshd -T -C user=root,host=billing,addr=198.51.100.5 \| grep -i '^forcecommand'` must show `forcecommand none`. Remove the `ForceCommand` that applies to root. |
 | `/usr/local/sbin/fngx: No such file or directory` | fngx is not installed in that place. | Install fngx ([install.md](install.md)) or correct the path in `command=`. |
 
 ## Tests
