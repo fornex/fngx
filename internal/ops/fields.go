@@ -253,6 +253,7 @@ func FirewallPage() []Group {
 		}},
 		{ID: "fw_filters", Fields: append(slices.Clone(fwFilterFields),
 			serverField("firewall.bad_user_agents", KindList),
+			serverField("firewall.good_user_agents", KindList),
 			serverField("firewall.scanners", KindList),
 			serverField("firewall.xss", KindList),
 			serverField("firewall.sqli", KindList),

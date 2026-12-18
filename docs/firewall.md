@@ -24,8 +24,8 @@ merged.
 | `fw_rate` | int `0`, KB/s | 13, 14 | Bandwidth of each response. |
 | `fw_max_ranges` | int `0` | 18 | A `Range` header with more ranges gets 416. |
 | `fw_methods` | list, empty = all | 19 | Allowed methods, for example `["GET","HEAD","POST"]`. Others get 403. |
-| `fw_bad_ua` | bool `false` | 20 | 403 for user agents in the server's `bad_user_agents` list. |
-| `fw_scanners` | bool `false` | 21 | 403 for user agents in the server's `scanners` list. |
+| `fw_bad_ua` | bool `false` | 20 | 403 for user agents in the server's `bad_user_agents` list, unless they are in `good_user_agents`. |
+| `fw_scanners` | bool `false` | 21 | 403 for user agents in the server's `scanners` list, unless they are in `good_user_agents`. |
 | `fw_xss`, `fw_sqli`, `fw_file_injection` | bool `false` | 22 | 403 when the URI with arguments matches the server's signature list. |
 | `fw_referer_spam` | bool `false` | 24 | 403 when the Referer host is in the server's `referer_spam` list (subdomains included). |
 | `fw_frame_options` | `off`, `sameorigin`, `deny` | 23 | Default `X-Frame-Options`, unless the response already has one. The site can override it (see below). |
@@ -43,6 +43,7 @@ domain:
 | `client_header_timeout`, `client_body_timeout`, `send_timeout` | nginx default (60 s) | 16 | Seconds. |
 | `keepalive_timeout`, `keepalive_requests` | nginx default (75 s, 1000) | 17 | `keepalive_timeout` 0 turns keep-alive off. |
 | `bad_user_agents`, `scanners`, `xss`, `sqli`, `file_injection` | see below | 20–22 | Case-insensitive regular expressions. |
+| `good_user_agents` | empty | 20, 21 | Case-insensitive regular expressions. A matching user agent is not blocked by `bad_user_agents` or `scanners` (see [Good user agents](#good-user-agents)). |
 | `referer_spam` | empty | 24 | Domain names. |
 | `deny` | empty | 26, U-3 | Addresses and networks blocked on every domain, including requests for unknown names. |
 
@@ -108,8 +109,9 @@ No list is made up. Each built-in entry is documented by its source:
   `expect://` ([PHP manual](https://www.php.net/manual/en/wrappers.php)).
   `http://` in parameters is deliberately not blocked, because sites pass
   return URLs that way.
-- `bad_user_agents` and `referer_spam` are empty: no list documents why each
-  of its entries is bad. A large community list exists:
+- `bad_user_agents`, `good_user_agents` and `referer_spam` are empty: no
+  list documents why each of its entries is bad or good. A large community
+  list exists:
   [nginx-ultimate-bad-bot-blocker](https://github.com/mitchellkrogza/nginx-ultimate-bad-bot-blocker),
   MIT licence, about 700 user agents and 7,100 referrers. Whether to import it
   is the customer's decision.
@@ -123,11 +125,61 @@ that case. The web application firewall is ModSecurity with OWASP CRS
 (S-1). Setting a list to `[]` empties it, and
 leaving it out keeps the built-in list.
 
+## Good user agents
+
+`good_user_agents` is the server's list of user agents that must not be
+blocked by the user agent filters (customer decision 96). Use it when the
+`bad_user_agents` or `scanners` list has a broad entry that also matches a
+bot you want, for example a search engine. A matching user agent loses
+only these two blocks. Everything else still applies: request and
+connection limits, blocked addresses, methods, the XSS, SQL and file
+signatures, and referrer spam. Anyone can send any user agent, so the list
+gives no other privilege.
+
+Set it on the WHM firewall page: in **Good user agents**, tick "Set here"
+and enter one expression per line. Without the tick the list is not saved.
+Or set it in the `firewall` object of `/etc/fngx/settings/server.json`. After
+a change of the file, run `fngx rebuild all` ([cli.md](cli.md#fngx-rebuild)):
+the lists are in the common file, which every domain uses. Example of the
+file; other keys of your file stay as they are:
+
+```json
+{
+  "version": 1,
+  "firewall": {
+    "bad_user_agents": ["bot", "crawler"],
+    "good_user_agents": ["Googlebot/", "YandexBot/"]
+  }
+}
+```
+
+With these values, on every domain with `fw_bad_ua` on,
+`Mozilla/5.0 (compatible; Googlebot/2.1)` is served although `bot` matches
+it, and `EvilBot/1.0` gets 403.
+
+How it works: the generator puts the entries of `good_user_agents` first,
+with the value 0, in the two user agent maps. A `map` takes the first
+regular expression that matches, in the order of the file
+([map module](https://nginx.org/en/docs/http/ngx_http_map_module.html#map)),
+so a good entry wins over every bad one. The same entry in both lists is
+accepted, and the good list wins. Patterns follow the rules of the other
+lists (see [Settings](#settings)).
+
+To check a user agent on a domain with `fw_bad_ua` on:
+
+```
+curl -s -o /dev/null -w '%{http_code}\n' -A 'Mozilla/5.0 (compatible; Googlebot/2.1)' http://example.com/
+```
+
+The answer is the site's usual code (200 for the home page) when the good
+list matches, and 403 when only the bad list matches. A 429 means the
+request limit, which the good list does not lift.
+
 ## Generated files
 
 | File | Context | Content |
 | --- | --- | --- |
-| `firewall/http.conf` | http, common | `limit_req_zone`, `limit_conn_zone`, 429 statuses, timeouts, a `geo` for the server `deny` list, a `map` per signature list and for `X-Frame-Options` and `X-XSS-Protection`. |
+| `firewall/http.conf` | http, common | `limit_req_zone`, `limit_conn_zone`, 429 statuses, timeouts, a `geo` for the server `deny` list, a `map` per signature list (the good user agents open both user agent maps) and for `X-Frame-Options` and `X-XSS-Protection`. |
 | `firewall/server.conf` | server, common | `if ($<product>_deny) { return 403; }`. Included in every server block and in the HTTP default server. |
 | `domains/<d>/firewall.conf` | server, per domain | The domain's checks and limits. Written only when a feature is on. |
 | `domains/<d>/firewall-http.conf` | http, per domain | `geo` of `fw_deny`. Written only when the list is not empty. |
@@ -202,7 +254,8 @@ Directives:
 - `nginx -t` on every case and on 10,000 domains, where every fifth domain
   has the whole firewall on.
 - `TestFirewallLive` runs a real nginx and checks the responses: address
-  blocks (a client `allow` included), methods, user agents, signatures,
+  blocks (a client `allow` included), methods, user agents (a good user
+  agent passes the user agent filters but not a request limit), signatures,
   referrers, ranges, the 429 responses of both limits, bandwidth,
   `X-Frame-Options` (the backend's own header is kept), and the header
   timeout.

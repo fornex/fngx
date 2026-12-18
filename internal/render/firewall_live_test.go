@@ -24,9 +24,9 @@ import (
 
 // TestFirewallLive starts a real nginx with the firewall on and checks
 // what visitors get (S-5, S-6 rows 13-26, U-3): blocked addresses,
-// methods, signatures, referrer spam, range requests, request and
-// connection limits (429), bandwidth, X-Frame-Options and the header
-// timeout.
+// methods, user agents (the good list included, decision 96), signatures,
+// referrer spam, range requests, request and connection limits (429),
+// bandwidth, X-Frame-Options and the header timeout.
 func TestFirewallLive(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		// Requests from 127.0.0.2 and 127.0.0.3 need Linux, where all of
@@ -58,9 +58,12 @@ func TestFirewallLive(t *testing.T) {
 	s.Firewall = model.ServerFirewall{
 		ReqIPRate:           ptr(model.Rate("1r/m")),
 		ClientHeaderTimeout: ptr(2),
-		BadUA:               ptr([]model.Pattern{`BadBot`}),
-		RefererSpam:         ptr([]model.Domain{"spam.example"}),
-		Deny:                ptr([]model.IPBlock{"127.0.0.3"}),
+		// The good list lifts the user agent blocks from GoodCrawler, which
+		// the bad list's broad "Crawler" also matches (decision 96).
+		BadUA:       ptr([]model.Pattern{`BadBot`, `Crawler`}),
+		GoodUA:      ptr([]model.Pattern{`GoodCrawler/`}),
+		RefererSpam: ptr([]model.Domain{"spam.example"}),
+		Deny:        ptr([]model.IPBlock{"127.0.0.3"}),
 	}
 
 	// guarded: every filter on, own address list, static files and PHP-less
@@ -81,6 +84,13 @@ func TestFirewallLive(t *testing.T) {
 	limited := te.domain("limited.example", model.ModeNginx)
 	limited.Settings.Firewall = resolveFirewall(model.FirewallSettings{ReqIP: ptr(true), ReqIPBurst: ptr(2)})
 
+	// goodlimited: the user agent filters and a request limit; a good user
+	// agent is still limited.
+	goodlimited := te.domain("goodlimited.example", model.ModeNginx)
+	goodlimited.Settings.Firewall = resolveFirewall(model.FirewallSettings{
+		BadUA: ptr(true), Scanners: ptr(true), ReqIP: ptr(true), ReqIPBurst: ptr(1),
+	})
+
 	// noburst: the same rate with a burst of 0, which nginx accepts only
 	// without the burst parameter.
 	noburst := te.domain("noburst.example", model.ModeNginx)
@@ -97,7 +107,7 @@ func TestFirewallLive(t *testing.T) {
 	slowdown := te.domain("slowdown.example", model.ModeNginx)
 	slowdown.Settings.Firewall = resolveFirewall(model.FirewallSettings{Rate: ptr(8)})
 
-	domains := []Domain{guarded, open, limited, noburst, proxied, slowdown}
+	domains := []Domain{guarded, open, limited, goodlimited, noburst, proxied, slowdown}
 	for i := range domains {
 		te.prepare(t, &domains[i])
 		writeFile(t, filepath.Join(domains[i].DocRoot, "index.html"), "home of "+string(domains[i].Name))
@@ -173,6 +183,18 @@ func TestFirewallLive(t *testing.T) {
 	status(from1, "GET", "guarded.example", "/", ua("Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/book/nse.html)"), 403)
 	status(from1, "GET", "open.example", "/", ua("sqlmap/1.8"), 200)
 
+	// Decision 96: a user agent the bad list matches is refused unless the
+	// good list matches it too; the good list lifts the scanner block as
+	// well, and nothing else.
+	good := "Mozilla/5.0 (compatible; GoodCrawler/1.0)"
+	status(from1, "GET", "guarded.example", "/", ua("Mozilla/5.0 (compatible; EvilCrawler/1.0)"), 403)
+	status(from1, "GET", "guarded.example", "/", ua(good), 200)
+	status(from1, "GET", "guarded.example", "/", ua("sqlmap/1.8 GoodCrawler/1.0"), 200)
+	status(from1, "GET", "guarded.example", "/?q=%3Cscript%3E", ua(good), 403)
+	status(from1, "POST", "guarded.example", "/", ua(good), 403)
+	status(from2, "GET", "guarded.example", "/", ua(good), 403)
+	status(from3, "GET", "open.example", "/", ua(good), 403)
+
 	// Row 22: signatures. The cases need the escaping of '\' in the
 	// generated configuration to reach PCRE intact.
 	for _, p := range []string{
@@ -239,6 +261,14 @@ func TestFirewallLive(t *testing.T) {
 	}
 	status(from1, "GET", "limited.example", "/", nil, 429)
 	status(from2, "GET", "limited.example", "/", nil, 200)
+	// A good user agent passes the user agent filters but not the limit:
+	// with a burst of 1, the third request gets 429. A bad one is still
+	// refused there.
+	for range 2 {
+		status(from1, "GET", "goodlimited.example", "/", ua(good), 200)
+	}
+	status(from1, "GET", "goodlimited.example", "/", ua(good), 429)
+	status(from2, "GET", "goodlimited.example", "/", ua("Mozilla/5.0 (compatible; EvilCrawler/1.0)"), 403)
 	// Without a burst only the first request passes.
 	status(from1, "GET", "noburst.example", "/", nil, 200)
 	status(from1, "GET", "noburst.example", "/", nil, 429)

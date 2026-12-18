@@ -97,7 +97,7 @@ type FirewallHTTPData struct {
 	// Deny lists the server-wide blocked addresses and networks.
 	Deny []Arg
 	// Map keys: case-insensitive regular expressions, "~*" included.
-	BadUA, Scanners, XSS, SQLi, FileInj, RefererSpam []Arg
+	BadUA, GoodUA, Scanners, XSS, SQLi, FileInj, RefererSpam []Arg
 }
 
 // FirewallDomainData is the root of domains/<d>/firewall.conf.
@@ -169,7 +169,7 @@ func buildFirewallHTTP(s *Server) *FirewallHTTPData {
 		}
 		return out
 	}
-	d.BadUA, d.Scanners = pat(v.BadUA), pat(v.Scanners)
+	d.BadUA, d.GoodUA, d.Scanners = pat(v.BadUA), pat(v.GoodUA), pat(v.Scanners)
 	d.XSS, d.SQLi, d.FileInj = pat(v.XSS), pat(v.SQLi), pat(v.FileInj)
 	for _, dom := range v.RefererSpam {
 		d.RefererSpam = append(d.RefererSpam, refererRegex(dom))

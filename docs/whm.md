@@ -203,9 +203,9 @@ and the domain page; they are set with `fngx domain block|limit`
 The firewall page works like the server settings page: the defaults of
 the per-domain switches with an access level each, and the values nginx
 takes once for the server (the request rates, the zone size, the
-timeouts and keep-alive, and the signature lists). A change is applied by
-a background job that rebuilds every domain. Everything is off after
-installation ([firewall.md](firewall.md)).
+timeouts and keep-alive, the signature lists and the good user agents).
+A change is applied by a background job that rebuilds every domain.
+Everything is off after installation ([firewall.md](firewall.md)).
 
 **Blocked addresses** (row 26, customer decision 65) has a page of its
 own, for the server's list and, from a domain's firewall tab, for the

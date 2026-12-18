@@ -29,10 +29,12 @@ func TestFirewallPage_U3(t *testing.T) {
 	}
 	body := w.Body.String()
 	mustContain(t, body, "<title>Firewall</title>", `name="fw_req_ip"`, `name="access.fw_req_ip"`, `name="firewall.req_ip_rate"`,
-		`name="firewall.bad_user_agents"`, `action="`+session+`/cgi/fngx/index.cgi?page=firewall"`, "Blocked addresses",
+		`name="firewall.bad_user_agents"`, `name="firewall.good_user_agents"`, "Good user agents",
+		`action="`+session+`/cgi/fngx/index.cgi?page=firewall"`, "Blocked addresses",
 		`href="`+session+`/cgi/fngx/index.cgi?page=firewall" aria-current="page"`)
 	version := attr(body, `name="version" value="`)
-	w = r.post("page=firewall", url.Values{"csrf": {r.csrf()}, "version": {version}, "fw_xss": {"on"}, "access.fw_xss": {"locked"}, "firewall.req_ip_rate": {"5r/s"}})
+	w = r.post("page=firewall", url.Values{"csrf": {r.csrf()}, "version": {version}, "fw_xss": {"on"}, "access.fw_xss": {"locked"}, "firewall.req_ip_rate": {"5r/s"},
+		"firewall.good_user_agents": {"Googlebot\r\nYandexBot\r\n"}, ops.CustomKey("firewall.good_user_agents"): {ops.On}})
 	if w.Code != http.StatusSeeOther || len(r.jobs) != 1 {
 		t.Fatalf("status %d jobs %v\n%s", w.Code, r.jobs, w.Body)
 	}
@@ -49,9 +51,16 @@ func TestFirewallPage_U3(t *testing.T) {
 	if srv.Defaults.XSS == nil || !*srv.Defaults.XSS || srv.AccessFor(model.FieldFwXSS) != model.AccessLocked || srv.Firewall.ReqIPRate == nil || *srv.Firewall.ReqIPRate != "5r/s" {
 		t.Errorf("server %+v", srv)
 	}
+	if g := srv.Firewall.GoodUA; g == nil || !slices.Equal(*g, []model.Pattern{"Googlebot", "YandexBot"}) {
+		t.Errorf("good user agents %v", g)
+	}
 	w = r.post("page=firewall", url.Values{"csrf": {r.csrf()}, "version": {ops.Version(srv)}, "firewall.req_ip_rate": {"fast"}})
 	if w.Code != http.StatusUnprocessableEntity || len(r.jobs) != 1 {
 		t.Errorf("bad rate: %d %v", w.Code, r.jobs)
+	}
+	w = r.post("page=firewall", url.Values{"csrf": {r.csrf()}, "version": {ops.Version(srv)}, "firewall.good_user_agents": {"Bot$"}, ops.CustomKey("firewall.good_user_agents"): {ops.On}})
+	if w.Code != http.StatusUnprocessableEntity || len(r.jobs) != 1 {
+		t.Errorf("bad good user agent: %d %v", w.Code, r.jobs)
 	}
 }
 

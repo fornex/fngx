@@ -240,7 +240,7 @@ func TestServerFirewallValidate_S6(t *testing.T) {
 			ReqIPRate: ptr(Rate("5r/s")), ReqHostRate: ptr(Rate("600r/m")), ZoneSizeMB: ptr(32),
 			ClientHeaderTimeout: ptr(10), ClientBodyTimeout: ptr(20), SendTimeout: ptr(30),
 			KeepaliveTimeout: ptr(0), KeepaliveRequests: ptr(100),
-			BadUA: ptr([]Pattern{"badbot"}), Scanners: ptr([]Pattern{}), XSS: ptr([]Pattern{"<x"}),
+			BadUA: ptr([]Pattern{"badbot"}), GoodUA: ptr([]Pattern{"goodbot"}), Scanners: ptr([]Pattern{}), XSS: ptr([]Pattern{"<x"}),
 			SQLi: ptr([]Pattern{"x"}), FileInj: ptr([]Pattern{"y"}),
 			RefererSpam: ptr([]Domain{"spam.example"}), Deny: ptr([]IPBlock{"198.51.100.0/24"}),
 		}, true},
@@ -249,6 +249,11 @@ func TestServerFirewallValidate_S6(t *testing.T) {
 		{"zero header timeout", ServerFirewall{ClientHeaderTimeout: ptr(0)}, false},
 		{"huge timeout", ServerFirewall{SendTimeout: ptr(maxTimeout + 1)}, false},
 		{"bad pattern", ServerFirewall{BadUA: ptr([]Pattern{"a$"})}, false},
+		{"bad good user agent", ServerFirewall{GoodUA: ptr([]Pattern{"(?P<x>a)"})}, false},
+		{"duplicate good user agent", ServerFirewall{GoodUA: ptr([]Pattern{"a", "a"})}, false},
+		// The same entry in both user agent lists is accepted: the good
+		// list wins (docs/firewall.md).
+		{"user agent in both lists", ServerFirewall{BadUA: ptr([]Pattern{"a"}), GoodUA: ptr([]Pattern{"a"})}, true},
 		{"duplicate pattern", ServerFirewall{XSS: ptr([]Pattern{"a", "a"})}, false},
 		{"bad referer domain", ServerFirewall{RefererSpam: ptr([]Domain{"Spam.Example"})}, false},
 		{"bad address", ServerFirewall{Deny: ptr([]IPBlock{"10.0.0.1/8"})}, false},
@@ -268,7 +273,7 @@ func TestServerFirewallValues(t *testing.T) {
 	if v.ReqIPRate != BuiltinFwReqIPRate || v.ReqHostRate != BuiltinFwReqHostRate || v.ZoneSizeMB != BuiltinFwZoneSizeMB {
 		t.Errorf("built-in values: %+v", v)
 	}
-	if v.KeepaliveTimeout != nil || v.ClientHeaderTimeout != 0 || len(v.BadUA) != 0 || len(v.RefererSpam) != 0 || len(v.Deny) != 0 {
+	if v.KeepaliveTimeout != nil || v.ClientHeaderTimeout != 0 || len(v.BadUA) != 0 || len(v.GoodUA) != 0 || len(v.RefererSpam) != 0 || len(v.Deny) != 0 {
 		t.Errorf("values that must be unset by default: %+v", v)
 	}
 	if !slices.Equal(v.Scanners, BuiltinScanners()) || !slices.Equal(v.XSS, BuiltinXSS()) {
@@ -281,8 +286,9 @@ func TestServerFirewallValues(t *testing.T) {
 	}
 	// Values returns copies.
 	list := []Pattern{"a"}
-	v = ServerFirewall{BadUA: &list}.Values()
+	v = ServerFirewall{BadUA: &list, GoodUA: &list}.Values()
 	v.BadUA[0] = "b"
+	v.GoodUA[0] = "c"
 	if list[0] != "a" {
 		t.Error("Values shares the list with the settings")
 	}

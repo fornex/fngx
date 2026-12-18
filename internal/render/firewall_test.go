@@ -52,16 +52,19 @@ func TestFirewallHostileValues_N6(t *testing.T) {
 	start := strings.Index(text, "map $http_user_agent $"+product.Name+"_bad_ua {")
 	end := strings.Index(text[start:], "\n}\n")
 	block := text[start : start+end]
-	if n := strings.Count(block, "\n"); n != 1+len(*s.Firewall.BadUA) {
-		t.Fatalf("bad user agent map has %d lines, want %d:\n%s", n, 1+len(*s.Firewall.BadUA), block)
+	if n, want := strings.Count(block, "\n"), 1+len(*s.Firewall.GoodUA)+len(*s.Firewall.BadUA); n != want {
+		t.Fatalf("bad user agent map has %d lines, want %d:\n%s", n, want, block)
 	}
-	if !strings.Contains(block, `"~*x\" 1; } server { listen 9; # \\\\\""`) {
-		t.Fatalf("hostile pattern not quoted as one token:\n%s", block)
+	for _, line := range []string{`"~*y\" 0; } server { listen 9; # \\\\\"" 0;`, `"~*x\" 1; } server { listen 9; # \\\\\"" 1;`} {
+		if !strings.Contains(block, line) {
+			t.Fatalf("hostile pattern not quoted as one token (%s):\n%s", line, block)
+		}
 	}
 
 	// Values that are not valid never reach the output.
 	for name, f := range map[string]model.ServerFirewall{
 		"dollar":     {BadUA: ptr([]model.Pattern{"$host"})},
+		"good ua":    {GoodUA: ptr([]model.Pattern{"(?<ua>a)"})},
 		"newline":    {XSS: ptr([]model.Pattern{"a\n} server {"})},
 		"address":    {Deny: ptr([]model.IPBlock{"1.2.3.4 1; default 1"})},
 		"referer":    {RefererSpam: ptr([]model.Domain{"spam.example\"; }"})},

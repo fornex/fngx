@@ -60,14 +60,25 @@ geo {{.Names.Deny}} {
 
 # Signature lists (rows 20-22, 24): 1 when a regular expression matches,
 # tried in order. Domains decide whether to act on them.
+{{- if .GoodUA}}
+# The good user agents come first with 0 in both user agent maps: the first
+# matching regular expression wins, so they lift the bad user agent and
+# scanner blocks and no other check.
+{{- end}}
 map $http_user_agent {{.Names.BadUA}} {
     default 0;
+{{- range .GoodUA}}
+    {{.}} 0;
+{{- end}}
 {{- range .BadUA}}
     {{.}} 1;
 {{- end}}
 }
 map $http_user_agent {{.Names.Scanner}} {
     default 0;
+{{- range .GoodUA}}
+    {{.}} 0;
+{{- end}}
 {{- range .Scanners}}
     {{.}} 1;
 {{- end}}
