@@ -395,10 +395,11 @@ and is in effect again once the block is lifted.
   and another address is not affected. After both states are switched off,
   everything answers as before.
 - `TestBlockedPageLive` runs a real nginx with `blocked_page`: 403 with
-  the page on the domain, `www.` and the service name, over HTTP, HTTPS
-  with HTTP/1.1 and HTTP/2 and through a dedicated address, for GET, HEAD,
-  POST, PUT, DELETE and OPTIONS, for static files, PHP, `/.well-known/`
-  and `/.fngx-blocked.html`; no request reaches Apache.
+  the page on the domain, `www.`, the service name and a service
+  subdomain (`cpanel.`), over HTTP, HTTPS with HTTP/1.1 and HTTP/2 and
+  through a dedicated address, for GET, HEAD, POST, PUT, DELETE and
+  OPTIONS, for static files, PHP, `/.well-known/` and
+  `/.fngx-blocked.html`; no request reaches Apache.
 - `internal/pipeline`: the lock, idempotence (also when the rebuild
   fails), unknown domains, undo on failure that keeps other changes, a
   broken user layer, and the service name rules. The checks of

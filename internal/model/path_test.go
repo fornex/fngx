@@ -17,7 +17,7 @@ func TestCheckPath(t *testing.T) {
 	}
 	for _, p := range []string{
 		"", "blocked.html", "/a/../b", "/a/", "/a//b", "/a b", "/a;b", "/a$b", "/a{b}", "/a'b", "/a*b", "/a\nb", "/путь",
-		"/" + strings.Repeat("a", MaxPathLen),
+		"/" + strings.Repeat("a", maxPathLen),
 	} {
 		if err := CheckPath(p); err == nil {
 			t.Errorf("CheckPath(%q) accepted", p)

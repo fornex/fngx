@@ -99,4 +99,13 @@ func TestCheckPageText(t *testing.T) {
 	if err := checkPageText(filepath.Join(dir, "missing.html")); err == nil {
 		t.Error("missing file accepted")
 	}
+	// A FIFO put in place of the file after checkPagePath would read as
+	// an empty page.
+	fifo := filepath.Join(dir, "fifo.html")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPageText(fifo); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("FIFO: %v, want not a regular file", err)
+	}
 }

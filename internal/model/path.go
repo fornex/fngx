@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// MaxPathLen bounds a file path that goes into nginx configuration.
-const MaxPathLen = 4096
+// maxPathLen bounds a file path that goes into nginx configuration.
+const maxPathLen = 4096
 
 // CheckPath accepts a clean absolute path made of characters that have no
 // meaning in nginx configuration and in file name globbing (N-6). The
@@ -20,8 +20,8 @@ func CheckPath(p string) error {
 	if p == "" {
 		return errors.New("empty path")
 	}
-	if len(p) > MaxPathLen {
-		return fmt.Errorf("path longer than %d bytes", MaxPathLen)
+	if len(p) > maxPathLen {
+		return fmt.Errorf("path longer than %d bytes", maxPathLen)
 	}
 	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
 		return fmt.Errorf("%s: must be a clean absolute path", quote(p))

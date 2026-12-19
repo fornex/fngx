@@ -240,6 +240,7 @@ func TestBlockedPageLive(t *testing.T) {
 	blocked := te.domain("blocked.example", model.ModeHybrid)
 	blocked.Aliases = []model.Domain{"www.blocked.example"}
 	blocked.ServiceNames = []model.Domain{"blocked.main.example"}
+	blocked.ServiceSubdomains = []model.Domain{"cpanel.blocked.example"}
 	blocked.TLS = te.tls("blocked.example")
 	blocked.Settings.State.Blocked = true
 	other := te.domain("other.example", model.ModeProxy)
@@ -283,7 +284,7 @@ func TestBlockedPageLive(t *testing.T) {
 				resp.ProtoMajor, resp.StatusCode, resp.Header.Get("Content-Type"), body, wantProto)
 		}
 	}
-	for _, host := range []string{"blocked.example", "www.blocked.example", "blocked.main.example"} {
+	for _, host := range []string{"blocked.example", "www.blocked.example", "blocked.main.example", "cpanel.blocked.example"} {
 		for _, p := range []string{"/", "/index.php?x=1", "/style.css", "/.well-known/acme-challenge/x", blockedPageURI} {
 			check(h1, http.MethodGet, fmt.Sprintf("http://%s:%d%s", host, te.httpPort, p), 1)
 		}

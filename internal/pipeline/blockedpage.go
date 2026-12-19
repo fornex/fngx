@@ -69,12 +69,18 @@ func checkPagePath(p string) error {
 // bytes: nginx sends the page as "text/html; charset=utf-8".
 func checkPageText(p string) error {
 	// O_NOFOLLOW refuses a link put in place of the file after
-	// checkPagePath; O_NONBLOCK does not wait on a FIFO put there.
+	// checkPagePath; O_NONBLOCK does not wait on a FIFO put there, which
+	// the check of the opened file then refuses.
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // the admin's path from the server settings
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file", p)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxBlockedPage+1))
 	if err != nil {
 		return err
