@@ -126,7 +126,7 @@ func (s *Store) domainPath(d model.Domain) (string, error) {
 // (model.Server{}) are acceptable.
 func (s *Store) LoadServer() (model.Server, error) {
 	p := s.serverPath()
-	data, err := readFile(p, model.MaxServerFileSize)
+	data, err := ReadFile(p, model.MaxServerFileSize)
 	if err != nil {
 		return model.Server{}, err
 	}
@@ -147,7 +147,7 @@ func (s *Store) SaveServer(srv model.Server) error {
 }
 
 func loadSettings(p string) (model.Settings, error) {
-	data, err := readFile(p, model.MaxFileSize)
+	data, err := ReadFile(p, model.MaxFileSize)
 	if err != nil {
 		return model.Settings{}, err
 	}
@@ -458,11 +458,12 @@ func listDir(dir string) ([]string, error) {
 	return names, nil
 }
 
-// readFile reads a settings file that must be a regular file no larger
-// than limit. Symlinks are refused (O_NOFOLLOW); the type is
-// checked before opening for a clear error and again on the open file,
-// and O_NONBLOCK keeps a FIFO swapped in between from blocking the open.
-func readFile(path string, limit int) ([]byte, error) {
+// ReadFile reads a file that must be a regular file no larger than limit:
+// a settings file, or the page of blocked domains (pipeline). Symlinks are
+// refused (O_NOFOLLOW); the type is checked before opening for a clear
+// error and again on the open file, and O_NONBLOCK keeps a FIFO swapped in
+// between from blocking the open.
+func ReadFile(path string, limit int) ([]byte, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -470,7 +471,7 @@ func readFile(path string, limit int) ([]byte, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: %w: not a regular file", path, model.ErrInvalid)
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- path is built from a validated name
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- path is built from a validated name or checked by the caller
 	if err != nil {
 		return nil, err
 	}

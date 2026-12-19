@@ -622,6 +622,15 @@ func (o *op) prepareServer() error {
 	o.rsrv = p.cfg.Server
 	o.rsrv.Cache = srv.Cache // server cache switches and values (C-1, C-2, C-7)
 	o.rsrv.DomainState = srv.DomainState
+	if p := srv.DomainState.BlockedPage; p != "" {
+		if err := checkBlockedPage(p); err != nil {
+			// A domain stays blocked whatever its page (decision 94).
+			// Only the domains of this run get 444: the others keep
+			// their configuration until they are rebuilt.
+			o.rsrv.DomainState.BlockedPage = ""
+			o.warn(fmt.Sprintf("blocked_page: %v; blocked domains answer 444 once rebuilt", err))
+		}
+	}
 	o.rsrv.Firewall = srv.Firewall // server lists, rates and timeouts (S-5, S-6, U-3)
 	o.rsrv.Site = srv.Site         // hotlink extensions (U-5)
 	// Extensions nginx serves itself in hybrid mode (M-7).

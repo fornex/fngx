@@ -17,7 +17,8 @@ import (
 
 // State fields. Each equals the JSON key in domain layer files.
 const (
-	// FieldBlocked: every name of the domain answers 444 (U-16, decision 28).
+	// FieldBlocked: every name of the domain answers 444 (U-16, decision 28),
+	// or 403 with the page of ServerDomainState.BlockedPage (decision 94).
 	FieldBlocked Field = "blocked"
 	// FieldRequestLimited: requests are limited as in the request limit
 	// profile of the server (decision 29).
@@ -139,6 +140,11 @@ type ServerDomainState struct {
 	// is the account's own technical domain is never blocked (U-16). Empty
 	// by default: the names are the hoster's own.
 	AccountTechSuffixes []Domain `json:"account_tech_suffixes,omitempty"`
+	// BlockedPage is the absolute path of an HTML file. When set, a
+	// blocked domain answers 403 with this page instead of 444 (decision
+	// 94). nginx reads the file itself; docs/domain-state.md says which
+	// files the rebuild accepts.
+	BlockedPage string `json:"blocked_page,omitempty"`
 }
 
 // Validate checks every value that is set.
@@ -147,6 +153,11 @@ func (s ServerDomainState) Validate() error {
 	for _, r := range []*Rate{s.LimitIPRate, s.LimitHostRate} {
 		if r != nil {
 			errs = append(errs, r.Validate())
+		}
+	}
+	if s.BlockedPage != "" {
+		if err := CheckPath(s.BlockedPage); err != nil {
+			errs = append(errs, fmt.Errorf("%w: blocked_page: %w", ErrInvalid, err))
 		}
 	}
 	errs = append(errs,

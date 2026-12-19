@@ -287,6 +287,8 @@ fngx domain ssh
 `block` makes every name of the domain answer 444: nginx closes the
 connection without sending a response
 ([return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return)).
+With `domain_state.blocked_page` in `server.json`, they answer 403 with
+that page instead.
 `limit` limits the requests of the domain; requests over the limit get
 445. `state` shows both. A change rebuilds the domain and
 is undone when the rebuild does not apply. Switching on a state that is on

@@ -33,7 +33,8 @@ func domainUsage(w io.Writer) {
   %[1]s domain state DOMAIN [options]
   %[1]s domain ssh
 
-Blocks a domain (every name answers 444) or limits its requests, lifts
+Blocks a domain (every name answers 444, or 403 with the page of
+domain_state.blocked_page in server.json) or limits its requests, lifts
 either again, or shows both states (U-14, U-16). block and limit change
 only that state of the domain, then rebuild the domain as "rebuild domain"
 does; when the rebuild does not apply, the change is undone. Switching on

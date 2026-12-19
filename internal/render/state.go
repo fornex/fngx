@@ -26,8 +26,9 @@ import (
 //	                         checkLimitIncluded enforces
 //
 // A blocked domain is rendered with the built-in template
-// state/blocked.conf.tmpl instead of the template of its mode.
-// docs/domain-state.md describes both.
+// state/blocked.conf.tmpl instead of the template of its mode: 444, or 403
+// with the admin's page (decision 94). docs/domain-state.md describes both
+// states.
 
 // Paths in the generated set.
 const stateHTTPFile = "state/http.conf"
@@ -225,9 +226,27 @@ func blockedNames(d *Domain) []Arg {
 	return names
 }
 
+// BlockedData is the root of state/blocked.conf.tmpl.
+type BlockedData struct {
+	*VhostData
+	// Page is set when blocked domains answer 403 with the admin's page
+	// (decision 94); without it they answer 444.
+	Page *BlockedPage
+}
+
+// BlockedPage is the admin's page of blocked domains.
+type BlockedPage struct {
+	File Arg // the HTML file, which nginx reads itself
+	URI  Arg // the internal location that serves it
+}
+
+// blockedPageURI is the location of the page in a blocked server block.
+// Every other URI answers 403 with the page, this one too.
+const blockedPageURI = "/." + product.Name + "-blocked.html"
+
 // buildBlocked turns a validated blocked domain into template data: its
-// names and listeners, nothing of its mode.
-func buildBlocked(s *Server, d *Domain) *VhostData {
+// names, its listeners and the page of the server, nothing of its mode.
+func buildBlocked(s *Server, d *Domain) *BlockedData {
 	names := blockedNames(d)
 	v := &VhostData{
 		Product: mustArg("product", product.Name),
@@ -256,7 +275,11 @@ func buildBlocked(s *Server, d *Domain) *VhostData {
 		}
 		v.Servers = append(v.Servers, srv)
 	}
-	return v
+	b := &BlockedData{VhostData: v}
+	if p := s.DomainState.BlockedPage; p != "" {
+		b.Page = &BlockedPage{File: mustArg("blocked page", p), URI: mustArg("location", blockedPageURI)}
+	}
+	return b
 }
 
 // blockedMarker is a comment line of every blocked vhost, by which
