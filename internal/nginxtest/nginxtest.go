@@ -124,6 +124,9 @@ func Start(t testing.TB, cmd *exec.Cmd, errLog, pidFile string) error {
 	t.Helper()
 	out := &strings.Builder{}
 	cmd.Stdout, cmd.Stderr = out, out
+	// Workers outlive a killed master and keep its output open: stop
+	// waiting for them.
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		return err
 	}

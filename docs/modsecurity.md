@@ -358,8 +358,8 @@ large production server.
   libmodsecurity has YAJL, not on EL10), a 20 MB upload, the audit log, a
   release switch with reload, the server switch on and off with a reload,
   and the longest removed-rule list. The workflow runs on changes to
-  `build/nginx`, `internal/modsec`, `internal/render`, `internal/model`
-  and `internal/apply`. The main CI job's
+  `build/nginx`, `internal/modsec`, `internal/render`, `internal/model`,
+  `internal/apply` and `internal/nginxtest`. The main CI job's
   nginx (nginx.org packages) has no ModSecurity module, so the live test is
   skipped there.
 
