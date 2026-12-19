@@ -191,7 +191,7 @@ Set it up:
    fngx rebuild all
    ```
 
-   The report has no warning that starts with `blocked_page:`.
+   The report has no line `warning: blocked_page: ...`.
 
 Check it on a blocked domain, here `example.com`:
 
@@ -264,7 +264,7 @@ What to do if the page does not show (nginx's journal is
 
 | Sign | Cause | Action |
 | --- | --- | --- |
-| Blocked domains close the connection, the rebuild warns `blocked_page: ...` | The file failed a check. | Fix what the warning names, then run `fngx rebuild all`. |
+| Blocked domains close the connection, the rebuild reports `warning: blocked_page: ...` | The file failed a check. | Fix what the warning names, then run `fngx rebuild all`. |
 | `403 Forbidden` with nginx's own page; `error.log` has `openat() "..." failed (13: Permission denied)` | The file or a directory lost its read permission after the rebuild. | `chmod 644` the file, `chmod 755` the directories. |
 | `404 Not Found` with nginx's own page; `error.log` has `openat() "..." failed (2: No such file or directory)` | The file was removed or renamed after the rebuild. | Put it back, or remove `blocked_page` from `server.json` and run `fngx rebuild all`. |
 
