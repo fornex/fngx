@@ -64,8 +64,8 @@ func FreePort(t testing.TB) int {
 }
 
 // ephemeralRange returns the range of ports the kernel chooses from for
-// port 0: ip_local_port_range on Linux, elsewhere the IANA range, which
-// macOS and the BSDs use by default.
+// port 0: ip_local_port_range on Linux, elsewhere the IANA range
+// 49152-65535, macOS's default.
 func ephemeralRange(t testing.TB) (lo, hi int) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
