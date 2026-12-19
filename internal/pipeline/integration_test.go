@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,6 +23,7 @@ import (
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
+	"github.com/fornex/fngx/internal/nginxtest"
 	"github.com/fornex/fngx/internal/pipeline"
 	"github.com/fornex/fngx/internal/pipeline/fixture"
 	"github.com/fornex/fngx/internal/render"
@@ -83,16 +83,6 @@ func nginxForTest(t *testing.T) string {
 	return bin
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 func writeFile(t *testing.T, path, data string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -109,7 +99,7 @@ func writeFile(t *testing.T, path, data string) {
 func TestIntegration(t *testing.T) {
 	bin := nginxForTest(t)
 	work := t.TempDir()
-	httpPort, httpsPort := freePort(t), freePort(t)
+	httpPort, httpsPort := nginxtest.FreePort(t), nginxtest.FreePort(t)
 	mime := filepath.Join(work, "mime.types")
 	writeFile(t, mime, "types {\n    text/html html;\n    text/plain txt;\n}\n")
 	for _, d := range []string{"logs", "temp", "php"} {
@@ -165,7 +155,7 @@ func TestIntegration(t *testing.T) {
 		PHPSocket string            `json:"php_socket,omitempty"`
 		Admin     map[string]string `json:"admin,omitempty"`
 	}
-	apache := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	apache := fmt.Sprintf("127.0.0.1:%d", nginxtest.FreePort(t))
 	rebuild := func(alice, bob []dom) *pipeline.Report {
 		t.Helper()
 		data, err := json.Marshal(map[string]any{
@@ -209,7 +199,10 @@ func TestIntegration(t *testing.T) {
 		t.Log("not Linux: reload confirmation needs /proc; the rest of the test is skipped")
 		return
 	}
-	startNginx(t, bin, work, eng.LiveConf(), errLog, httpPort)
+	cmd := exec.Command(bin, "-p", work, "-c", eng.LiveConf(), "-e", errLog, "-g", "daemon off;") //nolint:gosec // test binary
+	if err := nginxtest.Start(t, cmd, errLog, pid); err != nil {
+		t.Fatal(err)
+	}
 	get := func(host string) string {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/index.html", httpPort), nil)
@@ -277,39 +270,4 @@ func TestIntegration(t *testing.T) {
 func readFile(p string) string {
 	data, _ := os.ReadFile(p) //nolint:gosec // test file
 	return string(data)
-}
-
-func startNginx(t *testing.T, bin, work, conf, errLog string, port int) {
-	t.Helper()
-	cmd := exec.Command(bin, "-p", work, "-c", conf, "-e", errLog, "-g", "daemon off;") //nolint:gosec // test binary
-	out := &strings.Builder{}
-	cmd.Stdout, cmd.Stderr = out, out
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Signal(os.Interrupt)
-		done := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			_ = cmd.Process.Kill()
-		}
-		if t.Failed() {
-			t.Logf("nginx output:\n%s\nerror log:\n%s", out, readFile(errLog))
-		}
-	})
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err == nil {
-			_ = c.Close()
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("nginx did not start: %v\n%s", err, out)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }

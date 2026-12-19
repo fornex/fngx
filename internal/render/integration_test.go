@@ -12,7 +12,6 @@ import (
 	"encoding/pem"
 	"io"
 	"math/big"
-	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -20,12 +19,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/nginxtest"
 )
 
 // These tests run a real nginx binary, like those of internal/apply. They
@@ -106,35 +105,6 @@ type testEnv struct {
 	certs map[string]bool
 }
 
-// freePort returns a port that was free a moment ago. It never returns a
-// port it returned before in this process: the kernel may hand out a port
-// again once its listener is closed, and two roles on one port make a test
-// fail.
-func freePort(t *testing.T) int {
-	t.Helper()
-	usedPortsMu.Lock()
-	defer usedPortsMu.Unlock()
-	for range 100 {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		p := l.Addr().(*net.TCPAddr).Port
-		_ = l.Close()
-		if !usedPorts[p] {
-			usedPorts[p] = true
-			return p
-		}
-	}
-	t.Fatal("no unused free port")
-	return 0
-}
-
-var (
-	usedPortsMu sync.Mutex
-	usedPorts   = map[int]bool{}
-)
-
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	ng := nginxForTest(t)
@@ -151,10 +121,10 @@ func newTestEnv(t *testing.T) *testEnv {
 		home:       filepath.Join(work, "home"),
 		certDir:    filepath.Join(work, "certs"),
 		phpDir:     filepath.Join(work, "php"),
-		httpPort:   freePort(t),
-		httpsPort:  freePort(t),
-		apache:     netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(freePort(t))), //nolint:gosec // port from the kernel
-		apacheTLS:  netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(freePort(t))), //nolint:gosec // port from the kernel
+		httpPort:   nginxtest.FreePort(t),
+		httpsPort:  nginxtest.FreePort(t),
+		apache:     netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(nginxtest.FreePort(t))), //nolint:gosec // a port number
+		apacheTLS:  netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(nginxtest.FreePort(t))), //nolint:gosec // a port number
 		dedicated4: netip.MustParseAddr("127.0.0.2"),
 		dedicated6: netip.MustParseAddr("::1"),
 	}

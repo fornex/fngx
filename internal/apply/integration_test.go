@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/fornex/fngx/internal/nginxtest"
 )
 
 // These tests run a real nginx binary. They are skipped when none is found,
@@ -54,7 +56,7 @@ func newRealEnv(t *testing.T, ng Nginx) *realEnv {
 	t.Helper()
 	bin := nginxForTest(t)
 	work := t.TempDir()
-	env := &realEnv{root: filepath.Join(work, "root"), work: work, port: freePort(t)}
+	env := &realEnv{root: filepath.Join(work, "root"), work: work, port: nginxtest.FreePort(t)}
 	env.nginx = &ExecNginx{
 		Binary:        bin,
 		Prefix:        work,
@@ -75,16 +77,6 @@ func newRealEnv(t *testing.T, ng Nginx) *realEnv {
 	}
 	env.engine = e
 	return env
-}
-
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
 }
 
 // mainConf includes the vhosts with a relative path. Temporary paths are

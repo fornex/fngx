@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/fornex/fngx/internal/model"
+	"github.com/fornex/fngx/internal/nginxtest"
 )
 
 // TestIntegrationLive starts a real nginx with a generated set and sends it
@@ -339,41 +340,67 @@ func serve(t *testing.T, addr string, cfg *tls.Config, h http.Handler) {
 	t.Cleanup(func() { _ = srv.Close() })
 }
 
+// startNginx starts nginx on the live configuration and stops it when the
+// test ends.
 func startNginx(t *testing.T, te *testEnv) {
 	t.Helper()
-	conf := te.eng.LiveConf()
-	cmd := exec.Command(te.ng.bin, "-p", te.work, "-c", conf, //nolint:gosec // test binary
-		"-e", filepath.Join(te.work, "logs", "error.log"), "-g", "daemon off;")
-	out := &strings.Builder{}
-	cmd.Stdout, cmd.Stderr = out, out
-	if err := cmd.Start(); err != nil {
+	if err := te.startNginx(t); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Signal(os.Interrupt)
-		done := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			_ = cmd.Process.Kill()
-		}
-		if t.Failed() {
-			log, _ := os.ReadFile(filepath.Join(te.work, "logs", "error.log"))
-			t.Logf("nginx output:\n%s\nerror log:\n%s", out, log)
-		}
-	})
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", te.httpPort))
-		if err == nil {
-			_ = c.Close()
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("nginx did not start: %v\n%s", err, out)
-		}
-		time.Sleep(50 * time.Millisecond)
+}
+
+// startNginx runs nginx in the foreground; see nginxtest.Start.
+func (te *testEnv) startNginx(t *testing.T) error {
+	t.Helper()
+	errLog := filepath.Join(te.work, "logs", "error.log")
+	cmd := exec.Command(te.ng.bin, "-p", te.work, "-c", te.eng.LiveConf(), "-e", errLog, "-g", "daemon off;") //nolint:gosec // test binary
+	return nginxtest.Start(t, cmd, errLog, te.exec.PIDFile)
+}
+
+// TestStartNginxBusyPort checks that an nginx that cannot bind one of its
+// ports is not taken for a started one: it binds the http port, retries
+// the busy https port for about 2.5 seconds and exits, and meanwhile the
+// http port accepts connections.
+func TestStartNginxBusyPort(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		// On macOS and the BSDs nginx may bind 0.0.0.0 next to a socket
+		// on 127.0.0.1.
+		t.Skip("needs Linux")
+	}
+	te := newTestEnv(t)
+	r := newRenderer(t)
+	s := te.baseServer()
+	d := te.domain("busy.example", model.ModeNginx)
+	d.TLS = te.tls("busy.example")
+	te.prepare(t, &d)
+	res, err := r.All(&s, []Domain{d})
+	if err != nil || len(res.Failed) > 0 {
+		t.Fatal(err, res.Failed)
+	}
+	if _, err := te.eng.Apply(context.Background(), res.Change); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	// An outgoing connection from the https port, as from an ephemeral
+	// port the kernel chose.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: te.httpsPort}}
+	c, err := dialer.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+
+	if err := te.startNginx(t); err == nil {
+		t.Fatal("nginx that could not bind the https port was taken for a started one")
+	}
+	// EADDRINUSE is 98 on Linux.
+	log, _ := os.ReadFile(filepath.Join(te.work, "logs", "error.log"))
+	if !strings.Contains(string(log), fmt.Sprintf(":%d failed (98: ", te.httpsPort)) {
+		t.Fatalf("the error log lacks the failed bind of the https port:\n%s", log)
 	}
 }
 

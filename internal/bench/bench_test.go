@@ -4,13 +4,14 @@ package bench
 
 import (
 	"context"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/fornex/fngx/internal/nginxtest"
 )
 
 // nginxBinary returns the nginx to run, or skips the test: the same
@@ -32,16 +33,6 @@ func nginxBinary(t *testing.T) string {
 	return bin
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 // TestRun runs the whole benchmark on a few domains with a real nginx and
 // checks that every step ran and that the numbers are there.
 func TestRun(t *testing.T) {
@@ -50,8 +41,8 @@ func TestRun(t *testing.T) {
 		Dir:        filepath.Join(t.TempDir(), "work"),
 		Domains:    10, // rounded up to 12
 		Nginx:      bin,
-		HTTPPort:   freePort(t),
-		HTTPSPort:  freePort(t),
+		HTTPPort:   nginxtest.FreePort(t),
+		HTTPSPort:  nginxtest.FreePort(t),
 		Repeat:     2,
 		RulesEvery: 2,
 	}
