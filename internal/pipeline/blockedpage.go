@@ -5,11 +5,12 @@ package pipeline
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/fornex/fngx/internal/model/store"
 )
 
 // maxBlockedPage bounds the page of blocked domains (decision 94): nginx
@@ -68,25 +69,11 @@ func checkPagePath(p string) error {
 // checkPageText accepts UTF-8 text without NUL of at most maxBlockedPage
 // bytes: nginx sends the page as "text/html; charset=utf-8".
 func checkPageText(p string) error {
-	// O_NOFOLLOW refuses a link put in place of the file after
-	// checkPagePath; O_NONBLOCK does not wait on a FIFO put there, which
-	// the check of the opened file then refuses.
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // the admin's path from the server settings
+	// ReadFile refuses a link or a FIFO put in place of the file after
+	// checkPagePath.
+	data, err := store.ReadFile(p, maxBlockedPage)
 	if err != nil {
 		return err
-	}
-	defer func() { _ = f.Close() }()
-	if fi, err := f.Stat(); err != nil {
-		return err
-	} else if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s: not a regular file", p)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBlockedPage+1))
-	if err != nil {
-		return err
-	}
-	if len(data) > maxBlockedPage {
-		return fmt.Errorf("%s: larger than %d bytes", p, maxBlockedPage)
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return fmt.Errorf("%s: must be UTF-8 text without NUL bytes", p)

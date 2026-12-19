@@ -218,8 +218,8 @@ If the file fails a check, the rebuild reports a warning:
 `blocked_page: <reason>; blocked domains answer 444 once rebuilt`. A
 blocked domain the rebuild covers then answers `444`. `fngx rebuild all`
 covers every domain. `fngx domain block on DOMAIN` covers that domain
-only, and shows the warning in `warnings` with `-json`; the other blocked
-domains keep the page in their configuration until the next
+only, and prints the warning as a `warning:` line, or in `warnings` with
+`-json`; the other blocked domains keep the page in their configuration until the next
 `fngx rebuild all` or the periodic reconcile. The block itself succeeds:
 if it failed, `fngx domain block on` would undo the change and leave the
 domain open.
