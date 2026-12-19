@@ -7,7 +7,9 @@ can run only these commands. Both are **states** on top of the domain's
 mode:
 
 - **blocked**: every name the site opens under answers `444`. nginx
-  closes the connection without a response (decision 28).
+  closes the connection without a response (decision 28). A server
+  setting replaces `444` with `403` and the admin's HTML page (decision
+  94, see "Own page instead of 444").
 - **request-limited**: requests are limited per visitor address and per
   domain. Rejected requests get `445` (decision 29).
 
@@ -111,8 +113,9 @@ access level cannot be set: they belong to one domain, and only the admin
 can change them. A client change from cPanel that touches them is refused
 (U-1, U-15).
 
-The server file `server.json` holds the request limit profile and the
-suffixes of the shared technical domains in `domain_state`:
+The server file `server.json` holds the request limit profile, the
+suffixes of the shared technical domains and the page of blocked domains
+in `domain_state`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -121,18 +124,21 @@ suffixes of the shared technical domains in `domain_state`:
 | `limit_status` | `445` | Status of a rejected request (400–599). |
 | `limit_zone_size_mb` | `10` | Size of each of the two zones. |
 | `account_tech_suffixes` | empty | See "Names of a blocked domain". |
+| `blocked_page` | empty | Absolute path of the HTML page of blocked domains. Empty: blocked domains answer `444`. See "Own page instead of 444". |
 
 The defaults are the values of the customer's current `limit.conf`
 (decision 29). A burst must be at least 1, because nginx refuses
 `burst=0`.
 
-## Blocking (U-16, decision 28)
+## Blocking (U-16, decisions 28 and 94)
 
 A blocked domain is rendered from the built-in template
 `state/blocked.conf.tmpl` instead of the template of its mode. Its HTTP
 server, and its HTTPS server if it has a certificate, contain only `listen`,
 `server_name`, the certificate and `return 444;`
-([return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return)).
+([return](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html#return)),
+or, with `blocked_page`, the two locations of the page (see "Own page
+instead of 444").
 Nothing of the mode, the firewall or the admin and client rules is
 rendered. The server blocks listen on every address nginx listens on, not
 only on the domain's own: nginx picks the address first and then the name
@@ -147,14 +153,125 @@ HTTP default servers pass unknown names to Apache. So:
   example when the PHP-FPM socket of an nginx-mode domain is missing or
   nginx refuses its rules.
 
-Over HTTP/1.1, nginx closes the connection. Over HTTP/2, nginx resets the
-stream: curl reports `PROTOCOL_ERROR` (seen with nginx 1.27 during
-development). Certificate validation (`/.well-known/`) is blocked too.
-Assumption: AutoSSL cannot renew the certificate of a blocked domain.
+With `444`, nginx closes the connection over HTTP/1.1. Over HTTP/2, nginx
+resets the stream: curl reports `PROTOCOL_ERROR` (seen with nginx 1.27
+during development). Certificate validation (`/.well-known/`) is blocked
+too, with `444` and with the page. Assumption: AutoSSL cannot renew the
+certificate of a blocked domain.
+
+### Own page instead of 444 (decision 94)
+
+By default a blocked domain answers `444`. Closing the connection costs
+nginx the least, which matters during an HTTP flood. With `blocked_page`
+set, every request to a blocked domain gets `403 Forbidden` with the
+admin's HTML page instead: every name, HTTP and HTTPS, any method and any
+path. nginx reads the page from the file itself. Apache and PHP are not
+involved.
+
+Set it up:
+
+1. Put the page outside `/etc/fngx`. That directory is readable by root
+   only, so nginx could not read the page there.
+
+   ```sh
+   mkdir -p /usr/local/share/fngx
+   install -o root -g root -m 644 blocked.html /usr/local/share/fngx/blocked.html
+   ```
+
+2. Add `blocked_page` to the `domain_state` object of
+   `/etc/fngx/settings/server.json`:
+
+   ```json
+   {"version": 1, "domain_state": {"blocked_page": "/usr/local/share/fngx/blocked.html"}}
+   ```
+
+3. Rebuild every domain, so that the blocked ones get the page:
+
+   ```sh
+   fngx rebuild all
+   ```
+
+   The report has no line `warning: blocked_page: ...`.
+
+Check it on a blocked domain, here `example.com`:
+
+```sh
+curl -si http://example.com/ | head -n 1
+```
+
+The first line is `HTTP/1.1 403 Forbidden`. Without `| head -n 1`, curl
+prints the page after the headers, with `Content-Type: text/html;
+charset=utf-8`.
+
+Every rebuild checks the file before nginx is told to read it (N-6):
+
+| Requirement | Reason |
+| --- | --- |
+| An absolute path of letters, digits and `/._-+@,=~` | It goes into the nginx configuration unquoted. Another path makes `server.json` invalid, like any bad value. |
+| A regular file. No part of the path is a symbolic link. | A link could point anywhere. nginx refuses links on this path too (`disable_symlinks on`). |
+| The file and every directory above it belong to root and are not writable by group or others, so not under `/tmp`. | Only root may change the page of every blocked domain. In `/tmp`, anyone could put a link to another account's file in place of a removed page. |
+| The file is readable by everyone (mode `644`), every directory above it searchable by everyone (`755` or `711`). | The nginx workers run as `fngx-nginx`, not as root. The page is public anyway. |
+| At most 64 KiB (65 536 bytes). | nginx sends it with every request to a blocked domain, a flood included. |
+| UTF-8 text without NUL bytes. | nginx sends it as `text/html; charset=utf-8`. |
+
+If the file fails a check, the rebuild reports a warning:
+`blocked_page: <reason>; blocked domains answer 444 once rebuilt`. A
+blocked domain the rebuild covers then answers `444`. `fngx rebuild all`
+covers every domain. `fngx domain block on DOMAIN` covers that domain
+only, and prints the warning as a `warning:` line, or in `warnings` with
+`-json`; the other blocked domains keep the page in their configuration until the next
+`fngx rebuild all` or the periodic reconcile. The block itself succeeds:
+if it failed, `fngx domain block on` would undo the change and leave the
+domain open.
+
+nginx reads the file at every request. An edit of the file is live at
+once, without a rebuild and without the checks. The periodic reconcile
+([hooks.md](hooks.md), every 15 minutes) checks the file again and
+switches blocked domains to `444` if it no longer passes.
+
+The server blocks get:
+
+```
+error_page 403 /.fngx-blocked.html;
+error_page 404 =403 /.fngx-blocked.html;
+
+location / {
+    return 403;
+}
+
+location = /.fngx-blocked.html {
+    internal;
+    alias /usr/local/share/fngx/blocked.html;
+    disable_symlinks on;
+    charset utf-8;
+}
+```
+
+`return 403` is in `location /`, not at server level:
+[error_page](https://nginx.org/en/docs/http/ngx_http_core_module.html#error_page)
+makes an internal redirect, which runs the server-level `return` again,
+and nginx would then send its own page (checked with nginx 1.30.8).
+`error_page` with a URI also turns every method except HEAD into GET, so
+POST, PUT and DELETE get the page too. A request for `/.fngx-blocked.html`
+itself gets 404 from the `internal` location, which the second
+`error_page` turns into 403 with the page. A request body larger than
+`max_body_size` gets `413` instead of `403`: nginx checks the size as
+soon as it picks the location, before `return 403` runs. In every case
+nothing reaches Apache.
+
+What to do if the page does not show (nginx's journal is
+`/var/log/fngx/nginx/error.log`):
+
+| Sign | Cause | Action |
+| --- | --- | --- |
+| Blocked domains close the connection, the rebuild reports `warning: blocked_page: ...` | The file failed a check. | Fix what the warning names, then run `fngx rebuild all`. |
+| `403 Forbidden` with nginx's own page; `error.log` has `openat() "..." failed (13: Permission denied)` | The file or a directory lost its read permission after the rebuild. | `chmod 644` the file, `chmod 755` the directories. |
+| `404 Not Found` with nginx's own page; `error.log` has `openat() "..." failed (2: No such file or directory)` | The file was removed or renamed after the rebuild. | Put it back, or remove `blocked_page` from `server.json` and run `fngx rebuild all`. |
 
 ### Names of a blocked domain
 
-All of the following answer 444:
+All of the following answer like the domain: `444`, or `403` with the
+page:
 
 - the domain itself and its aliases as cPanel reports them (`www.`, parked
   domains, aliases);
@@ -265,7 +382,7 @@ and is in effect again once the block is lifted.
   client and layer restrictions, the profile and its limits, technical
   domain names.
 - `internal/render`: golden files `proxy-blocked-tls`,
-  `nginx-blocked-dedicated`, `hybrid-limited-firewall`,
+  `proxy-blocked-page`, `nginx-blocked-dedicated`, `hybrid-limited-firewall`,
   `nginx-limited-custom-profile` and `main-state-profile`, all checked with
   `nginx -t`. Unit tests: blocking ignores invalid mode input, a custom
   template without the `limit` helper is refused, service names.
@@ -277,8 +394,17 @@ and is in effect again once the block is lifted.
   firewall's request limit on; static files nginx serves are still served,
   and another address is not affected. After both states are switched off,
   everything answers as before.
+- `TestBlockedPageLive` runs a real nginx with `blocked_page`: 403 with
+  the page on the domain, `www.`, the service name and a service
+  subdomain (`cpanel.`), over HTTP, HTTPS with HTTP/1.1 and HTTP/2 and
+  through a dedicated address, for GET, HEAD, POST, PUT, DELETE and
+  OPTIONS, for static files, PHP, `/.well-known/` and
+  `/.fngx-blocked.html`; no request reaches Apache.
 - `internal/pipeline`: the lock, idempotence (also when the rebuild
   fails), unknown domains, undo on failure that keeps other changes, a
-  broken user layer, and the service name rules.
+  broken user layer, and the service name rules. The checks of
+  `blocked_page` (links, owners, modes, size, UTF-8); an accepted page
+  that reaches the domain's configuration, and a refused one that leaves
+  the domain blocked with `444` and a warning.
 - `internal/cli`: the commands end to end, the JSON output and the exit
   codes.

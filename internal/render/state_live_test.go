@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -200,6 +201,121 @@ func TestDomainStateLive(t *testing.T) {
 		status(from1, httpURL("limited.example", "/"), 200)
 		status(from3, httpURL("php.example", "/pretty"), 502)
 	}
+
+	if t.Failed() {
+		if log, err := os.ReadFile(filepath.Join(te.work, "logs", "error.log")); err == nil {
+			t.Logf("error log:\n%s", log)
+		}
+	}
+}
+
+// TestBlockedPageLive starts a real nginx with the admin's page of blocked
+// domains (decision 94): every name of a blocked domain answers 403 with
+// the page over HTTP and HTTPS (HTTP/1.1 and HTTP/2) and through a
+// dedicated address, whatever the method and the path, the page's own
+// location included, and no request reaches Apache. A link put in place
+// of the page is not followed.
+func TestBlockedPageLive(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs Linux") // the dedicated address 127.0.0.2
+	}
+	te := newTestEnv(t)
+	r := newRenderer(t)
+
+	var mu sync.Mutex
+	hits := 0
+	serve(t, te.apache.String(), nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		_, _ = io.WriteString(w, "apache")
+	}))
+
+	const page = "<!doctype html>\n<title>Сайт заблокирован</title>\n<p>Обратитесь к хостеру.</p>\n"
+	pagePath := filepath.Join(te.work, "blocked.html")
+	writeFile(t, pagePath, page)
+	s := te.baseServer()
+	s.Dedicated = []netip.Addr{te.dedicated4}
+	s.DomainState.BlockedPage = pagePath
+	blocked := te.domain("blocked.example", model.ModeHybrid)
+	blocked.Aliases = []model.Domain{"www.blocked.example"}
+	blocked.ServiceNames = []model.Domain{"blocked.main.example"}
+	blocked.ServiceSubdomains = []model.Domain{"cpanel.blocked.example"}
+	blocked.TLS = te.tls("blocked.example")
+	blocked.Settings.State.Blocked = true
+	other := te.domain("other.example", model.ModeProxy)
+	domains := []Domain{blocked, other}
+	for i := range domains {
+		te.prepare(t, &domains[i])
+	}
+	writeFile(t, filepath.Join(blocked.DocRoot, "style.css"), "body{}")
+	res, err := r.All(&s, domains)
+	if err != nil || len(res.Failed) > 0 {
+		t.Fatal(err, res.Failed)
+	}
+	if _, err := te.eng.Apply(context.Background(), res.Change); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	startNginx(t, te)
+
+	h1 := httpClient("127.0.0.1")
+	h1.Transport.(*http.Transport).ForceAttemptHTTP2 = false
+	h2, viaDedicated := httpClient("127.0.0.1"), httpClient(te.dedicated4.String())
+	check := func(c *http.Client, method, url string, wantProto int) {
+		t.Helper()
+		req, err := http.NewRequest(method, url, strings.NewReader("a=1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Errorf("%s %s: %v", method, url, err)
+			return
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		want := page
+		if method == http.MethodHead {
+			want = ""
+		}
+		if resp.StatusCode != http.StatusForbidden || string(body) != want || resp.ProtoMajor != wantProto ||
+			resp.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+			t.Errorf("%s %s: HTTP/%d %d %q %q, want HTTP/%d 403 with the page", method, url,
+				resp.ProtoMajor, resp.StatusCode, resp.Header.Get("Content-Type"), body, wantProto)
+		}
+	}
+	for _, host := range []string{"blocked.example", "www.blocked.example", "blocked.main.example", "cpanel.blocked.example"} {
+		for _, p := range []string{"/", "/index.php?x=1", "/style.css", "/.well-known/acme-challenge/x", blockedPageURI} {
+			check(h1, http.MethodGet, fmt.Sprintf("http://%s:%d%s", host, te.httpPort, p), 1)
+		}
+		for _, m := range []string{http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodOptions} {
+			check(h1, m, fmt.Sprintf("http://%s:%d/wp-login.php", host, te.httpPort), 1)
+		}
+		check(viaDedicated, http.MethodGet, fmt.Sprintf("http://%s:%d/", host, te.httpPort), 1)
+		check(h1, http.MethodPost, fmt.Sprintf("https://%s:%d/", host, te.httpsPort), 1)
+		check(h2, http.MethodGet, fmt.Sprintf("https://%s:%d/index.php", host, te.httpsPort), 2)
+	}
+	// nginx reads the file at every request: a link put in its place,
+	// here to a file of another account, is not followed.
+	secret := filepath.Join(te.work, "secret.txt")
+	writeFile(t, secret, "secret")
+	if err := os.Remove(pagePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, pagePath); err != nil {
+		t.Fatal(err)
+	}
+	if st := get(t, h1, fmt.Sprintf("http://blocked.example:%d/", te.httpPort)); st.status != http.StatusForbidden || strings.Contains(st.body, "secret") {
+		t.Errorf("page replaced by a link: %d %q", st.status, st.body)
+	}
+	if st := get(t, h1, fmt.Sprintf("http://other.example:%d/", te.httpPort)); st.status != 200 || st.body != "apache" {
+		t.Errorf("other.example: %d %q", st.status, st.body)
+	}
+	mu.Lock()
+	if hits != 1 {
+		t.Errorf("Apache got %d requests, want 1 (other.example)", hits)
+	}
+	mu.Unlock()
 
 	if t.Failed() {
 		if log, err := os.ReadFile(filepath.Join(te.work, "logs", "error.log")); err == nil {

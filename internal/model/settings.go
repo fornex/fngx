@@ -253,8 +253,8 @@ type Server struct {
 	// Cache holds the cache settings that exist only on the server (C-1,
 	// C-2, C-7).
 	Cache ServerCache `json:"cache,omitzero"`
-	// DomainState holds the request limit profile and the technical
-	// domain suffixes of the domain states (U-14, U-16).
+	// DomainState holds the request limit profile, the technical domain
+	// suffixes and the page of blocked domains (U-14, U-16, decision 94).
 	DomainState ServerDomainState `json:"domain_state,omitzero"`
 	// PHP holds the PHP settings that exist only on the server (PHP-3).
 	PHP ServerPHP `json:"php,omitzero"`

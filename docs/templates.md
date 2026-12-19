@@ -54,7 +54,8 @@ the nginx documentation; the templates link the pages they rely on.
   `firewall`, `firewall_http`, `cache`, `cache_http`, `site`,
   `modsecurity`, `media`, `media_nested`, `includes`, `proxy`, `limit`.
 - `state/blocked.conf.tmpl`: a blocked domain (U-16) whatever its mode:
-  every name answers 444 ([domain-state.md](domain-state.md)). It cannot be
+  every name answers 444, or 403 with the admin's page
+  ([domain-state.md](domain-state.md)). It cannot be
   replaced by a custom template.
 
 All modes set `root` to the document root and `disable_symlinks if_not_owner`
@@ -565,9 +566,9 @@ names to Apache without decrypting them was rejected.
   `example.com`), the owner of `example.com` keeps the name until the next
   reconcile, within a quarter of an hour. When `/etc/userdomains` cannot be
   read, domains get no service names in that operation.
-- A blocked domain (U-16) answers 444 for its service subdomains too, and
-  for `whm.` and the service names of its parked domains (customer,
-  30.11.2026).
+- A blocked domain (U-16) answers 444, or 403 with the admin's page, for
+  its service subdomains too, and for `whm.` and the service names of its
+  parked domains (customer, 30.11.2026).
 - Changes are followed by the `TweakSettings::Main` and `upcp` hooks and the
   periodic reconcile, within a quarter of an hour ([hooks.md](hooks.md)): a
   change of the Tweak Settings through `whmapi1 set_tweaksetting` fired no

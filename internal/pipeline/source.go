@@ -103,8 +103,8 @@ type Domain struct {
 	// ServiceName is the cPanel service name of the domain, empty if it has
 	// none or it equals Name: the "servername" of its cPanel virtual host,
 	// which for an addon domain is the subdomain behind it (see
-	// docs/cpanel-source.md). It answers 444 while the domain is blocked
-	// (U-16).
+	// docs/cpanel-source.md). It answers like the domain while the domain
+	// is blocked (U-16).
 	ServiceName model.Domain
 	// ServiceSubdomains are the cPanel service subdomains Apache answers
 	// for the domain (cpanel., webmail. and so on; M-2, decision 45):
@@ -114,7 +114,7 @@ type Domain struct {
 	// OtherServiceNames are further service subdomains cPanel created DNS
 	// records for but does not answer for this domain over HTTPS (whm.,
 	// those of parked domains). Only a blocked domain uses them, so that
-	// they too answer 444 (customer, 30.11.2026).
+	// they too answer like the domain (customer, 30.11.2026).
 	OtherServiceNames []model.Domain
 	// Err, when set, means the cPanel data of this domain could not be
 	// read or did not pass the checks. The pipeline fails the domain and

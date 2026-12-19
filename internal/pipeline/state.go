@@ -183,7 +183,7 @@ func (p *Pipeline) undoState(d model.Domain, f model.Field, before model.Setting
 	return undone, p.cfg.Store.SaveDomain(d, undone)
 }
 
-// serviceNames returns the names that answer 444 together with a blocked
+// serviceNames returns the names that are blocked together with a
 // domain besides its own names (U-16): its cPanel service name, unless it
 // is the shared technical domain of the account, or a domain or alias that
 // keeps its own configuration: a name of another domain of the account,
