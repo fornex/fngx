@@ -96,18 +96,23 @@ func TestFirewallLive(t *testing.T) {
 	noburst := te.domain("noburst.example", model.ModeNginx)
 	noburst.Settings.Firewall = resolveFirewall(model.FirewallSettings{ReqIP: ptr(true), ReqIPBurst: ptr(0)})
 
-	// proxied: one connection per address, bandwidth limit, frame options
-	// in proxy mode.
+	// proxied: one connection per address, in proxy mode to hold one open.
+	// Only the connection limit checks use it: nginx frees a slot when the
+	// worker finishes the request, which may be after the client has the
+	// response, and the next connection may reach another worker first, so
+	// a request right after another can get 429.
 	proxied := te.domain("proxied.example", model.ModeProxy)
-	proxied.Settings.Firewall = resolveFirewall(model.FirewallSettings{
-		ConnIP: ptr(1), FrameOptions: ptr(model.FrameSameOrigin),
-	})
+	proxied.Settings.Firewall = resolveFirewall(model.FirewallSettings{ConnIP: ptr(1)})
+
+	// framed: frame options in proxy mode.
+	framed := te.domain("framed.example", model.ModeProxy)
+	framed.Settings.Firewall = resolveFirewall(model.FirewallSettings{FrameOptions: ptr(model.FrameSameOrigin)})
 
 	// slowdown: bandwidth limit on files nginx serves.
 	slowdown := te.domain("slowdown.example", model.ModeNginx)
 	slowdown.Settings.Firewall = resolveFirewall(model.FirewallSettings{Rate: ptr(8)})
 
-	domains := []Domain{guarded, open, limited, goodlimited, noburst, proxied, slowdown}
+	domains := []Domain{guarded, open, limited, goodlimited, noburst, proxied, framed, slowdown}
 	for i := range domains {
 		te.prepare(t, &domains[i])
 		writeFile(t, filepath.Join(domains[i].DocRoot, "index.html"), "home of "+string(domains[i].Name))
@@ -238,10 +243,10 @@ func TestFirewallLive(t *testing.T) {
 	if resp, _ := do(from1, "GET", "guarded.example", "/missing", nil); resp.Header.Get("X-Frame-Options") != "SAMEORIGIN" {
 		t.Errorf("X-Frame-Options on 404 (always): %q", resp.Header.Values("X-Frame-Options"))
 	}
-	if resp, _ := do(from1, "GET", "proxied.example", "/", nil); resp.Header.Get("X-Frame-Options") != "SAMEORIGIN" {
+	if resp, _ := do(from1, "GET", "framed.example", "/", nil); resp.Header.Get("X-Frame-Options") != "SAMEORIGIN" {
 		t.Errorf("X-Frame-Options through the proxy: %q", resp.Header.Values("X-Frame-Options"))
 	}
-	if resp, _ := do(from1, "GET", "proxied.example", "/xfo", nil); strings.Join(resp.Header.Values("X-Frame-Options"), ",") != "DENY" {
+	if resp, _ := do(from1, "GET", "framed.example", "/xfo", nil); strings.Join(resp.Header.Values("X-Frame-Options"), ",") != "DENY" {
 		t.Errorf("backend X-Frame-Options not kept alone: %q", resp.Header.Values("X-Frame-Options"))
 	}
 	// A client location with its own add_header does not inherit it: the
