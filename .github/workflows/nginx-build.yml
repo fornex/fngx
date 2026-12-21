@@ -18,22 +18,24 @@ on:
       - "build/nginx/**"
       - "build/os-check/**"
       # The ModSecurity live tests depend on the whole generator, the
-      # settings model and the apply engine.
+      # settings model, the apply engine and the helpers that start nginx.
       - "internal/modsec/**"
       - "internal/render/**"
       - "internal/model/**"
       - "internal/apply/**"
+      - "internal/nginxtest/**"
       - ".github/workflows/nginx-build.yml"
   pull_request:
     paths:
       - "build/nginx/**"
       - "build/os-check/**"
       # The ModSecurity live tests depend on the whole generator, the
-      # settings model and the apply engine.
+      # settings model, the apply engine and the helpers that start nginx.
       - "internal/modsec/**"
       - "internal/render/**"
       - "internal/model/**"
       - "internal/apply/**"
+      - "internal/nginxtest/**"
       - ".github/workflows/nginx-build.yml"
   workflow_dispatch:
     inputs:
