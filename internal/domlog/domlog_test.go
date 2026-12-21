@@ -4,10 +4,12 @@ package domlog
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +160,30 @@ func TestRelay(t *testing.T) { // N-8
 	}
 }
 
+// endedLog is a log handler that sends the name of each splitlogs the relay
+// starts again ("access", "bytes") to the channel.
+type endedLog chan string
+
+func (e endedLog) Enabled(context.Context, slog.Level) bool { return true }
+func (e endedLog) WithAttrs([]slog.Attr) slog.Handler       { return e }
+func (e endedLog) WithGroup(string) slog.Handler            { return e }
+
+func (e endedLog) Handle(_ context.Context, r slog.Record) error {
+	if r.Message != "splitlogs stopped taking lines; starting it again" {
+		return nil
+	}
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "log" {
+			select {
+			case e <- a.Value.String():
+			default: // a restart the test does not wait for
+			}
+		}
+		return true
+	})
+	return nil
+}
+
 // TestRelayRestartsSplitlogs checks that a splitlogs that ended is started
 // again and gets the lines that came meanwhile.
 func TestRelayRestartsSplitlogs(t *testing.T) { // N-8
@@ -169,7 +195,8 @@ func TestRelayRestartsSplitlogs(t *testing.T) { // N-8
 	dir := t.TempDir()
 	conn, sock := listen(t)
 	p := filepath.Join(dir, "splitlogs")
-	// The first run of each takes one line and ends.
+	// The first run of each takes one line and ends; the next one marks
+	// that it runs.
 	script := `#!/bin/sh
 out=access
 for a in "$@"; do case "$a" in --suffix=*) out=bytes ;; esac; done
@@ -179,21 +206,51 @@ if [ ! -e "` + dir + `/$out.started" ]; then
 	printf '%s\n' "$l" >> "` + dir + `/$out"
 	exit 0
 fi
+touch "` + dir + `/$out.restarted"
 exec cat >> "` + dir + `/$out"
 `
 	if err := os.WriteFile(p, []byte(script), 0o700); err != nil { //nolint:gosec // test script
 		t.Fatal(err)
 	}
-	r, err := New(Config{Splitlogs: p, Dir: "/logs", Tag: tag, Restart: 50 * time.Millisecond})
+	ended := make(endedLog, 4)
+	// The pause is long enough for the next lines to come while
+	// splitlogs is down.
+	r, err := New(Config{Splitlogs: p, Dir: "/logs", Tag: tag, Logger: slog.New(ended), Restart: 300 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx, Plain(conn)) }()
-	for i := range 5 {
-		send(t, sock, strings.Replace(line, "/p?", "/n"+string(rune('0'+i))+"?", 1))
-		time.Sleep(100 * time.Millisecond)
+	request := func(i int) string { return strings.Replace(line, "/p?", "/n"+strconv.Itoa(i)+"?", 1) }
+	send(t, sock, request(0))
+	// The next lines wait until the relay has seen both first runs end: a
+	// line written to the pipe of a run that is still ending is lost with
+	// it, as with any process that ends with lines in its pipe. Under load
+	// a run takes hundreds of milliseconds to end.
+	for seen := map[string]bool{}; !seen["access"] || !seen["bytes"]; {
+		select {
+		case name := <-ended:
+			seen[name] = true
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the relay did not see the first runs end: %v", seen)
+		}
+	}
+	for i := 1; i < 5; i++ {
+		send(t, sock, request(i))
+	}
+	// Stopping earlier would leave lines unread in the socket, or drop the
+	// queued ones of a splitlogs not yet started again.
+	restarted := func(out string) bool {
+		_, err := os.Stat(filepath.Join(dir, out+".restarted"))
+		return err == nil
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for r.Stats.Lines.Load() < 5 || !restarted("access") || !restarted("bytes") {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d lines read; started again: access %v, bytes %v", r.Stats.Lines.Load(), restarted("access"), restarted("bytes"))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
 	if err := <-done; err != nil {
