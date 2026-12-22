@@ -27,7 +27,7 @@ func (n *ExecNginx) signalReload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	before, err := children(proc, pid)
+	before, err := Children(proc, pid)
 	if err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ func (n *ExecNginx) signalReload(ctx context.Context) error {
 				"it rejected the configuration or is still reading it (see the nginx error log): %w", pid, ctx.Err())
 		case <-tick.C:
 		}
-		now, err := children(proc, pid)
+		now, err := Children(proc, pid)
 		if err != nil {
 			return err
 		}
@@ -101,8 +101,10 @@ func (n *ExecNginx) masterPID(proc string) (int, error) {
 	return pid, nil
 }
 
-// children returns the PIDs whose parent is ppid, from /proc/<pid>/stat.
-func children(proc string, ppid int) (map[int]bool, error) {
+// Children returns the PIDs whose parent is ppid, from <proc>/<pid>/stat,
+// where proc is the mount point of the proc file system. A child that has
+// exited stays listed until its parent has collected its exit status.
+func Children(proc string, ppid int) (map[int]bool, error) {
 	entries, err := os.ReadDir(proc)
 	if err != nil {
 		return nil, fmt.Errorf("apply: list processes: %w", err)
