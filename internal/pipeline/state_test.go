@@ -418,7 +418,9 @@ func TestBlockedPageAccepted(t *testing.T) {
 	if len(res.Warnings) > 0 {
 		t.Errorf("warnings: %v", res.Warnings)
 	}
-	if v := e.liveFile("vhosts/b.test.conf"); !strings.Contains(v, "return 403;") || !strings.Contains(v, "alias "+page+";") || strings.Contains(v, "444") {
+	// The directive, not the number: the page's path is in the vhost, and
+	// the random name of the test's directory may contain 444.
+	if v := e.liveFile("vhosts/b.test.conf"); !strings.Contains(v, "return 403;") || !strings.Contains(v, "alias "+page+";") || strings.Contains(v, "return 444;") {
 		t.Errorf("blocked vhost:\n%s", v)
 	}
 }
