@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/fornex/fngx/internal/model"
 )
@@ -172,27 +171,14 @@ func TestDomainStateLive(t *testing.T) {
 
 	// U-15: switching both off restores the previous answers, and the
 	// service name goes to Apache through the default server again.
+	old := te.nginxChildren(t)
 	apply(false, false)
-	// Workers of the previous configuration may accept a few more
-	// connections until they handle the reload; wait for the new ones.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		resp, err := from2.Get(httpURL("other.example", "/"))
-		if err == nil {
-			_ = resp.Body.Close()
-		}
-		if resp, err := from2.Get(httpURL("www.blocked.example", "/")); err == nil {
-			_ = resp.Body.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the configuration without states did not take effect")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	// Until they exit, workers of the previous configuration may accept
+	// new connections and block the domain.
+	te.waitExited(t, old)
 	for _, host := range []string{"blocked.example", "www.blocked.example", "blocked.main.example"} {
 		status(from1, httpURL(host, "/"), 200)
-		if n := apacheHits(host); n < 1 {
+		if n := apacheHits(host); n != 1 {
 			t.Errorf("%s: %d requests reached Apache after unblocking, want 1", host, n)
 		}
 	}

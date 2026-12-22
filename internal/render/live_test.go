@@ -16,10 +16,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/nginxtest"
 )
@@ -355,6 +357,52 @@ func (te *testEnv) startNginx(t *testing.T) error {
 	errLog := filepath.Join(te.work, "logs", "error.log")
 	cmd := exec.Command(te.ng.bin, "-p", te.work, "-c", te.eng.LiveConf(), "-e", errLog, "-g", "daemon off;") //nolint:gosec // test binary
 	return nginxtest.Start(t, cmd, errLog, te.exec.PIDFile)
+}
+
+// nginxChildren returns the PIDs of the processes the running nginx's
+// master has started: its workers and cache processes. Linux only.
+func (te *testEnv) nginxChildren(t *testing.T) map[int]bool {
+	t.Helper()
+	data, err := os.ReadFile(te.exec.PIDFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("PID file %s: %v", te.exec.PIDFile, err)
+	}
+	pids, err := apply.Children("/proc", master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pids
+}
+
+// waitExited waits until none of the processes in old is a child of the
+// running nginx's master any more. A reload returns once the master has
+// started new workers, but each old worker still accepts new connections,
+// and answers them with the previous configuration, until it handles the
+// master's signal to shut down: the master sends it 100 ms after starting
+// the new workers, and a worker kept from the CPU handles it later still.
+// So answers from new workers do not show that the old ones are done.
+func (te *testEnv) waitExited(t *testing.T, old map[int]bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		left := 0
+		for pid := range te.nginxChildren(t) {
+			if old[pid] {
+				left++
+			}
+		}
+		if left == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d nginx processes of the previous configuration still run after 10 s", left)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // TestStartNginxBusyPort checks that an nginx that cannot bind one of its
