@@ -96,8 +96,8 @@ the release's `SHA256SUMS` only when the same Go builds it: the version of
 the `toolchain` line in `go.mod`, which the release workflow installs. That
 line is a minimum, so without `GOTOOLCHAIN` a newer installed Go builds the
 program itself. `go version -m bin/fngx-linux-amd64` shows the Go version
-used. The archive matches too when GNU tar and gzip pack it the same way as on the workflow's
-runner (Ubuntu 24.04); other versions may differ.
+used. The archive matches too when GNU tar and gzip pack it the same way as
+on the workflow's runner (Ubuntu 24.04); other versions may differ.
 
 The `toolchain` line in `go.mod` decides which Go builds a release; raise it
 for Go security fixes before tagging.
