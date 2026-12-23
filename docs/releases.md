@@ -86,14 +86,17 @@ With Go from `go.mod` and GNU tar (Linux):
 
 ```sh
 git checkout v0.1.0
+export GOTOOLCHAIN="$(sed -n 's/^toolchain //p' go.mod)"
 make dist VERSION=v0.1.0
 sha256sum dist/*.tar.gz
 ```
 
 The program (`bin/fngx-linux-amd64`) matches `fngx-VERSION-linux-amd64` in
-the release's `SHA256SUMS`: `make` uses the Go version of the `toolchain`
-line in `go.mod`, and `go version -m` on the program shows it. The archive
-matches too when GNU tar and gzip pack it the same way as on the workflow's
+the release's `SHA256SUMS` only when the same Go builds it: the version of
+the `toolchain` line in `go.mod`, which the release workflow installs. That
+line is a minimum, so without `GOTOOLCHAIN` a newer installed Go builds the
+program itself. `go version -m bin/fngx-linux-amd64` shows the Go version
+used. The archive matches too when GNU tar and gzip pack it the same way as on the workflow's
 runner (Ubuntu 24.04); other versions may differ.
 
 The `toolchain` line in `go.mod` decides which Go builds a release; raise it
