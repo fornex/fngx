@@ -10,7 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"text/template"
+	"text/template" // nosemgrep: go.lang.security.audit.xss.import-text-template.import-text-template
 
 	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/model"
@@ -18,7 +18,7 @@ import (
 )
 
 // Shared templates (decision 95, docs/templates.md "Default server,
-// hostname and http inserts"): the admin's texts that become files shared
+// hostname and http-level files"): the admin's texts that become files shared
 // by all domains. A broken one must not stop the changes of the domains,
 // blocking above all (U-14, U-16), so it is reported instead of failing
 // the generator, and the caller chooses what replaces it
