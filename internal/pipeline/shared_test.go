@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
@@ -73,15 +74,7 @@ func TestBrokenSharedTemplateKept(t *testing.T) {
 			} else if _, err := p.Rebuild(context.Background(), pipeline.Target{All: true}); err != nil {
 				t.Fatal(err)
 			}
-			res, err := p.Change(context.Background(), pipeline.Target{Domains: []model.Domain{"b.test"}},
-				func(st *store.Store) (func(*store.Store) error, error) {
-					d, err := st.LoadDomain("b.test")
-					if err != nil {
-						return nil, err
-					}
-					d.Blocked = new(true)
-					return func(*store.Store) error { return nil }, st.SaveDomain("b.test", d)
-				})
+			res, err := p.Change(context.Background(), pipeline.Target{Domains: []model.Domain{"b.test"}}, blocked(true))
 			if err != nil || !res.Changed {
 				t.Fatalf("block: %+v %v", res, err)
 			}
@@ -177,22 +170,32 @@ func writeTemplate(t *testing.T, dir, name, text string) {
 	}
 }
 
+// blocked blocks or unblocks b.test.
+func blocked(on bool) pipeline.ChangeFunc {
+	return func(st *store.Store) (func(*store.Store) error, error) {
+		d, err := st.LoadDomain("b.test")
+		if err != nil {
+			return nil, err
+		}
+		d.Blocked = &on
+		return func(*store.Store) error { return nil }, st.SaveDomain("b.test", d)
+	}
+}
+
+func setBlocked(t *testing.T, p *pipeline.Pipeline, on bool) *pipeline.ChangeResult {
+	t.Helper()
+	res, err := p.Change(context.Background(), pipeline.Target{Domains: []model.Domain{"b.test"}}, blocked(on))
+	if err != nil {
+		t.Fatalf("block %v: %+v %v", on, res, err)
+	}
+	return res
+}
+
 // blockKept blocks b.test and checks that it is blocked, with one warning
 // that contains each of want.
 func blockKept(t *testing.T, e *env, p *pipeline.Pipeline, want ...string) {
 	t.Helper()
-	res, err := p.Change(context.Background(), pipeline.Target{Domains: []model.Domain{"b.test"}},
-		func(st *store.Store) (func(*store.Store) error, error) {
-			d, err := st.LoadDomain("b.test")
-			if err != nil {
-				return nil, err
-			}
-			d.Blocked = new(true)
-			return func(*store.Store) error { return nil }, st.SaveDomain("b.test", d)
-		})
-	if err != nil {
-		t.Fatalf("block: %+v %v", res, err)
-	}
+	res := setBlocked(t, p, true)
 	if !strings.Contains(e.liveFile("vhosts/b.test.conf"), "return 444") {
 		t.Error("the domain is not blocked")
 	}
@@ -223,6 +226,93 @@ func TestSharedTemplateReloadFails(t *testing.T) {
 	blockKept(t, e, p, "http/a.conf", "last working text", "no new worker processes")
 	if got := e.liveFile("http/a.conf"); got != "# a\n" {
 		t.Errorf("http/a.conf: %q", got)
+	}
+	reloads := func(f func()) int {
+		before := e.nginx.reloads
+		f()
+		return e.nginx.reloads - before
+	}
+	// The refused text is not tried again by the next change, which would
+	// wait for its reload; the warning stays.
+	if n := reloads(func() { setBlocked(t, p, false) }); n != 1 {
+		t.Errorf("%d reloads, want 1", n)
+	}
+	blockKept(t, e, p, "http/a.conf", "last working text", "no new worker processes")
+	// A rebuild of every domain tries it: the refused reload, the
+	// rollback, and the one without it.
+	var rep *pipeline.Report
+	all := func() {
+		var err error
+		if rep, err = p.Rebuild(context.Background(), pipeline.Target{All: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := reloads(all); n < 2 || len(rep.KeptTemplates) != 1 {
+		t.Errorf("rebuild all: %d reloads, %+v", n, rep.KeptTemplates)
+	}
+	// So does a change of the text.
+	writeTemplate(t, dir, "http/a.conf", "# fixed\n")
+	setBlocked(t, p, false)
+	if got := e.liveFile("http/a.conf"); got != "# fixed\n" {
+		t.Errorf("fixed text: %q", got)
+	}
+	if got := readFile(filepath.Join(e.store.Root(), pipeline.RefusedFile)); got != "{}\n" {
+		t.Errorf("record: %q", got)
+	}
+}
+
+// Decision 95: a change whose time runs out while the reload with a broken
+// file is waited for, such as a client's in cPanel, goes through.
+func TestSharedTemplateReloadDeadline(t *testing.T) {
+	e := newEnv(t)
+	p, dir := sharedEnv(t, e, map[string]string{"http/a.conf": "# a\n"})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	e.nginx.running = true
+	e.nginx.onReload = func() {
+		e.nginx.reloadErr = nil
+		if strings.Contains(e.liveFile("http/a.conf"), "BUSY") {
+			<-ctx.Done()
+			e.nginx.reloadErr = errors.New("started no new worker processes")
+		}
+	}
+	writeTemplate(t, dir, "http/a.conf", "BUSY;\n")
+	res, err := p.Change(ctx, pipeline.Target{Domains: []model.Domain{"b.test"}}, blocked(true))
+	if err != nil || len(res.Rebuild.KeptTemplates) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if ctx.Err() == nil || !strings.Contains(e.liveFile("vhosts/b.test.conf"), "return 444") {
+		t.Error("not blocked after the deadline")
+	}
+}
+
+// Decision 95: when a new address makes the last working text unusable, the
+// warning says that the built-in one is used, then and later.
+func TestSharedTemplateNewAddress(t *testing.T) {
+	builtin, err := render.Builtin(render.DefaultTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	_, dir := sharedEnv(t, e, map[string]string{render.DefaultTemplate: "# landing\n" + string(builtin)})
+	writeTemplate(t, dir, render.DefaultTemplate, "{{ broken")
+	r, err := render.New(render.Config{Custom: os.DirFS(dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := baseFixture()
+	f.Server["addresses"] = []string{"192.0.2.1", "192.0.2.77"}
+	src := f.source(t)
+	p, err := pipeline.New(pipeline.Config{Store: e.store, Source: src, Extras: src, Renderer: r, Server: render.DefaultServer(),
+		Engine: e.engine, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		blockKept(t, e, p, render.DefaultTemplate, "the built-in one is used")
+		if got := e.liveFile("default.conf"); !strings.HasPrefix(got, "# Generated") {
+			t.Errorf("default.conf:\n%s", got)
+		}
 	}
 }
 

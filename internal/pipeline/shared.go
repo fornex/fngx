@@ -4,9 +4,13 @@ package pipeline
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,35 +27,93 @@ type KeptTemplate struct {
 	Error string `json:"error"`
 }
 
+// RefusedFile is the file in the settings directory with the shared
+// templates the running nginx could not reload with, though nginx -t
+// accepted them. Such a reload is only noticed when its time is up, so the
+// same text is not tried again by every change; Rebuild of every domain
+// tries it, and so does a change of the text.
+const RefusedFile = ".refused-templates.json"
+
+// refusedText is the entry of RefusedFile for one template.
+type refusedText struct {
+	SHA256 string `json:"sha256"`
+	Error  string `json:"error"`
+}
+
+func newRefusedText(text []byte, msg string) refusedText {
+	return refusedText{fmt.Sprintf("%x", sha256.Sum256(text)), msg}
+}
+
+func (o *op) refusedPath() string { return filepath.Join(o.p.cfg.Store.Root(), RefusedFile) }
+
+func (o *op) loadRefused() map[string]refusedText {
+	m := map[string]refusedText{}
+	data, err := os.ReadFile(o.refusedPath())
+	if err == nil {
+		err = json.Unmarshal(data, &m)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Without it the texts are tried again, and the file is replaced.
+		o.log.Warn("record of refused templates unreadable", "error", err.Error())
+		return map[string]refusedText{}
+	}
+	return m
+}
+
 // applyShared applies ch. A shared template of the admin's that does not
 // render, or that nginx refuses in the test or at the reload, must not stop
 // the change, which may block a domain (U-14, U-16): its live text is kept,
 // with a warning, and when nginx refuses that one too, the built-in one.
 // When that does not make nginx accept the change either, the templates are
-// not the cause, and the first error is returned.
-func (o *op) applyShared(r *render.Renderer, ch apply.Change, broken []render.TemplateError, rep *Report) (*apply.Result, error) {
+// not the cause, and the first error is returned. retry tries the texts of
+// RefusedFile again.
+func (o *op) applyShared(r *render.Renderer, ch apply.Change, broken []render.TemplateError, rep *Report, retry bool) (*apply.Result, error) {
 	for _, b := range broken {
 		if err := o.keepShared(b.Name); err != nil {
 			return nil, err
 		}
 		rep.KeptTemplates = append(rep.KeptTemplates, KeptTemplate{b.Name, b.Err.Error()})
 	}
+	before := o.loadRefused()
+	record := map[string]refusedText{}
+	if !retry {
+		text := byPath(ch.Common)
+		for _, n := range r.SharedTemplates() {
+			data, used := text[render.SharedPath(n)]
+			b, ok := before[n]
+			if _, kept := o.rsrv.KeepShared[n]; kept || !used || !ok || b != newRefusedText(data, b.Error) {
+				continue
+			}
+			if err := o.keepShared(n); err != nil {
+				return nil, err
+			}
+			record[n] = b
+			rep.KeptTemplates = append(rep.KeptTemplates, KeptTemplate{n, b.Error})
+		}
+	}
+	ctx := o.ctx
 	var refused []KeptTemplate
 	var firstRes *apply.Result
 	var firstErr error
 	for {
 		if len(rep.KeptTemplates)+len(refused) > 0 {
-			common, err := r.Common(&o.rsrv)
+			common, err := o.commonKept(r)
 			if err != nil {
 				return nil, err
 			}
 			ch.Common = common
 		}
-		res, err := o.p.cfg.Engine.Apply(o.ctx, ch)
-		output, retry := refusal(err)
-		if !retry || o.ctx.Err() != nil {
+		res, err := o.p.cfg.Engine.Apply(ctx, ch)
+		output, atReload, ok := refusal(err)
+		if atReload && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// Waiting for the reload took the caller's time; the change
+			// goes through all the same.
+			ctx = context.WithoutCancel(ctx)
+		}
+		if !ok || ctx.Err() != nil {
 			if err == nil || errors.Is(err, apply.ErrNoChange) {
 				rep.KeptTemplates = append(rep.KeptTemplates, refused...)
+				o.saveRefused(before, record)
 			}
 			return res, err
 		}
@@ -68,7 +130,11 @@ func (o *op) applyShared(r *render.Renderer, ch apply.Change, broken []render.Te
 			}
 			return firstRes, firstErr
 		}
+		text := byPath(ch.Common)
 		for _, k := range suspects {
+			if data, used := text[render.SharedPath(k.Name)]; used && atReload {
+				record[k.Name] = newRefusedText(data, k.Error)
+			}
 			if err := o.keepShared(k.Name); err != nil {
 				return nil, err
 			}
@@ -77,20 +143,67 @@ func (o *op) applyShared(r *render.Renderer, ch apply.Change, broken []render.Te
 	}
 }
 
+// saveRefused writes RefusedFile when it changed.
+func (o *op) saveRefused(before, record map[string]refusedText) {
+	if maps.Equal(before, record) {
+		return
+	}
+	if err := writeRecord(o.refusedPath(), record); err != nil {
+		o.warn("record of refused templates: " + err.Error())
+	}
+}
+
+func byPath(files []apply.File) map[string][]byte {
+	m := make(map[string][]byte, len(files))
+	for _, f := range files {
+		m[f.Path] = f.Data
+	}
+	return m
+}
+
+// commonKept renders the common files with the kept texts. A kept text the
+// generator does not take, because the addresses changed since it was live,
+// and one that is only the built-in text are marked as built-in, so that
+// the warning tells what nginx runs.
+func (o *op) commonKept(r *render.Renderer) ([]apply.File, error) {
+	common, err := r.Common(&o.rsrv)
+	if err != nil {
+		return nil, err
+	}
+	srv := o.rsrv
+	srv.KeepShared = make(map[string][]byte, len(o.rsrv.KeepShared))
+	for n := range o.rsrv.KeepShared {
+		srv.KeepShared[n] = nil
+	}
+	builtin, err := r.Common(&srv)
+	if err != nil {
+		return nil, err
+	}
+	text, builtinText := byPath(common), byPath(builtin)
+	for n, keep := range o.rsrv.KeepShared {
+		p := render.SharedPath(n)
+		if b, ok := builtinText[p]; keep != nil && (!bytes.Equal(text[p], keep) || ok && bytes.Equal(b, keep)) {
+			o.rsrv.KeepShared[n] = nil
+		}
+	}
+	return common, nil
+}
+
 // refusal returns what nginx said when it refused a set and the previous
-// one is live, so that another one can be tried.
-func refusal(err error) (output string, ok bool) {
+// one is live, so that another one can be tried, and whether it was at the
+// reload.
+func refusal(err error) (output string, atReload, ok bool) {
 	var te *apply.TestError
 	if errors.As(err, &te) && !errors.Is(err, apply.ErrTestBudget) {
-		return te.Output, true
+		return te.Output, false, true
 	}
 	// nginx -t does not open every port the way the running nginx does, so
 	// a server block can pass the test and fail the reload.
 	var re *apply.ReloadError
 	if errors.As(err, &re) && re.RolledBack {
-		return strings.TrimSpace(re.Output + "\n" + re.Err.Error()), true
+		return strings.TrimSpace(re.Output + "\n" + re.Err.Error()), true, true
 	}
-	return "", false
+	return "", false, false
 }
 
 // dropKept makes the generator use the built-in text instead of the kept
@@ -153,10 +266,7 @@ func (o *op) keptWarning(k KeptTemplate) string {
 // error: those it names, or all of them, removed http-level files
 // included, when it names none.
 func (o *op) suspectShared(r *render.Renderer, common []apply.File, output string) ([]KeptTemplate, error) {
-	text := make(map[string][]byte, len(common))
-	for _, f := range common {
-		text[f.Path] = f.Data
-	}
+	text := byPath(common)
 	output = strings.TrimSpace(output)
 	var changed, named []KeptTemplate
 	for _, n := range r.SharedTemplates() {

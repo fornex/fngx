@@ -338,14 +338,18 @@ configuration still needs.
 
 nginx can also accept the file in `nginx -t` and then fail to reload with
 it, for example because another program holds a port the file listens on.
-The change is applied in this case too, but every change takes 5 minutes
-longer until the file is fixed: that is how long fngx waits for the reload.
-A client's change in cPanel is refused, since cPanel waits 4 minutes.
+The change is applied in this case too, but the first one takes 5 minutes
+longer: that is how long fngx waits for the reload. fngx then records the
+text in `/etc/fngx/settings/.refused-templates.json` and does not try it
+again until you change it or run `fngx rebuild all`. If several files changed
+at once, all of them are recorded, since nginx does not name the one at
+fault. After you free the port, run `fngx rebuild all`.
 
-With no earlier text, or when nginx refuses that one too, the built-in
-template is used, and an http-level file is left out; the warning says so.
-It repeats until the file is fixed or removed, or a deleted file is put
-back. A file your text includes from elsewhere is not kept: when that one
+The built-in template is used when there is no earlier text, when nginx
+refuses that one too, and when the server got an address the earlier text
+does not cover. An http-level file without a working text is left out. The
+warning says which of these happened. It repeats until the file is fixed or
+removed, or a deleted file is put back. A file your text includes from elsewhere is not kept: when that one
 breaks, every change fails until it is fixed.
 
 ## Application templates (T-2)

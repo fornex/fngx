@@ -114,6 +114,8 @@ type Target struct {
 	// cPanel data nor configured, instead of failing it: names that come
 	// from cPanel hooks may be names nginx never served (Reconcile).
 	SkipUnknown bool
+	// retryShared tries the shared templates of RefusedFile again.
+	retryShared bool
 }
 
 // ErrMassRemoval is returned, and nothing is applied, when "all" would
@@ -323,6 +325,7 @@ type userData struct {
 // Per-domain failures are in the report. Every step is written to the
 // journal (N-9).
 func (p *Pipeline) Rebuild(ctx context.Context, t Target) (*Report, error) {
+	t.retryShared = t.All
 	return p.run(ctx, t, nil)
 }
 
@@ -494,7 +497,7 @@ func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog
 		return o.finish(rep), nil
 	}
 
-	ares, aerr := o.applyShared(r, ch, res.Broken, rep)
+	ares, aerr := o.applyShared(r, ch, res.Broken, rep, t.retryShared)
 	for _, k := range rep.KeptTemplates {
 		o.warn(o.keptWarning(k))
 	}

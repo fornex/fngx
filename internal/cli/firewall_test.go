@@ -169,7 +169,29 @@ func TestTemplatesCommand_U4(t *testing.T) {
 	if data, _ := os.ReadFile(live); strings.Contains(string(data), "# admin template") { //nolint:gosec // test file
 		t.Error("built-in template not back")
 	}
-	for _, args := range [][]string{{"show"}, {"show", "main.conf.tmpl"}, {"set", "proxy.conf.tmpl"}, {"edit", "proxy.conf.tmpl"}} {
+	// Decision 95: the shared templates.
+	for name, text := range map[string]string{"default.conf.tmpl": "", "hostname.conf.tmpl": "", "http/own.conf": "# own\n"} {
+		if text == "" {
+			_, text, _ = e.run("templates", "-templates", dir, "show", "-builtin", name)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, errOut := e.run("templates", "-source", src, "-templates", dir, "set", name, file); code != ExitOK || out != "applied\n" {
+			t.Errorf("set %s: %d %q %s", name, code, out, errOut)
+		}
+		if err := os.WriteFile(file, []byte(text+"BROKEN;\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Without a hostname in the fixture its template is not used.
+		if code, _, errOut := e.run("templates", "-source", src, "-templates", dir, "set", name, file); name != "hostname.conf.tmpl" && (code != ExitError || !strings.Contains(errOut, "unknown directive")) {
+			t.Errorf("set broken %s: %d %s", name, code, errOut)
+		}
+		if code, _, errOut := e.run("templates", "-source", src, "-templates", dir, "remove", name); code != ExitOK {
+			t.Errorf("remove %s: %d %s", name, code, errOut)
+		}
+	}
+	for _, args := range [][]string{{"show"}, {"show", "main.conf.tmpl"}, {"show", "http/BAD.conf"}, {"set", "proxy.conf.tmpl"}, {"edit", "proxy.conf.tmpl"}} {
 		if code, _, _ := e.run("templates", args...); code != ExitUsage {
 			t.Errorf("%v: %d", args, code)
 		}
