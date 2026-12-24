@@ -142,36 +142,8 @@ http {
     access_log syslog:server=unix:{{.Socket}},nohostname,tag={{.Prefix}} {{.Prefix}} if=${{.Prefix}}_if;
 {{- end}}
 
-    # Default servers: requests whose Host matches no domain. HTTPS
-    # handshakes without a known name are rejected so that no domain's
-    # certificate is shown for a foreign name.
-{{- range $d := .Defaults}}
-{{- if .TLS}}
-    server {
-        listen {{.Listen}} ssl default_server;
-{{- with .QUIC}}
-        listen {{.}} quic reuseport default_server;
-{{- end}}
-        ssl_reject_handshake on;
-    }
-{{- else}}
-    server {
-        listen {{.Listen}} default_server;
-        include firewall/server.conf;
-{{- with .Apache}}
-        location / {
-            proxy_pass {{.}};
-{{- with $d.Bind}}
-            proxy_bind {{.}};
-{{- end}}
-            include {{"snippets/proxy.conf" | q}};
-        }
-{{- else}}
-        return 444;
-{{- end}}
-    }
-{{- end}}
-{{- end}}
+    # Default servers: requests whose Host matches no domain.
+    include {{.Defaults}};
 {{- with .Hostname}}
 
     # The server's own name (M-2): a named server, not a default one, so
@@ -191,6 +163,13 @@ http {
 
     # ModSecurity with the OWASP CRS, http level (S-1 to S-4).
     include {{.}};
+{{- end}}
+{{- with .Inserts}}
+
+    # The admin's own http-level files (decision 95).
+{{- range .}}
+    include {{.}};
+{{- end}}
 {{- end}}
 
     include vhosts/*.conf;

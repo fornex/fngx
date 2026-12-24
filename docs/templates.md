@@ -13,12 +13,14 @@ reloads nginx (A-5). Every include uses a path relative to the main file.
 
 | File | Content |
 | --- | --- |
-| `nginx.conf` | Main file: `pid`, logs, SSL protocols, default servers, `include vhosts/*.conf`. Built-in only. |
+| `nginx.conf` | Main file: `pid`, logs, SSL protocols, `include vhosts/*.conf`. Built-in only. |
 | `snippets/proxy.conf` | Request headers for Apache in proxy and hybrid mode, HTTP/1.1 and WebSocket upgrade. |
 | `snippets/fastcgi.conf` | FastCGI parameters for PHP-FPM in nginx mode. |
 | `snippets/fastcgi-userdir.conf` | The same for userdir locations, which map the URI with `alias`: `SCRIPT_FILENAME` is `$request_filename` (U-5). |
 | `apps/<name>.conf` | Application templates (T-2): the built-in ones and the admin's. See [Application templates](#application-templates-t-2). |
-| `hostname.conf` | Server blocks of the server's own name, passed to Apache (M-2, [below](#cpanel-service-names-and-the-hostname-m-2)). Built-in only; written only when there is a hostname to serve. |
+| `hostname.conf` | Server blocks of the server's own name, passed to Apache (M-2, [below](#cpanel-service-names-and-the-hostname-m-2)), from `hostname.conf.tmpl`; written only when there is a hostname to serve. |
+| `default.conf` | [Default servers](#default-servers), from `default.conf.tmpl`. |
+| `http/<name>.conf` | The admin's http-level files ([below](#default-server-hostname-and-http-level-files)). |
 | `vhosts/<domain>.conf` | The domain's server blocks, rendered from the template of its mode, followed by the block of its cPanel service subdomains, if any (built-in `services.conf.tmpl`). |
 | `domains/<domain>/http-rewrite.conf` | Admin rewrite rules for HTTP (T-6). |
 | `domains/<domain>/http-include.conf` | Admin include for HTTP (T-6). |
@@ -50,6 +52,9 @@ the nginx documentation; the templates link the pages they rely on.
   PHP-FPM socket (M-9). If the domain selects an application template, it is
   included in place of the default `location /`
   ([Application templates](#application-templates-t-2)).
+- `default.conf.tmpl` and `hostname.conf.tmpl`: the default servers and the
+  server's own name
+  ([below](#default-server-hostname-and-http-level-files)).
 - `common.tmpl`: helper templates the others call: `listen`, `tls`,
   `firewall`, `firewall_http`, `cache`, `cache_http`, `site`,
   `modsecurity`, `media`, `media_nested`, `includes`, `proxy`, `limit`.
@@ -95,6 +100,9 @@ only ([install.md](install.md)).
 
 - A file named `<mode>.conf.tmpl` (`proxy`, `hybrid` or `nginx`) replaces the
   built-in template of that mode for every domain in that mode.
+- `default.conf.tmpl`, `hostname.conf.tmpl` and `http/<name>.conf` apply to
+  the whole server
+  ([below](#default-server-hostname-and-http-level-files)).
 - Other files with the `.conf.tmpl` suffix are an error; files with other
   suffixes are ignored.
 - Templates use Go [text/template](https://pkg.go.dev/text/template) syntax.
@@ -151,7 +159,8 @@ fngx templates remove NAME
 ```
 
 change the admin's templates in the recorded directory (`-templates DIR`
-names another). NAME is `<mode>.conf.tmpl` or `apps/<name>.conf`. A text
+names another). NAME is `<mode>.conf.tmpl`, `default.conf.tmpl`,
+`hostname.conf.tmpl`, `apps/<name>.conf` or `http/<name>.conf`. A text
 must be UTF-8 without NUL bytes, at most 256 KB, and accepted by the
 generator together with the other custom templates; it is then saved
 and every domain is rebuilt in the same operation, which reads the
@@ -175,7 +184,159 @@ puts the previous text back.
 The check before saving reads every file of the directory, as the
 generator does: a file put there by hand that the generator refuses (a
 wrong name such as `other.conf.tmpl`, or a syntax error) fails every
-change and every rebuild until it is fixed or removed by hand.
+change and every rebuild until it is fixed or removed by hand. The files
+of the next section are the exception.
+
+## Default server, hostname and http-level files
+
+These files of the templates directory apply to the whole server (customer
+decision 95). They are changed like the other templates, with `fngx
+templates` or in WHM.
+
+| Name | What it does |
+| --- | --- |
+| `default.conf.tmpl` | Replaces the [default servers](#default-servers): what a visitor gets for a name no domain has. |
+| `hostname.conf.tmpl` | Replaces the server blocks of [the server's own name](#cpanel-service-names-and-the-hostname-m-2). |
+| `http/<name>.conf` | An addition at the http level: a `map`, a `log_format`, a server block of your own. Plain nginx text, not a template. Included after fngx's own http-level files and before the domains, in the order of the names. |
+
+### Example: a landing page and error pages
+
+The example serves `/var/www/landings` for unknown names, over HTTP and
+HTTPS, and the pages `/403/`, `/404/` and `/503/` on the server's own name.
+The second part matters when Apache's `ErrorDocument` proxies to
+`http://<hostname>/404/`: nginx then answers it, and Apache does not call
+itself in a loop.
+
+1. Put the pages in place. nginx's workers must be able to read them:
+
+   ```
+   /var/www/landings/index.html
+   /var/www/landings/403/index.html
+   /var/www/landings/404/index.html
+   /var/www/landings/503/index.html
+   ```
+
+2. Save this as `default.conf.tmpl`:
+
+<!-- example: default.conf.tmpl -->
+
+```nginx
+{{- range .Servers}}
+server {
+    listen {{.Listen}}{{if .TLS}} ssl{{end}} default_server;
+{{- with .QUIC}}
+    listen {{.}} quic reuseport default_server;
+{{- end}}
+{{- if and .TLS (not $.Cert)}}
+    ssl_reject_handshake on;
+{{- else}}
+{{- if .TLS}}
+{{- template "tls" $.Cert}}
+{{- end}}
+    include firewall/server.conf;
+    root /var/www/landings;
+    index index.html;
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+{{- end}}
+}
+{{- end}}
+```
+
+3. Save this as `hostname.conf.tmpl`:
+
+<!-- example: hostname.conf.tmpl -->
+
+```nginx
+{{- range .Servers}}
+server {
+{{- template "listen" .}}
+    server_name {{$.Name}};
+{{- template "tls" .}}
+{{- template "firewall" .}}
+    location ~ ^/(403|404|503)/ {
+        root /var/www/landings;
+        index index.html;
+    }
+    location / {
+{{- template "proxy" .}}
+    }
+}
+{{- end}}
+```
+
+4. Apply both. Each command prints `applied`:
+
+   ```
+   fngx templates set default.conf.tmpl default.conf.tmpl
+   fngx templates set hostname.conf.tmpl hostname.conf.tmpl
+   ```
+
+5. Check. ADDRESS is an address of the server; the answers are the
+   landing page and the 404 page:
+
+   ```
+   curl -H 'Host: unknown.example' http://ADDRESS/
+   curl http://$(hostname)/404/
+   ```
+
+Things to know:
+
+- Over HTTPS the example shows the certificate of the server's own name,
+  so a browser warns before it opens the page of another name. To refuse
+  such connections, as the built-in template does, keep
+  `ssl_reject_handshake on` in the HTTPS blocks.
+- With this example unknown names no longer reach Apache. Names only Apache
+  knows, such as those of cPanel's certificate checks for service names
+  without a server block, need a `location` with `proxy_pass {{.Apache}}`
+  and `include snippets/proxy.conf`, as in the built-in template.
+- Serve the pages from disk. nginx resolves a host name in `proxy_pass
+  https://pages.example.com/` when it reads the configuration. While DNS
+  does not answer, every change fails, blocking a domain included.
+- Use the addresses of `.Servers`, not fixed ones: every address nginx
+  listens on needs a block with `default_server`, or nginx would answer
+  unknown names there with some domain's site. fngx refuses a template that
+  leaves one out.
+- Every server block needs `include firewall/server.conf` (the `firewall`
+  helper in `hostname.conf.tmpl`). The exception is a block that only
+  refuses HTTPS connections. fngx does not check the server blocks of
+  `http/<name>.conf`.
+
+### Variables
+
+`default.conf.tmpl` gets `render.DefaultsData`:
+
+| Variable | Type | Meaning |
+| --- | --- | --- |
+| `.Product` | Arg | Product name. |
+| `.Servers[]` | list | One default server per address and scheme. |
+| `.Servers[].TLS` | bool | HTTPS default server. |
+| `.Servers[].Listen` | Arg | `address:port`. |
+| `.Servers[].QUIC` | Arg or nil | Same address for `listen ... quic reuseport`. |
+| `.Servers[].Apache` | Arg or nil | Apache URL of an HTTP default server; for a dedicated address Apache on that address when Apache listens there. |
+| `.Servers[].Bind` | Arg or nil | `proxy_bind` address for `.Servers[].Apache`, set when it is a dedicated address. |
+| `.Cert` | object or nil | Certificate of the server's own name, for `{{template "tls" $.Cert}}`. |
+
+`hostname.conf.tmpl` gets `render.HostnameData`: `.Product`, `.Name` and
+`.Servers[]`, whose fields are those of `.Servers[]` of the
+[vhost templates](#variables-of-vhost-templates).
+
+### When a file is broken
+
+`fngx templates set` and WHM put the previous text back when nginx refuses
+the new one. A file broken by hand does not stop the changes of the domains
+either: nginx keeps the text that worked last, the change is applied, and
+its report has a warning:
+
+```
+template default.conf.tmpl cannot be used, nginx keeps its last working text: ...
+```
+
+With no earlier text the built-in template is used, and an http-level file
+is left out. The warning repeats until the file is fixed or removed. A file
+your text includes from elsewhere is not kept: when that one breaks, every
+change fails until it is fixed.
 
 ## Application templates (T-2)
 
@@ -483,7 +644,7 @@ Things to know when writing rules:
 ## Default servers
 
 For every address nginx listens on (the shared addresses and each dedicated
-address) the main file defines a default server
+address) `default.conf` defines a default server
 ([listen](https://nginx.org/en/docs/http/ngx_http_core_module.html#listen),
 [request processing](https://nginx.org/en/docs/http/request_processing.html)).
 
@@ -503,6 +664,8 @@ address) the main file defines a default server
 - The server's own name and cPanel's service subdomains have server blocks
   of their own ([below](#cpanel-service-names-and-the-hostname-m-2)); every
   other unknown name keeps the refusal.
+- The admin can replace all of this
+  ([Default server, hostname and http-level files](#default-server-hostname-and-http-level-files)).
 
 ## cPanel service names and the hostname (M-2)
 
@@ -863,13 +1026,8 @@ The main file is built-in only; its data is `render.MainData`.
 | `.Tuning[].Args[]` | list of Arg | Its parameters. |
 | `.SSLProtocols[]` | list of Arg | `ssl_protocols`. |
 | `.SSLCiphers` | Arg or nil | `ssl_ciphers` with security level 0, when the protocols include TLSv1 or TLSv1.1. |
-| `.Defaults[]` | list | One default server per address and scheme. |
-| `.Defaults[].TLS` | bool | HTTPS default server. |
-| `.Defaults[].Listen` | Arg | `address:port`. |
-| `.Defaults[].QUIC` | Arg or nil | Same address for `listen ... quic reuseport`. |
-| `.Defaults[].Apache` | Arg or nil | Apache URL of an HTTP default server: `.Apache`, or for a dedicated address Apache on that address when Apache listens there. |
-| `.Defaults[].Bind` | Arg or nil | `proxy_bind` address for `.Defaults[].Apache`, set when it is a dedicated address. |
-| `.Apache` | Arg or nil | Apache URL for the HTTP default servers of the shared addresses. |
+| `.Defaults` | Arg | Include path of `default.conf`, the [default servers](#default-servers). |
+| `.Inserts[]` | list of Arg | Include paths of the admin's http-level files, by name. |
 | `.Local[]` | list of Arg | Networks of this server, Apache's addresses included (M-6). |
 | `.Cloudflare[]` | list of Arg | Cloudflare networks Apache trusts (M-6). |
 | `.ModSecModule` | Arg or nil | ModSecurity module for `load_module`, while the server allows ModSecurity and a rule set is installed (S-1, S-3). |

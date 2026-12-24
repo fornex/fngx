@@ -143,3 +143,46 @@ func TestTemplateJob_U4(t *testing.T) {
 		t.Errorf("no dir: %v", err)
 	}
 }
+
+// Decision 95: a shared template nginx refuses does not fail the rebuild,
+// which keeps its live text; the change is put back all the same. A
+// domain that fails counts whatever its mode.
+func TestSharedTemplateChange(t *testing.T) {
+	c := newFakeCore(t)
+	ts := tmplstore.Store{Dir: t.TempDir()}
+	const name = "http/limits.conf"
+	good, bad := "# good\n", "bad;\n"
+	if _, err := ChangeTemplate(ctx, c, ts, name, TemplateVersion("", false), &good); err != nil {
+		t.Fatal(err)
+	}
+	c.kept = func() []pipeline.KeptTemplate {
+		out := []pipeline.KeptTemplate{{Name: "http/other.conf", Error: "broken before"}}
+		if got, _, _ := ts.Custom(name); got == bad {
+			out = append(out, pipeline.KeptTemplate{Name: name, Error: "unknown directive bad"})
+		}
+		return out
+	}
+	res, err := ChangeTemplate(ctx, c, ts, name, TemplateVersion(good, true), &bad)
+	if !errors.Is(err, ErrTemplateFailed) || !res.Reverted || !strings.Contains(err.Error(), "unknown directive bad") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got, _, _ := ts.Custom(name); got != good {
+		t.Errorf("not restored: %q", got)
+	}
+	// Another broken template does not stop the change of this one.
+	other := "# other\n"
+	if _, err := ChangeTemplate(ctx, c, ts, name, TemplateVersion(good, true), &other); err != nil {
+		t.Fatal(err)
+	}
+	c.kept = nil
+	builtin, _ := tmplstore.Builtin("default.conf.tmpl")
+	c.allFail = func() []model.Domain {
+		if _, ok, _ := ts.Custom("default.conf.tmpl"); ok {
+			return []model.Domain{"alice.example"}
+		}
+		return nil
+	}
+	if _, err := ChangeTemplate(ctx, c, ts, "default.conf.tmpl", TemplateVersion("", false), &builtin); !errors.Is(err, ErrTemplateFailed) {
+		t.Errorf("failing domain: %v", err)
+	}
+}

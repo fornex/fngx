@@ -249,6 +249,9 @@ type Report struct {
 	// Nothing: the target had nothing to apply (for example an account
 	// without domains, or only failed domains); the engine did not run.
 	Nothing bool `json:"nothing,omitempty"`
+	// KeptTemplates are the admin's shared templates that could not be
+	// used (decision 95); Warnings names them too.
+	KeptTemplates []KeptTemplate `json:"kept_templates,omitempty"`
 	// RollbackFailed: see OutcomeUnknown.
 	RollbackFailed bool `json:"rollback_failed,omitempty"`
 	// Registered are the domains Reconcile gave settings (M-4) before the
@@ -491,7 +494,10 @@ func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog
 		return o.finish(rep), nil
 	}
 
-	ares, aerr := p.cfg.Engine.Apply(ctx, ch)
+	ares, aerr := o.applyShared(r, ch, res.Broken, rep)
+	for _, k := range rep.KeptTemplates {
+		o.warn(fmt.Sprintf("template %s cannot be used, nginx keeps its last working text: %s", k.Name, k.Error))
+	}
 	if ares != nil {
 		rep.Tests = ares.Tests
 		for _, r := range ares.Rejected {

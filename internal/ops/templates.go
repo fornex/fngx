@@ -13,6 +13,7 @@ import (
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/model/store"
 	"github.com/fornex/fngx/internal/pipeline"
+	"github.com/fornex/fngx/internal/render"
 	"github.com/fornex/fngx/internal/tmplstore"
 )
 
@@ -26,8 +27,9 @@ func TemplateVersion(text string, custom bool) string {
 }
 
 // ErrTemplateFailed is wrapped when domains that applied before a
-// template change fail with it; the change is then undone.
-var ErrTemplateFailed = errors.New("the template change makes domains fail")
+// template change fail with it, or a shared template cannot be used; the
+// change is then undone.
+var ErrTemplateFailed = errors.New("the template cannot be used")
 
 // ErrTemplateUnchanged is returned for a queued change that changes
 // nothing.
@@ -48,7 +50,8 @@ const RevertTimeout = 10 * time.Minute
 // applied. ChangeTemplate therefore rebuilds once before the change to
 // learn which domains fail already; when the change makes other domains
 // fail at the render or nginx stage (for a mode template, domains of
-// that mode), it puts the previous file back with another rebuild and
+// that mode), or the pipeline cannot use a shared template and keeps its
+// live text (pipeline.Report.KeptTemplates), it puts the previous file back with another rebuild and
 // returns an error wrapping ErrTemplateFailed and pipeline.ErrNotApplied.
 // The rebuilds take the lock one after the other: a domain that starts
 // failing for another reason in between is counted against the template
@@ -99,13 +102,20 @@ func ChangeTemplate(ctx context.Context, c Core, ts tmplstore.Store, name, versi
 			broken = append(broken, string(d))
 		}
 	}
-	if len(broken) == 0 {
+	var why string
+	kept := slices.IndexFunc(res.Rebuild.KeptTemplates, func(k pipeline.KeptTemplate) bool { return k.Name == name })
+	switch {
+	case kept >= 0:
+		why = name + ": " + res.Rebuild.KeptTemplates[kept].Error
+	case len(broken) == 0:
 		return res, nil
-	}
-	slices.Sort(broken)
-	first := broken[0] + ": " + failed[model.Domain(broken[0])]
-	if len(broken) > 10 {
-		broken = append(broken[:10], fmt.Sprintf("and %d more", len(broken)-10))
+	default:
+		slices.Sort(broken)
+		first := broken[0] + ": " + failed[model.Domain(broken[0])]
+		if len(broken) > 10 {
+			broken = append(broken[:10], fmt.Sprintf("and %d more", len(broken)-10))
+		}
+		why = fmt.Sprintf("%s (%s)", strings.Join(broken, ", "), first)
 	}
 	// The file goes back even when the job is being stopped: a text
 	// nginx refuses must not stay.
@@ -129,7 +139,7 @@ func ChangeTemplate(ctx context.Context, c Core, ts tmplstore.Store, name, versi
 	if back != nil && back.Rebuild != nil && res.Reverted {
 		res.Rebuild = back.Rebuild
 	}
-	err = fmt.Errorf("%w: %w: %s (%s)", pipeline.ErrNotApplied, ErrTemplateFailed, strings.Join(broken, ", "), first)
+	err = fmt.Errorf("%w: %w: %s", pipeline.ErrNotApplied, ErrTemplateFailed, why)
 	switch {
 	case berr != nil:
 		err = errors.Join(err, fmt.Errorf("putting the previous template back: %w", berr))
@@ -176,12 +186,13 @@ func failedDomains(rep *pipeline.Report, name string) map[model.Domain]string {
 	if rep == nil {
 		return out
 	}
-	mode, isMode := strings.CutSuffix(name, ".conf.tmpl")
+	mode := strings.TrimSuffix(name, render.TemplateExt)
+	kind, _ := tmplstore.ParseName(name)
 	for _, d := range rep.Domains {
 		if d.Stage != pipeline.StageRender && d.Stage != pipeline.StageNginx {
 			continue
 		}
-		if isMode && d.Mode != "" && string(d.Mode) != mode {
+		if kind == tmplstore.KindMode && d.Mode != "" && string(d.Mode) != mode {
 			continue
 		}
 		if d.Outcome != pipeline.OutcomeApplied && d.Outcome != pipeline.OutcomeRemoved {

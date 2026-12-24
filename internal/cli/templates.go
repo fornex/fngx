@@ -24,7 +24,9 @@ func templatesUsage(w io.Writer) {
   %[1]s templates remove NAME [options]
 
 Lists, shows, replaces or removes the admin's own templates (T-3, U-4).
-NAME is <mode>.conf.tmpl (proxy, hybrid or nginx) or apps/<name>.conf.
+NAME is <mode>.conf.tmpl (proxy, hybrid or nginx), default.conf.tmpl
+(the default servers), hostname.conf.tmpl (the server's own name),
+apps/<name>.conf, or http/<name>.conf (an http-level file, no built-in).
 show prints the template in use, or with -builtin the built-in one, to
 copy as a starting point. set checks the text with the generator, saves
 it and rebuilds every domain; remove goes back to the built-in template.

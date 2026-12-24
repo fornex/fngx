@@ -522,7 +522,10 @@ port 80 (after `disable` or `uninstall`, or after removing another nginx)
 each 404 becomes a request to Apache, which answers 404 again, and so on
 until every Apache worker waits for itself and no site answers. On the
 test server this also happened with this plugin's nginx in front, since
-nginx passes the hostname to Apache. Serve such error pages from a local
+nginx passes the hostname to Apache. While this plugin's nginx is in front,
+your own `hostname.conf.tmpl` can answer these URLs
+([templates.md](templates.md#example-a-landing-page-and-error-pages)); after
+`disable` or `uninstall` the loop comes back. To rule it out, serve such error pages from a local
 file (`ErrorDocument 404 /404.html`) or from another host.
 
 ## Service and monitoring
