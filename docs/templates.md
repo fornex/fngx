@@ -333,10 +333,20 @@ its report has a warning:
 template default.conf.tmpl cannot be used, nginx keeps its last working text: ...
 ```
 
-With no earlier text the built-in template is used, and an http-level file
-is left out. The warning repeats until the file is fixed or removed. A file
-your text includes from elsewhere is not kept: when that one breaks, every
-change fails until it is fixed.
+The same happens when you delete an http-level file the rest of the
+configuration still needs.
+
+nginx can also accept the file in `nginx -t` and then fail to reload with
+it, for example because another program holds a port the file listens on.
+The change is applied in this case too, but every change takes 5 minutes
+longer until the file is fixed: that is how long fngx waits for the reload.
+A client's change in cPanel is refused, since cPanel waits 4 minutes.
+
+With no earlier text, or when nginx refuses that one too, the built-in
+template is used, and an http-level file is left out; the warning says so.
+It repeats until the file is fixed or removed, or a deleted file is put
+back. A file your text includes from elsewhere is not kept: when that one
+breaks, every change fails until it is fixed.
 
 ## Application templates (T-2)
 

@@ -50,9 +50,9 @@ const RevertTimeout = 10 * time.Minute
 // applied. ChangeTemplate therefore rebuilds once before the change to
 // learn which domains fail already; when the change makes other domains
 // fail at the render or nginx stage (for a mode template, domains of
-// that mode), or the pipeline cannot use a shared template and keeps its
-// live text (pipeline.Report.KeptTemplates), it puts the previous file back with another rebuild and
-// returns an error wrapping ErrTemplateFailed and pipeline.ErrNotApplied.
+// that mode), or the pipeline cannot use a shared template
+// (pipeline.Report.KeptTemplates), it puts the previous file back with
+// another rebuild and returns an error wrapping ErrTemplateFailed and pipeline.ErrNotApplied.
 // The rebuilds take the lock one after the other: a domain that starts
 // failing for another reason in between is counted against the template
 // (docs/templates.md).

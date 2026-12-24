@@ -496,7 +496,7 @@ func (p *Pipeline) rebuild(ctx context.Context, t Target, rep *Report, log *slog
 
 	ares, aerr := o.applyShared(r, ch, res.Broken, rep)
 	for _, k := range rep.KeptTemplates {
-		o.warn(fmt.Sprintf("template %s cannot be used, nginx keeps its last working text: %s", k.Name, k.Error))
+		o.warn(o.keptWarning(k))
 	}
 	if ares != nil {
 		rep.Tests = ares.Tests

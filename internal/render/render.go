@@ -44,8 +44,10 @@ type Config struct {
 	// the built-in ones, for example os.DirFS("/etc/<product>/templates").
 	// A file named <mode>.conf.tmpl replaces the built-in template of that
 	// mode; a file apps/<name>.conf is an application template (T-2, T-3)
-	// that replaces the built-in one of that name or adds a new one. nil
-	// means built-in templates only.
+	// that replaces the built-in one of that name or adds a new one.
+	// default.conf.tmpl and hostname.conf.tmpl replace the default servers
+	// and the server's own name, and http/<name>.conf is an http-level file
+	// (decision 95). nil means built-in templates only.
 	Custom fs.FS
 }
 

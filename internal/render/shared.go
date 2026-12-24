@@ -18,8 +18,8 @@ import (
 )
 
 // Shared templates (decision 95, docs/templates.md "Default server,
-// hostname and http-level files"): the admin's texts that become files shared
-// by all domains. A broken one must not stop the changes of the domains,
+// hostname and http-level files"): the admin's texts that become files
+// shared by all domains. A broken one must not stop the changes of the domains,
 // blocking above all (U-14, U-16), so it is reported instead of failing
 // the generator, and the caller chooses what replaces it
 // (Server.KeepShared).
@@ -89,7 +89,7 @@ func readInserts(fsys fs.FS) (map[string]insert, error) {
 		return out, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("render: http inserts: %w", err)
+		return nil, fmt.Errorf("render: http-level files: %w", err)
 	}
 	for _, e := range entries {
 		base, ok := strings.CutSuffix(e.Name(), AppExt)
@@ -141,6 +141,12 @@ func (r *Renderer) sharedFiles(s *Server) (files []apply.File, broken []Template
 	names := make([]string, 0, len(r.inserts))
 	for n := range r.inserts {
 		names = append(names, n)
+	}
+	// A removed file that the rest of the configuration still needs.
+	for n := range s.KeepShared {
+		if _, ok := r.inserts[n]; !ok && strings.HasPrefix(n, InsertsDir+"/") {
+			names = append(names, n)
+		}
 	}
 	slices.Sort(names)
 	for _, n := range names {

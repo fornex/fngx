@@ -24,10 +24,11 @@ type KeptTemplate struct {
 }
 
 // applyShared applies ch. A shared template of the admin's that does not
-// render, or that nginx refuses, must not stop the change, which may block
-// a domain (U-14, U-16): its live text is kept, with a warning. When that
-// does not make nginx accept the change either, the templates are not the
-// cause, and the first error is returned.
+// render, or that nginx refuses in the test or at the reload, must not stop
+// the change, which may block a domain (U-14, U-16): its live text is kept,
+// with a warning, and when nginx refuses that one too, the built-in one.
+// When that does not make nginx accept the change either, the templates are
+// not the cause, and the first error is returned.
 func (o *op) applyShared(r *render.Renderer, ch apply.Change, broken []render.TemplateError, rep *Report) (*apply.Result, error) {
 	for _, b := range broken {
 		if err := o.keepShared(b.Name); err != nil {
@@ -47,8 +48,8 @@ func (o *op) applyShared(r *render.Renderer, ch apply.Change, broken []render.Te
 			ch.Common = common
 		}
 		res, err := o.p.cfg.Engine.Apply(o.ctx, ch)
-		var te *apply.TestError
-		if !errors.As(err, &te) || errors.Is(err, apply.ErrTestBudget) {
+		output, retry := refusal(err)
+		if !retry || o.ctx.Err() != nil {
 			if err == nil || errors.Is(err, apply.ErrNoChange) {
 				rep.KeptTemplates = append(rep.KeptTemplates, refused...)
 			}
@@ -57,20 +58,68 @@ func (o *op) applyShared(r *render.Renderer, ch apply.Change, broken []render.Te
 		if firstErr == nil {
 			firstRes, firstErr = res, err
 		}
-		suspects, serr := o.suspectShared(r, ch.Common, te.Output)
+		suspects, serr := o.suspectShared(r, ch.Common, output)
 		if serr != nil {
 			return nil, serr
 		}
 		if len(suspects) == 0 {
+			if o.dropKept(output) {
+				continue
+			}
 			return firstRes, firstErr
 		}
-		for _, n := range suspects {
-			if err := o.keepShared(n); err != nil {
+		for _, k := range suspects {
+			if err := o.keepShared(k.Name); err != nil {
 				return nil, err
 			}
-			refused = append(refused, KeptTemplate{n, strings.TrimSpace(te.Output)})
+			refused = append(refused, k)
 		}
 	}
+}
+
+// refusal returns what nginx said when it refused a set and the previous
+// one is live, so that another one can be tried.
+func refusal(err error) (output string, ok bool) {
+	var te *apply.TestError
+	if errors.As(err, &te) && !errors.Is(err, apply.ErrTestBudget) {
+		return te.Output, true
+	}
+	// nginx -t does not open every port the way the running nginx does, so
+	// a server block can pass the test and fail the reload.
+	var re *apply.ReloadError
+	if errors.As(err, &re) && re.RolledBack {
+		return strings.TrimSpace(re.Output + "\n" + re.Err.Error()), true
+	}
+	return "", false
+}
+
+// dropKept makes the generator use the built-in text instead of the kept
+// live ones: of those nginx names in its output, or of all when it names
+// none. It reports whether there was any.
+func (o *op) dropKept(output string) bool {
+	var kept, named []string
+	for n, text := range o.rsrv.KeepShared {
+		if text == nil {
+			continue
+		}
+		kept = append(kept, n)
+		if blames(output, n) {
+			named = append(named, n)
+		}
+	}
+	if len(named) > 0 {
+		kept = named
+	}
+	for _, n := range kept {
+		o.rsrv.KeepShared[n] = nil
+	}
+	return len(kept) > 0
+}
+
+// blames reports whether nginx's output names the file of the shared
+// template name.
+func blames(output, name string) bool {
+	return strings.Contains(output, " "+render.SharedPath(name)+":")
 }
 
 // keepShared makes the generator use the live text of the shared template
@@ -87,15 +136,29 @@ func (o *op) keepShared(name string) error {
 	return nil
 }
 
+// keptWarning is the warning about a template that could not be used.
+func (o *op) keptWarning(k KeptTemplate) string {
+	used := "nginx keeps its last working text"
+	if o.rsrv.KeepShared[k.Name] == nil {
+		used = "the built-in one is used"
+		if strings.HasPrefix(k.Name, render.InsertsDir+"/") {
+			used = "it is left out"
+		}
+	}
+	return fmt.Sprintf("template %s cannot be used, %s: %s", k.Name, used, k.Error)
+}
+
 // suspectShared returns the admin's shared templates that this change
-// would make different from the live ones: those nginx names in its
-// output, or all of them when it names none.
-func (o *op) suspectShared(r *render.Renderer, common []apply.File, output string) ([]string, error) {
+// would make different from the live ones, with nginx's output as the
+// error: those it names, or all of them, removed http-level files
+// included, when it names none.
+func (o *op) suspectShared(r *render.Renderer, common []apply.File, output string) ([]KeptTemplate, error) {
 	text := make(map[string][]byte, len(common))
 	for _, f := range common {
 		text[f.Path] = f.Data
 	}
-	var changed, named []string
+	output = strings.TrimSpace(output)
+	var changed, named []KeptTemplate
 	for _, n := range r.SharedTemplates() {
 		p := render.SharedPath(n)
 		data, used := text[p]
@@ -109,23 +172,54 @@ func (o *op) suspectShared(r *render.Renderer, common []apply.File, output strin
 		if live != nil && bytes.Equal(live, data) {
 			continue
 		}
-		changed = append(changed, n)
-		if strings.Contains(output, " "+p+":") {
-			named = append(named, n)
+		changed = append(changed, KeptTemplate{n, output})
+		if blames(output, n) {
+			named = append(named, KeptTemplate{n, output})
 		}
 	}
 	if len(named) > 0 {
 		return named, nil
 	}
+	entries, err := os.ReadDir(o.livePath(render.InsertsDir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("live http-level files: %w", err)
+	}
+	for _, e := range entries {
+		n := render.InsertsDir + "/" + e.Name()
+		if _, kept := o.rsrv.KeepShared[n]; kept || text[n] != nil {
+			continue
+		}
+		live, err := o.liveFile(n)
+		if err != nil {
+			return nil, err
+		}
+		if live != nil {
+			changed = append(changed, KeptTemplate{n, "the file was removed, but nginx refuses the configuration without it: " + output})
+		}
+	}
 	return changed, nil
 }
 
-// liveFile reads a file of the live set; nil when it has none.
+// livePath returns the path of a file of the live set.
+func (o *op) livePath(p string) string {
+	return filepath.Join(filepath.Dir(o.p.cfg.Engine.LiveConf()), filepath.FromSlash(p))
+}
+
+// liveFile reads a common file of the live set; nil when nginx does not
+// use one. A change of single domains leaves files on disk that the main
+// file no longer includes (apply.Change.Full), so that is what decides.
 func (o *op) liveFile(p string) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(o.p.cfg.Engine.LiveConf()), filepath.FromSlash(p)))
+	mainText, err := os.ReadFile(o.p.cfg.Engine.LiveConf())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, fmt.Errorf("live file: %w", err)
+	}
+	if !bytes.Contains(mainText, []byte("include "+p+";")) {
+		return nil, nil
+	}
+	data, err := os.ReadFile(o.livePath(p))
 	if err != nil {
 		return nil, fmt.Errorf("live file: %w", err)
 	}

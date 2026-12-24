@@ -7,8 +7,9 @@
 // the generator needs; filling them from cPanel data (A-1) is the job of the
 // cPanel adapter. The output is an apply.Change for internal/apply:
 //
-//	nginx.conf                  main file: pid, logs, default servers,
-//	                            "include vhosts/*.conf"
+//	nginx.conf                  main file: pid, logs, "include vhosts/*.conf"
+//	default.conf                default servers (decision 95)
+//	http/<name>.conf            the admin's http-level files, if any
 //	hostname.conf               the server's own name, to Apache (M-2)
 //	snippets/proxy.conf         request headers for Apache (M-6)
 //	snippets/fastcgi.conf       FastCGI parameters for PHP-FPM (M-9)
@@ -26,7 +27,8 @@
 //
 // Each mode has a vhost template written for this project from the nginx
 // documentation (links are in the templates). The admin can replace any of
-// them with an own template in a separate directory (T-3). Templates are Go
+// them, the default servers and the server of the hostname with an own
+// template in a separate directory (T-3, decision 95). Templates are Go
 // text/template files; the data they receive and the helper functions are
 // described in docs/templates.md (T-5).
 //

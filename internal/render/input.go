@@ -139,7 +139,7 @@ type Server struct {
 	// KeepShared replaces the admin's shared templates (decision 95), by
 	// name, with these generated texts; nil stands for the built-in
 	// template, or for no file for an http-level one. The pipeline sets it
-	// when nginx refuses a template.
+	// when nginx refuses a template, or the set without a removed file.
 	KeepShared map[string][]byte
 }
 

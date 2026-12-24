@@ -4,6 +4,7 @@ package pipeline_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -40,16 +41,10 @@ func TestBrokenSharedTemplateKept(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
 			dir := filepath.Join(e.dir, "templates")
-			write := func(n, text string) {
-				t.Helper()
-				p := filepath.Join(dir, n)
-				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-					t.Fatal(err)
-				}
+			if err := os.MkdirAll(filepath.Join(dir, "http"), 0o700); err != nil {
+				t.Fatal(err)
 			}
+			write := func(n, text string) { t.Helper(); writeTemplate(t, dir, n, text) }
 			src := baseFixture().source(t)
 			load := func() (*render.Renderer, error) { return render.New(render.Config{Custom: os.DirFS(dir)}) }
 			for n, text := range good {
@@ -142,4 +137,175 @@ type brokenApps struct{ pipeline.Extras }
 
 func (brokenApps) AppTemplates(context.Context) (map[model.TemplateName]string, error) {
 	return map[model.TemplateName]string{"bad": "BROKEN;\n"}, nil
+}
+
+// sharedEnv applies the given admin's templates and returns the pipeline
+// and the directory they are in.
+func sharedEnv(t *testing.T, e *env, templates map[string]string) (*pipeline.Pipeline, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "http"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for n, text := range templates {
+		writeTemplate(t, dir, n, text)
+	}
+	load := func() (*render.Renderer, error) { return render.New(render.Config{Custom: os.DirFS(dir)}) }
+	r, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := baseFixture().source(t)
+	p, err := pipeline.New(pipeline.Config{
+		Store: e.store, Source: src, Extras: src, Renderer: r, Server: render.DefaultServer(),
+		Engine: e.engine, Logger: slog.New(slog.DiscardHandler), Reload: load,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := p.Rebuild(context.Background(), pipeline.Target{All: true})
+	if err != nil || !rep.OK() || len(rep.KeptTemplates) > 0 {
+		t.Fatalf("first: %+v %v", rep, err)
+	}
+	return p, dir
+}
+
+func writeTemplate(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// blockKept blocks b.test and checks that it is blocked, with one warning
+// that contains each of want.
+func blockKept(t *testing.T, e *env, p *pipeline.Pipeline, want ...string) {
+	t.Helper()
+	res, err := p.Change(context.Background(), pipeline.Target{Domains: []model.Domain{"b.test"}},
+		func(st *store.Store) (func(*store.Store) error, error) {
+			d, err := st.LoadDomain("b.test")
+			if err != nil {
+				return nil, err
+			}
+			d.Blocked = new(true)
+			return func(*store.Store) error { return nil }, st.SaveDomain("b.test", d)
+		})
+	if err != nil {
+		t.Fatalf("block: %+v %v", res, err)
+	}
+	if !strings.Contains(e.liveFile("vhosts/b.test.conf"), "return 444") {
+		t.Error("the domain is not blocked")
+	}
+	if len(res.Rebuild.KeptTemplates) != 1 {
+		t.Errorf("kept: %+v", res.Rebuild.KeptTemplates)
+	}
+	warnings := strings.Join(res.Rebuild.Warnings, "\n")
+	for _, w := range want {
+		if !strings.Contains(warnings, w) {
+			t.Errorf("no %q in the warnings %q", w, warnings)
+		}
+	}
+}
+
+// Decision 95, U-14, U-16: an http-level file that passes nginx -t and
+// makes the reload fail does not stop the blocking of a domain.
+func TestSharedTemplateReloadFails(t *testing.T) {
+	e := newEnv(t)
+	p, dir := sharedEnv(t, e, map[string]string{"http/a.conf": "# a\n"})
+	e.nginx.running = true
+	e.nginx.onReload = func() {
+		e.nginx.reloadErr = nil
+		if strings.Contains(e.liveFile("http/a.conf"), "BUSY") {
+			e.nginx.reloadErr = errors.New("started no new worker processes")
+		}
+	}
+	writeTemplate(t, dir, "http/a.conf", "BUSY;\n")
+	blockKept(t, e, p, "http/a.conf", "last working text", "no new worker processes")
+	if got := e.liveFile("http/a.conf"); got != "# a\n" {
+		t.Errorf("http/a.conf: %q", got)
+	}
+}
+
+// Decision 95: a removed http-level file the configuration still needs
+// stays, with a warning; one nothing needs goes.
+func TestSharedTemplateRemoved(t *testing.T) {
+	e := newEnv(t)
+	p, dir := sharedEnv(t, e, map[string]string{"http/a.conf": "# a\n", "http/b.conf": "# b\n"})
+	if err := os.Remove(filepath.Join(dir, "http/b.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := p.Rebuild(context.Background(), pipeline.Target{All: true}); err != nil || len(rep.KeptTemplates) > 0 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if strings.Contains(e.liveFile("nginx.conf"), "http/b.conf") {
+		t.Error("the removed file is still included")
+	}
+	e.nginx.refuse = func(set string) string {
+		if !strings.Contains(readFile(filepath.Join(set, "nginx.conf")), "include http/a.conf;") {
+			return `nginx: [emerg] zero size shared memory zone "mine"`
+		}
+		return ""
+	}
+	if err := os.Remove(filepath.Join(dir, "http/a.conf")); err != nil {
+		t.Fatal(err)
+	}
+	blockKept(t, e, p, "http/a.conf", "was removed", "zero size")
+	if !strings.Contains(e.liveFile("nginx.conf"), "include http/a.conf;") {
+		t.Error("the needed file is gone")
+	}
+}
+
+// Decision 95: when nginx refuses the last working text as well, the
+// built-in one is used.
+func TestSharedTemplateLiveRefused(t *testing.T) {
+	builtin, err := render.Builtin(render.DefaultTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	p, dir := sharedEnv(t, e, map[string]string{render.DefaultTemplate: "# landing\n" + string(builtin), "http/a.conf": "# a\n"})
+	e.nginx.refuse = func(set string) string {
+		if strings.Contains(readFile(filepath.Join(set, "default.conf")), "# landing") {
+			return "nginx: [emerg] cannot load certificate"
+		}
+		return ""
+	}
+	writeTemplate(t, dir, render.DefaultTemplate, "# landing 2\n"+string(builtin))
+	blockKept(t, e, p, render.DefaultTemplate, "the built-in one is used")
+	if got := e.liveFile("default.conf"); !strings.HasPrefix(got, "# Generated") {
+		t.Errorf("default.conf:\n%s", got)
+	}
+	if !strings.Contains(e.liveFile("nginx.conf"), "include http/a.conf;") {
+		t.Error("the other file is gone")
+	}
+}
+
+// Decision 95: the change of one domain leaves a removed file on disk,
+// which nginx no longer uses; it is not a last working text.
+func TestSharedTemplateStaleFile(t *testing.T) {
+	e := newEnv(t)
+	p, dir := sharedEnv(t, e, map[string]string{"http/a.conf": "# a\n"})
+	file := filepath.Join(dir, "http/a.conf")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	one := pipeline.Target{Domains: []model.Domain{"a.test"}}
+	if rep, err := p.Rebuild(context.Background(), one); err != nil || len(rep.KeptTemplates) > 0 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if e.liveFile("http/a.conf") != "# a\n" || strings.Contains(e.liveFile("nginx.conf"), "http/a.conf") {
+		t.Fatal("the test needs the unused file in the live set")
+	}
+	// The same text comes back, and now nginx refuses it.
+	e.nginx.refuse = func(set string) string {
+		if strings.Contains(readFile(filepath.Join(set, "nginx.conf")), "include http/a.conf;") {
+			return "nginx: [emerg] refused"
+		}
+		return ""
+	}
+	writeTemplate(t, dir, "http/a.conf", "# a\n")
+	blockKept(t, e, p, "http/a.conf", "it is left out")
+	if strings.Contains(e.liveFile("nginx.conf"), "http/a.conf") {
+		t.Error("the unused text is taken for the last working one")
+	}
 }
