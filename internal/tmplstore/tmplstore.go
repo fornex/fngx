@@ -3,7 +3,9 @@
 // Package tmplstore keeps the admin's own templates (T-3, U-4) in the
 // custom template directory: "<mode>.conf.tmpl" replaces the built-in
 // template of a mode, "apps/<name>.conf" replaces or adds an application
-// template (docs/templates.md). The texts are trusted admin input; Check
+// template (docs/templates.md), "default.conf.tmpl" and
+// "hostname.conf.tmpl" replace the default servers and the server's own
+// name, and "http/<name>.conf" is an http-level file (decision 95). The texts are trusted admin input; Check
 // parses them with the generator before they are saved, and the rebuild
 // that applies them runs nginx -t (T-9, A-5).
 package tmplstore
@@ -31,6 +33,10 @@ const MaxSize = 256 << 10
 const (
 	KindMode = "mode"
 	KindApp  = "app"
+	// KindServer is a server block shared by all domains, KindHTTP an
+	// http-level file (decision 95).
+	KindServer = "server"
+	KindHTTP   = "http"
 )
 
 // appsDir is the directory of application templates in the custom
@@ -39,7 +45,8 @@ const appsDir = "apps"
 
 // Template is one template a page lists.
 type Template struct {
-	// Name is "<mode>.conf.tmpl" or "apps/<name>.conf".
+	// Name is "<mode>.conf.tmpl", "default.conf.tmpl",
+	// "hostname.conf.tmpl", "apps/<name>.conf" or "http/<name>.conf".
 	Name string
 	Kind string
 	// Builtin: the program has a template of this name; Custom: the
@@ -58,14 +65,19 @@ func ParseName(name string) (kind string, err error) {
 			return KindMode, nil
 		}
 	}
-	if app, ok := strings.CutPrefix(name, appsDir+"/"); ok {
-		if n, ok := strings.CutSuffix(app, render.AppExt); ok {
+	if name == render.DefaultTemplate || name == render.HostnameTemplate {
+		return KindServer, nil
+	}
+	dir, file := path.Split(name)
+	if kind := map[string]string{appsDir + "/": KindApp, render.InsertsDir + "/": KindHTTP}[dir]; kind != "" {
+		if n, ok := strings.CutSuffix(file, render.AppExt); ok {
 			if tn, err := model.ParseTemplateName(n); err == nil && tn != model.TemplateNone {
-				return KindApp, nil
+				return kind, nil
 			}
 		}
 	}
-	return "", fmt.Errorf("%w: %q: want <mode>%s or %s/<name>%s", ErrName, name, render.TemplateExt, appsDir, render.AppExt)
+	return "", fmt.Errorf("%w: %q: want <mode>%s, %s, %s, %s/<name>%s or %s/<name>%s", ErrName, name, render.TemplateExt,
+		render.DefaultTemplate, render.HostnameTemplate, appsDir, render.AppExt, render.InsertsDir, render.AppExt)
 }
 
 // Builtin returns the built-in text of name; ok is false when the program
@@ -126,8 +138,9 @@ func (s Store) Custom(name string) (text string, ok bool, err error) {
 	return string(data), true, nil
 }
 
-// List returns the templates of the modes, then the application
-// templates by name: the built-in ones and the admin's.
+// List returns the templates of the modes, of the default servers and of
+// the server's own name, then the application templates by name, the
+// built-in ones and the admin's, then the http-level files.
 func (s Store) List() ([]Template, error) {
 	var out []Template
 	custom, err := s.names()
@@ -137,6 +150,9 @@ func (s Store) List() ([]Template, error) {
 	for _, m := range []model.Mode{model.ModeProxy, model.ModeHybrid, model.ModeNginx} {
 		name := string(m) + render.TemplateExt
 		out = append(out, Template{Name: name, Kind: KindMode, Builtin: true, Custom: slices.Contains(custom, name)})
+	}
+	for _, name := range []string{render.DefaultTemplate, render.HostnameTemplate} {
+		out = append(out, Template{Name: name, Kind: KindServer, Builtin: true, Custom: slices.Contains(custom, name)})
 	}
 	r, err := render.New(render.Config{})
 	if err != nil {
@@ -156,6 +172,12 @@ func (s Store) List() ([]Template, error) {
 		_, builtin := Builtin(n)
 		out = append(out, Template{Name: n, Kind: KindApp, Builtin: builtin, Custom: slices.Contains(custom, n)})
 	}
+	slices.Sort(custom)
+	for _, n := range custom {
+		if k, _ := ParseName(n); k == KindHTTP {
+			out = append(out, Template{Name: n, Kind: KindHTTP, Custom: true})
+		}
+	}
 	return out, nil
 }
 
@@ -166,7 +188,7 @@ func (s Store) names() ([]string, error) {
 		return nil, nil
 	}
 	var out []string
-	for _, dir := range []string{".", appsDir} {
+	for _, dir := range []string{".", appsDir, render.InsertsDir} {
 		entries, err := os.ReadDir(filepath.Join(s.Dir, dir))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -227,10 +249,11 @@ func (s Store) Check(name, text string) error {
 		}
 	}
 	overlay[name] = &fstest.MapFile{Data: []byte(text)}
-	if _, err := render.New(render.Config{Custom: overlay}); err != nil {
+	r, err := render.New(render.Config{Custom: overlay})
+	if err != nil {
 		return err
 	}
-	return nil
+	return r.SharedError(name)
 }
 
 // Save writes text as the admin's template name, replacing the file

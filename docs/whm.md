@@ -281,13 +281,15 @@ entries.
 
 ## Templates (U-4)
 
-The page lists the templates of the three modes and the application
-templates, with which are built-in and which are the admin's own
+The page lists the templates of the three modes, of the default servers
+and of the server's own name, the application templates and the admin's
+http-level files, with which are built-in and which are the admin's own
 ([templates.md](templates.md)). A template's page shows its text in an
 editor: the admin's text, or a copy of the built-in one to start from;
 when the admin's text replaces a built-in one, the built-in text is shown
 below it and can be copied into the editor. A new application template
-starts empty or from a copy of a built-in one (customer decision 60).
+starts empty or from a copy of a built-in one (customer decision 60). A new
+http-level file is made with the same form (customer decision 95).
 
 **Save** (the editor) and **Upload** (a file of at most 256 KB) check
 the text with the generator first: a text it refuses is not queued, and

@@ -136,6 +136,11 @@ type Server struct {
 	// apps/<name>.conf, included by nginx-mode domains that select it.
 	// The text is trusted admin input.
 	AppTemplates map[model.TemplateName]string
+	// KeepShared replaces the admin's shared templates (decision 95), by
+	// name, with these generated texts; nil stands for the built-in
+	// template, or for no file for an http-level one. The pipeline sets it
+	// when nginx refuses a template, or the set without a removed file.
+	KeepShared map[string][]byte
 }
 
 // Apache describes where Apache listens after it is moved to local ports

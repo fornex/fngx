@@ -240,6 +240,10 @@ What clients see: [user-guide.md](user-guide.md).
   or it is refused. When it makes domains fail, the previous text is put
   back. The WHM page **Templates** has an editor for the same files.
   Variables and rules: [templates.md](templates.md#custom-templates-t-3).
+- **A landing page** for names no domain has, **error pages** on the
+  server's own name, and additions at nginx's http level are templates too:
+  `default.conf.tmpl`, `hostname.conf.tmpl` and `http/NAME.conf`. A ready
+  example: [templates.md](templates.md#default-server-hostname-and-http-level-files).
 
 ## Move from Cpnginx
 
@@ -351,7 +355,9 @@ message with the file and line. Usual causes:
 - a missing certificate file or a PHP version that is not set up
   (`fngx php add VERSION`);
 - a file put into the templates directory by hand that the generator
-  refuses: it fails every rebuild until you fix or remove it.
+  refuses: it fails every rebuild until you fix or remove it. For
+  `default.conf.tmpl`, `hostname.conf.tmpl` and `http/NAME.conf` the
+  rebuild only warns, and nginx keeps their last working text.
 
 Then `fngx rebuild domain example.com`, or `fngx rebuild all`.
 

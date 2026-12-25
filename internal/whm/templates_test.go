@@ -189,3 +189,17 @@ func TestTemplatesNoDir_U4(t *testing.T) {
 		t.Errorf("acl: %d", w.Code)
 	}
 }
+
+// Decision 95: the page lists the shared templates and makes a new
+// http-level file.
+func TestSharedTemplatesPage(t *testing.T) {
+	r := newRig(t)
+	ts := withTemplates(t, r)
+	if err := ts.Save("http/limits.conf", "# mine\n"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, r.get("page=templates").Body.String(), "<code>default.conf.tmpl</code>", "<code>hostname.conf.tmpl</code>", "<code>http/limits.conf</code>")
+	mustContain(t, r.get("page=templates&name=http/limits.conf").Body.String(), "# mine", "nginx no longer includes it")
+	mustContain(t, r.get("page=templates&new=maps&kind=http").Body.String(), `value="http/maps.conf"`)
+	mustContain(t, r.get("page=templates&new=shop&kind=app").Body.String(), `value="apps/shop.conf"`)
+}

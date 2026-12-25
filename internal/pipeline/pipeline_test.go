@@ -42,6 +42,9 @@ type fakeNginx struct {
 	failReloads int
 	// onReload, when set, runs at the start of every reload.
 	onReload func()
+	// refuse, when set, returns an error message of the test for the set in
+	// dir, or "".
+	refuse func(dir string) string
 }
 
 func (f *fakeNginx) Test(_ context.Context, conf string) (string, error) {
@@ -67,6 +70,11 @@ func (f *fakeNginx) Test(_ context.Context, conf string) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	if f.refuse != nil {
+		if msg := f.refuse(filepath.Dir(conf)); msg != "" {
+			out = append(out, msg)
+		}
 	}
 	if len(out) > 0 {
 		return strings.Join(out, "\n") + "\nnginx: configuration file " + conf + " test failed\n",

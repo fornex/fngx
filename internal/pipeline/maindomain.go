@@ -116,12 +116,17 @@ func loadNames(path string) (map[model.User]accountNames, error) {
 }
 
 func saveNames(path string, accounts map[model.User]accountNames) error {
-	data, err := json.MarshalIndent(namesFile{Accounts: accounts}, "", "  ")
+	return writeRecord(path, namesFile{Accounts: accounts})
+}
+
+// writeRecord replaces the file path with v as JSON.
+func writeRecord(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-names-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-record-*")
 	if err != nil {
 		return err
 	}

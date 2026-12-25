@@ -128,6 +128,11 @@ When a domain already has settings in the plugin, the migration replaces
 them and says so, except a block or request limit set by the billing
 (U-14), which stays.
 
+The migration does not read nginx files outside these directories, such as
+a landing page in `/usr/local/nginx/conf/conf.d/000_default.conf`. Move it by
+hand into `default.conf.tmpl` and `hostname.conf.tmpl`
+([example](templates.md#example-a-landing-page-and-error-pages)).
+
 ## What is read
 
 The formats were observed on a test server

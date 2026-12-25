@@ -11,6 +11,7 @@ import (
 
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/ops"
+	"github.com/fornex/fngx/internal/render"
 	"github.com/fornex/fngx/internal/tmplstore"
 )
 
@@ -71,8 +72,9 @@ func (h *Handler) templatesPage(w http.ResponseWriter, r *http.Request, p *page)
 		}
 	} else if n := q.Get("new"); n != "" {
 		isNew = true
-		// A new application template from the list's form.
-		if v.Name = newAppTemplate(n); v.Name == "" {
+		// A new application template or http-level file from the list's
+		// form.
+		if v.Name = newTemplate(q.Get("kind"), n); v.Name == "" {
 			v.Error, status = p.T("templates.bad_name", n), http.StatusUnprocessableEntity
 		}
 	} else {
@@ -223,12 +225,16 @@ func uploadedText(r *http.Request) (string, error) {
 	return string(data), nil
 }
 
-// newAppTemplate is the name of a new application template from the
-// list's form, "" when the name is not valid.
-func newAppTemplate(name string) string {
+// newTemplate is the name of a new application template, or http-level
+// file for kind "http", from the list's form, "" when the name is not
+// valid.
+func newTemplate(kind, name string) string {
 	n, err := model.ParseTemplateName(name)
 	if err != nil || n == model.TemplateNone {
 		return ""
 	}
-	return "apps/" + string(n) + ".conf"
+	if kind == tmplstore.KindHTTP {
+		return render.InsertsDir + "/" + string(n) + render.AppExt
+	}
+	return "apps/" + string(n) + render.AppExt
 }

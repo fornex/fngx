@@ -1,6 +1,6 @@
 {{- /*
 The server's own name (M-2, customer decision 45, docs/templates.md "cPanel
-service names"). Built-in only. Requests go to Apache with the original
+service names"). The admin may replace this template (decision 95). Requests go to Apache with the original
 Host: its virtual host for the name serves cPanel's default page and
 certificate validation (DCV) for the hostname's certificate. HTTPS uses the
 certificate cPanel installed for its services, which Apache used for the

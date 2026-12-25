@@ -379,6 +379,7 @@ One server with a handful of domains says nothing about 10 000 (N-1).
 | `/var/lib/fngx/queue/` | queued events, one file each |
 | `/var/lib/fngx/queue.tmp/` | queue files being written; `.lock` serializes drains |
 | `/etc/fngx/settings/.domain-names.json` | each account's main domain and its subdomains as the last reconcile saw them ([Main domain changes](#main-domain-changes)) |
+| `/etc/fngx/settings/.refused-templates.json` | shared templates nginx could not reload with ([templates.md](templates.md#when-a-file-is-broken)) |
 | `/etc/systemd/system/fngx-queue.path`, `fngx-queue.service` | the queue watcher and the drain |
 | `/etc/systemd/system/fngx-reconcile.timer`, `fngx-reconcile.service` | the periodic reconcile |
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -144,10 +145,9 @@ func TestIntegration(t *testing.T) {
 	srv.MimeTypes, srv.TempDir = mime, filepath.Join(work, "temp")
 	srv.HTTPPort, srv.HTTPSPort = httpPort, httpsPort
 	srv.HTTP3 = false // no TLS domains here; HTTP/3 is covered by internal/render
-	r, err := render.New(render.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	templates := filepath.Join(work, "templates")
+	inserts := filepath.Join(templates, "http", "own.conf")
+	writeFile(t, inserts, "# own\n")
 
 	type dom struct {
 		Name      string            `json:"name"`
@@ -169,6 +169,10 @@ func TestIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		src, err := fixture.Parse(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := render.New(render.Config{Custom: os.DirFS(templates)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,6 +252,27 @@ func TestIntegration(t *testing.T) {
 	if got := eventually("a.test", func(s string) bool { return s == "200 hello a2" }); got != "200 hello a2" {
 		t.Errorf("a.test after reload: %s", got)
 	}
+
+	// Decision 95: a port another program holds passes nginx -t and fails
+	// the reload. The change of the domain goes through without it.
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }()
+	// The failed reload is only noticed when the time is up; nginx itself
+	// gives up on the port after about 2.5 seconds.
+	ng.ReloadTimeout = 10 * time.Second
+	writeFile(t, inserts, fmt.Sprintf("server { listen %s; return 204; }\n", busy.Addr()))
+	rep = rebuild([]dom{a1, b}, []dom{c})
+	wantOutcomes(t, rep, map[string]string{"a.test": "applied", "b.test": "applied", "c.test": "applied"})
+	if len(rep.KeptTemplates) != 1 || rep.KeptTemplates[0].Name != "http/own.conf" || !rep.Reloaded {
+		t.Errorf("busy port: %+v", rep)
+	}
+	if got := eventually("a.test", func(s string) bool { return s == "200 hello a1" }); got != "200 hello a1" {
+		t.Errorf("a.test after the refused reload: %s", got)
+	}
+	writeFile(t, inserts, "# own\n")
 
 	// c.test is gone from cPanel: removed, and nginx no longer serves it.
 	rep = rebuild([]dom{a2, b}, nil)

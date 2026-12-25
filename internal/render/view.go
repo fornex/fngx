@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fornex/fngx/internal/apply"
 	"github.com/fornex/fngx/internal/model"
 	"github.com/fornex/fngx/internal/product"
 )
@@ -233,15 +234,13 @@ type MainData struct {
 	// SSLCiphers is set when SSLProtocols include TLSv1 or TLSv1.1: nginx's
 	// default cipher list at OpenSSL security level 0.
 	SSLCiphers *Arg
-	// Defaults lists one default server per listening address: HTTP and
-	// HTTPS.
-	Defaults []DefaultData
-	// Apache is the HTTP backend URL for the HTTP default server, or nil
-	// when there is no Apache.
-	Apache *Arg
+	// Defaults is the include path of the default servers.
+	Defaults Arg
 	// Hostname is the include path of the server block of the server's own
 	// name, or nil (M-2).
 	Hostname *Arg
+	// Inserts are the include paths of the admin's http-level files.
+	Inserts []Arg
 	// Local and Cloudflare are the networks of the geo block that picks
 	// the X-Forwarded-For for Apache (M-6).
 	Local, Cloudflare []Arg
@@ -519,7 +518,9 @@ func buildVhost(s *Server, d *Domain) (*VhostData, []includeFile, error) {
 	return v, files, nil
 }
 
-func buildMain(s *Server) *MainData {
+// buildMain returns the data of the main file; shared are the files of
+// sharedFiles, which it includes.
+func buildMain(s *Server, shared []apply.File) *MainData {
 	m := &MainData{
 		Product:           mustArg("product", product.Name),
 		PIDFile:           mustArg("pid file", s.PIDFile),
@@ -529,6 +530,12 @@ func buildMain(s *Server) *MainData {
 		WorkerNoFile:      2 * s.WorkerConnections,
 		Tuning:            tuningDirectives(s.Tuning),
 		NameHash:          nameHash,
+		Defaults:          mustArg("include", defaultFile),
+	}
+	for _, f := range shared {
+		if strings.HasPrefix(f.Path, InsertsDir+"/") {
+			m.Inserts = append(m.Inserts, mustArg("include", f.Path))
+		}
 	}
 	if s.User != "" {
 		m.User = argPtr(mustArg("user", s.User))
@@ -564,9 +571,6 @@ func buildMain(s *Server) *MainData {
 	if hasLegacyTLS(s.SSLProtocols) {
 		m.SSLCiphers = argPtr(mustArg("ssl ciphers", legacyCiphers))
 	}
-	if s.Apache != nil {
-		m.Apache = argPtr(mustArg("apache", "http://"+s.Apache.HTTP.String()))
-	}
 	if modsecActive(s) {
 		m.ModSecModule = argPtr(mustArg("modsecurity module", s.ModSec.Module))
 		m.ModSecHTTP = argPtr(mustArg("include", modsecHTTPFile))
@@ -574,12 +578,21 @@ func buildMain(s *Server) *MainData {
 	if buildHostname(s) != nil {
 		m.Hostname = argPtr(mustArg("include", hostnameFile))
 	}
-	// One default server per address nginx listens on: the shared set and
-	// every dedicated address. An HTTP default server on a dedicated
-	// address passes requests to Apache on that address, which answers
-	// with its first virtual host there, as it did before nginx (A-1).
+	return m
+}
+
+// defaultServers returns one default server per address nginx listens on:
+// the shared set and every dedicated address. An HTTP default server on a
+// dedicated address passes requests to Apache on that address, which
+// answers with its first virtual host there, as it did before nginx (A-1).
+func defaultServers(s *Server) []DefaultData {
+	var out []DefaultData
+	var apache *Arg
+	if s.Apache != nil {
+		apache = argPtr(mustArg("apache", "http://"+s.Apache.HTTP.String()))
+	}
 	for _, a := range listenSet(s.Addresses, s.IPv6, s.HTTPPort) {
-		m.Defaults = append(m.Defaults, DefaultData{Listen: a, Apache: m.Apache})
+		out = append(out, DefaultData{Listen: a, Apache: apache})
 	}
 	for _, ip := range sortedAddrs(s.Dedicated) {
 		dd := DefaultData{Listen: mustArg("listen", listenAddr(ip, s.HTTPPort))}
@@ -587,7 +600,7 @@ func buildMain(s *Server) *MainData {
 			ap, bind, _ := backendAddr(s, s.Apache.HTTP, []netip.Addr{ip})
 			dd.Apache, dd.Bind = argPtr(mustArg("apache", "http://"+ap.String())), bind
 		}
-		m.Defaults = append(m.Defaults, dd)
+		out = append(out, dd)
 	}
 	tlsSets := [][]Arg{listenSet(s.Addresses, s.IPv6, s.HTTPSPort), listenSet(s.Dedicated, false, s.HTTPSPort)}
 	if len(s.Dedicated) == 0 {
@@ -599,10 +612,10 @@ func buildMain(s *Server) *MainData {
 			if s.HTTP3 {
 				dd.QUIC = argPtr(a)
 			}
-			m.Defaults = append(m.Defaults, dd)
+			out = append(out, dd)
 		}
 	}
-	return m
+	return out
 }
 
 // prefixArgs returns the networks sorted, without duplicates, as

@@ -12,12 +12,13 @@ import (
 
 // N-6: only template names are accepted.
 func TestParseName_U4(t *testing.T) {
-	for name, want := range map[string]string{"proxy.conf.tmpl": KindMode, "nginx.conf.tmpl": KindMode, "apps/wordpress.conf": KindApp, "apps/my-shop.conf": KindApp} {
+	for name, want := range map[string]string{"proxy.conf.tmpl": KindMode, "nginx.conf.tmpl": KindMode, "apps/wordpress.conf": KindApp, "apps/my-shop.conf": KindApp,
+		"default.conf.tmpl": KindServer, "hostname.conf.tmpl": KindServer, "http/limits.conf": KindHTTP} {
 		if k, err := ParseName(name); err != nil || k != want {
 			t.Errorf("%s: %q %v", name, k, err)
 		}
 	}
-	for _, name := range []string{"", "main.conf.tmpl", "common.tmpl", "../proxy.conf.tmpl", "apps/../x.conf", "apps/none.conf", "apps/a/b.conf", "apps/UP.conf", "x/proxy.conf.tmpl", "state/blocked.conf.tmpl"} {
+	for _, name := range []string{"", "main.conf.tmpl", "common.tmpl", "../proxy.conf.tmpl", "apps/../x.conf", "apps/none.conf", "apps/a/b.conf", "apps/UP.conf", "x/proxy.conf.tmpl", "state/blocked.conf.tmpl", "http/UP.conf", "http/a/b.conf", "http/none.conf"} {
 		if _, err := ParseName(name); !errors.Is(err, ErrName) {
 			t.Errorf("%q accepted", name)
 		}
@@ -68,6 +69,20 @@ func TestStore_U4(t *testing.T) {
 	}
 	if err := s.Check("apps/x.conf", strings.Repeat("a", MaxSize+1)); err == nil {
 		t.Error("too large accepted")
+	}
+	// Decision 95: the shared templates.
+	if err := s.Save("http/limits.conf", "# mine\n"); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = s.List()
+	if tpl := list[len(list)-1]; tpl != (Template{Name: "http/limits.conf", Kind: KindHTTP, Custom: true}) {
+		t.Errorf("insert %+v", tpl)
+	}
+	if tpl := list[3]; tpl != (Template{Name: "default.conf.tmpl", Kind: KindServer, Builtin: true}) {
+		t.Errorf("default %+v", tpl)
+	}
+	if err := s.Check("default.conf.tmpl", "{{ broken"); err == nil {
+		t.Error("syntax error in the default servers accepted")
 	}
 	if err := s.Remove("proxy.conf.tmpl"); err != nil {
 		t.Fatal(err)

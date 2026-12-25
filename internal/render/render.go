@@ -44,8 +44,10 @@ type Config struct {
 	// the built-in ones, for example os.DirFS("/etc/<product>/templates").
 	// A file named <mode>.conf.tmpl replaces the built-in template of that
 	// mode; a file apps/<name>.conf is an application template (T-2, T-3)
-	// that replaces the built-in one of that name or adds a new one. nil
-	// means built-in templates only.
+	// that replaces the built-in one of that name or adds a new one.
+	// default.conf.tmpl and hostname.conf.tmpl replace the default servers
+	// and the server's own name, and http/<name>.conf is an http-level file
+	// (decision 95). nil means built-in templates only.
 	Custom fs.FS
 }
 
@@ -65,6 +67,11 @@ type Renderer struct {
 	blocked  *template.Template // U-16
 	services *template.Template // M-2
 	hostname *template.Template // M-2
+	defaults *template.Template
+	// own holds the admin's default.conf.tmpl and hostname.conf.tmpl,
+	// inserts the admin's http-level files, by name (decision 95).
+	own     map[string]ownTemplate
+	inserts map[string]insert
 	// apps holds the application templates (T-2): the built-in ones,
 	// replaced or added to by the admin's (T-3).
 	apps      map[model.TemplateName]string
@@ -120,8 +127,16 @@ func New(cfg Config) (*Renderer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("render: built-in %s: %w", hostnameTemplate, err)
 	}
+	defaultText, err := builtinFS.ReadFile(builtinDir + "/" + DefaultTemplate)
+	if err != nil {
+		return nil, err
+	}
+	defaultTpl, err := template.Must(base.Clone()).New(DefaultTemplate).Parse(string(defaultText))
+	if err != nil {
+		return nil, fmt.Errorf("render: built-in %s: %w", DefaultTemplate, err)
+	}
 	r := &Renderer{main: mainTpl, vhost: map[model.Mode]*template.Template{}, custom: map[model.Mode]bool{}, blocked: blockedTpl,
-		services: servicesTpl, hostname: hostnameTpl}
+		services: servicesTpl, hostname: hostnameTpl, defaults: defaultTpl, own: map[string]ownTemplate{}}
 
 	customText := map[model.Mode]string{}
 	if cfg.Custom != nil {
@@ -134,9 +149,19 @@ func New(cfg Config) (*Renderer, error) {
 			if e.IsDir() || !strings.HasSuffix(name, TemplateExt) {
 				continue
 			}
+			if name == DefaultTemplate || name == HostnameTemplate {
+				var o ownTemplate
+				data, err := fs.ReadFile(cfg.Custom, name)
+				if err == nil {
+					o.tpl, err = template.Must(base.Clone()).New(name).Parse(string(data))
+				}
+				o.err = err
+				r.own[name] = o
+				continue
+			}
 			m, err := model.ParseMode(strings.TrimSuffix(name, TemplateExt))
 			if err != nil {
-				return nil, fmt.Errorf("render: custom template %q: name must be <mode>%s: %w", name, TemplateExt, err)
+				return nil, fmt.Errorf("render: custom template %q: name must be <mode>%s, %s or %s: %w", name, TemplateExt, DefaultTemplate, HostnameTemplate, err)
 			}
 			data, err := fs.ReadFile(cfg.Custom, name)
 			if err != nil {
@@ -178,6 +203,9 @@ func New(cfg Config) (*Renderer, error) {
 		for n, text := range own {
 			r.apps[n] = text
 			r.customApp[n] = true
+		}
+		if r.inserts, err = readInserts(cfg.Custom); err != nil {
+			return nil, err
 		}
 	}
 	return r, nil
@@ -265,49 +293,48 @@ func Builtin(name string) ([]byte, error) {
 
 // Common returns the files shared by all domains: the main file, the
 // snippets and the application templates. They depend only on s, so a
-// change of one domain never needs them regenerated.
+// change of one domain never needs them regenerated. A broken shared
+// template of the admin's is replaced as All does, without a report.
 func (r *Renderer) Common(s *Server) ([]apply.File, error) {
 	s = r.withApps(s)
 	if err := s.Validate(); err != nil {
 		return nil, fmt.Errorf("render: server: %w", err)
 	}
-	return r.common(s)
+	files, _, err := r.common(s)
+	return files, err
 }
 
-func (r *Renderer) common(s *Server) ([]apply.File, error) {
+func (r *Renderer) common(s *Server) ([]apply.File, []TemplateError, error) {
+	files, broken, err := r.sharedFiles(s)
+	if err != nil {
+		return nil, nil, err
+	}
 	var buf bytes.Buffer
-	if err := r.main.Execute(&buf, buildMain(s)); err != nil {
-		return nil, fmt.Errorf("render: main file: %w", err)
+	if err := r.main.Execute(&buf, buildMain(s, files)); err != nil {
+		return nil, nil, fmt.Errorf("render: main file: %w", err)
 	}
-	files := []apply.File{{Path: mainFile, Data: bytes.Clone(buf.Bytes())}}
-	if hd := buildHostname(s); hd != nil {
-		buf.Reset()
-		if err := r.hostname.Execute(&buf, hd); err != nil {
-			return nil, fmt.Errorf("render: %s: %w", hostnameFile, err)
-		}
-		files = append(files, apply.File{Path: hostnameFile, Data: bytes.Clone(buf.Bytes())})
-	}
+	files = append(files, apply.File{Path: mainFile, Data: buf.Bytes()})
 	fw := buildFirewallHTTP(s)
 	for _, f := range []struct{ path, tmpl string }{{fwHTTPFile, "http.conf.tmpl"}, {fwServerFile, "server.conf.tmpl"}} {
 		text, err := execFirewall(f.tmpl, fw)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		files = append(files, apply.File{Path: f.path, Data: []byte(text)})
 	}
 	text, err := execCache("http.conf.tmpl", buildCacheHTTP(s))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files = append(files, apply.File{Path: cacheHTTPFile, Data: []byte(text)})
 	stateText, err := execState("http.conf.tmpl", buildStateHTTP(s))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files = append(files, apply.File{Path: stateHTTPFile, Data: []byte(stateText)})
 	ms, err := buildModSecHTTP(s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if ms != nil {
 		files = append(files, apply.File{Path: modsecHTTPFile, Data: ms})
@@ -315,13 +342,13 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 	for _, p := range []string{proxySnippet, fcgiSnippet} {
 		data, err := builtinFS.ReadFile(builtinDir + "/" + p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		files = append(files, apply.File{Path: p, Data: data})
 		if p == fcgiSnippet {
 			u, err := userdirFastCGI(data)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			files = append(files, apply.File{Path: fcgiUserdirSnippet, Data: u})
 		}
@@ -339,7 +366,7 @@ func (r *Renderer) common(s *Server) ([]apply.File, error) {
 		files = append(files, apply.File{Path: appPath(n), Data: []byte(text)})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	return files, nil
+	return files, broken, nil
 }
 
 // Domain renders one domain into an apply unit whose ID is the domain name
@@ -428,6 +455,10 @@ type Result struct {
 	Change apply.Change
 	// Failed lists the domains that were not rendered, sorted by name.
 	Failed []DomainError
+	// Broken lists the admin's shared templates that cannot be used
+	// (decision 95). Change has the built-in text instead, or nothing for
+	// an http-level file; Server.KeepShared puts another text there.
+	Broken []TemplateError
 	// Warnings lists server names used by more than one domain. For
 	// domains on the same address nginx accepts that with a "conflicting
 	// server name" warning and only one of the server blocks gets the name
@@ -490,7 +521,7 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 	if err := s.Validate(); err != nil {
 		return nil, fmt.Errorf("render: server: %w", err)
 	}
-	common, err := r.common(s)
+	common, broken, err := r.common(s)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +536,7 @@ func (r *Renderer) All(s *Server, domains []Domain) (*Result, error) {
 		return vhostPath(domains[order[a]].Name) < vhostPath(domains[order[b]].Name)
 	})
 
-	res := &Result{Change: apply.Change{Common: common, Units: make([]apply.Unit, 0, len(domains))}}
+	res := &Result{Change: apply.Change{Common: common, Units: make([]apply.Unit, 0, len(domains))}, Broken: broken}
 	res.Warnings = defaultWarnings(s)
 	owner := make(map[model.Domain]model.Domain, len(domains)*2)
 	// hostname.conf comes before vhosts/*.conf, so nginx gives it a name

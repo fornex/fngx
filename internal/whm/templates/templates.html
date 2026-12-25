@@ -24,6 +24,11 @@
 <label for="tpl-new-name">{{.T "templates.new_name"}}</label>
 <input class="form-control" type="text" id="tpl-new-name" name="new" required pattern="[a-z0-9][a-z0-9_\-]*" aria-describedby="tpl-new-help">
 <p class="help-block" id="tpl-new-help">{{.T "templates.new_help"}}</p>
+<label for="tpl-new-kind">{{.T "templates.kind"}}</label>
+<select class="form-control" id="tpl-new-kind" name="kind">
+  <option value="app">{{.T "templates.kind.app"}}</option>
+  <option value="http">{{.T "templates.kind.http"}}</option>
+</select>
 <label for="tpl-new-from">{{.T "templates.copy_from"}}</label>
 <select class="form-control" id="tpl-new-from" name="from">
   <option value="">{{.T "templates.copy_none"}}</option>
@@ -69,7 +74,7 @@
 <input type="hidden" name="name" value="{{$v.Name}}">
 <input type="hidden" name="version" value="{{$v.Version}}">
 <input type="hidden" name="action" value="remove">
-<p>{{if $v.Builtin}}{{.T "templates.remove_help"}}{{else}}{{.T "templates.remove_help_own"}}{{end}}</p>
+<p>{{if $v.Builtin}}{{.T "templates.remove_help"}}{{else if eq $v.Kind "http"}}{{.T "templates.remove_help_http"}}{{else}}{{.T "templates.remove_help_own"}}{{end}}</p>
 <div class="checkbox"><label><input type="checkbox" name="confirm" value="yes" required> {{.T "templates.remove_confirm" $v.Name}}</label></div>
 <button type="submit" class="btn btn-danger"{{if $off}} disabled{{end}}>{{.T "templates.remove"}}</button>
 </form>

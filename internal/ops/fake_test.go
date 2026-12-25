@@ -53,6 +53,9 @@ type fakeCore struct {
 	// allFail, when set, gives the domains a rebuild of every domain
 	// fails, without the rebuild failing as a whole (N-4).
 	allFail func() []model.Domain
+	// kept, when set, gives the shared templates a rebuild keeps at their
+	// live text (decision 95).
+	kept func() []pipeline.KeptTemplate
 	// targets records every Change target.
 	targets []pipeline.Target
 }
@@ -132,6 +135,9 @@ func (c *fakeCore) Change(ctx context.Context, t pipeline.Target, change pipelin
 			o = pipeline.OutcomeFailed
 		}
 		res.Rebuild.Domains = append(res.Rebuild.Domains, pipeline.DomainResult{Domain: d, Outcome: o, Stage: pipeline.StageNginx, Error: errString(fail)})
+	}
+	if c.kept != nil {
+		res.Rebuild.KeptTemplates = c.kept()
 	}
 	if t.All && c.allFail != nil {
 		for _, d := range c.allFail() {

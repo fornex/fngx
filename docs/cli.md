@@ -449,11 +449,12 @@ fngx templates remove NAME [options]
 ```
 
 Lists, shows, replaces or removes the administrator's own templates. NAME
-is `proxy.conf.tmpl`, `hybrid.conf.tmpl`, `nginx.conf.tmpl` or
-`apps/NAME.conf`. `show` prints the template in use. `set` checks the text,
+is `proxy.conf.tmpl`, `hybrid.conf.tmpl`, `nginx.conf.tmpl`,
+`default.conf.tmpl`, `hostname.conf.tmpl`, `apps/NAME.conf` or
+`http/NAME.conf` ([templates.md](templates.md#default-server-hostname-and-http-level-files)). `show` prints the template in use. `set` checks the text,
 saves it and rebuilds every domain; `remove` goes back to the built-in
-template. When the rebuild makes domains fail, the previous text is put
-back. FILE `-` reads standard input.
+template. When the rebuild makes domains fail or nginx refuses the text, the
+previous text is put back. FILE `-` reads standard input.
 
 | Option | Meaning |
 | --- | --- |
